@@ -52,9 +52,17 @@ When a step lands more green suites, **edit `tests/gate-suites` only** — CMake
 # Linux CI locally (Docker method A — one-liner; start Docker Desktop first)
 ./scripts/ci-linux.sh
 
-# Run the same check automatically before every git push (once per clone):
+# Preferred: CI then push with no idle SSH (connection opens only after CI OK)
+./scripts/push-with-ci.sh
+
+# Optional pre-push stamp gate (once per clone):
 ./scripts/install-hooks.sh
+#   - Runs Docker CI only when HEAD is not already verified
+#   - If a bare `git push` drops after long CI, run `git push` again (stamp skips)
 # Skip one push: SKIP_LINUX_CI=1 git push   or   git push --no-verify
+#
+# Do **not** put full Docker CI in pre-commit: multi-minute gates block WIP commits.
+# pre-commit stays for cheap checks only (if added later: format, local build).
 ```
 
 ## Targets

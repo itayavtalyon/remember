@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# pre-push: run Linux CI in Docker (same as GitHub Actions linux job).
+# pre-push: gate on Linux CI (Docker), but only when HEAD is not already verified.
+#
+# Why not pre-commit?
+#   Full Docker CI is multi-minute. Commits should stay cheap (WIP, fixup, docs).
+#   Put expensive OS-parity checks at push time (or via scripts/push-with-ci.sh).
+#
+# Why a stamp instead of always running?
+#   git pre-push runs *after* the remote connection is opened. A long CI then
+#   leaves the SSH session idle; GitHub closes it and the push fails even when
+#   CI passed. We record the verified SHA so a second `git push` is instant
+#   (or use scripts/push-with-ci.sh to run CI *before* any network).
 #
 # Enable once per clone:
 #   ./scripts/install-hooks.sh
-#   # or: git config core.hooksPath .githooks
 #
 # Skip for one push (use sparingly):
 #   SKIP_LINUX_CI=1 git push
 #   git push --no-verify
 set -euo pipefail
 
-# Only block actual pushes of commits (not when stdin is empty with no refs).
-# Still run when any ref is being updated.
+STAMP_NAME="remember-ci-linux.ok"
+
 if [[ "${SKIP_LINUX_CI:-}" == "1" || "${SKIP_LINUX_CI:-}" == "true" ]]; then
   echo "pre-push: SKIP_LINUX_CI set — skipping ./scripts/ci-linux.sh" >&2
   exit 0
@@ -23,6 +32,18 @@ if [[ -z "$ROOT" ]]; then
   exit 1
 fi
 cd "$ROOT"
+
+GIT_DIR="$(git rev-parse --git-dir)"
+STAMP="${GIT_DIR}/${STAMP_NAME}"
+HEAD="$(git rev-parse HEAD)"
+
+if [[ -f "$STAMP" ]]; then
+  stamped="$(tr -d '[:space:]' <"$STAMP" || true)"
+  if [[ "$stamped" == "$HEAD" ]]; then
+    echo "pre-push: Linux CI already OK for $HEAD — skipping" >&2
+    exit 0
+  fi
+fi
 
 if [[ ! -x ./scripts/ci-linux.sh ]]; then
   echo "pre-push: missing executable ./scripts/ci-linux.sh" >&2
@@ -41,7 +62,13 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "pre-push: running Linux CI (./scripts/ci-linux.sh)…"
-echo "  (skip: SKIP_LINUX_CI=1 git push  |  git push --no-verify)"
+echo "pre-push: running Linux CI (./scripts/ci-linux.sh) for $HEAD…"
+echo "  tip: prefer ./scripts/push-with-ci.sh so CI finishes *before* any GitHub connection"
+echo "  skip: SKIP_LINUX_CI=1 git push  |  git push --no-verify"
 ./scripts/ci-linux.sh
-echo "pre-push: Linux CI OK"
+
+# Stamp *before* returning so a dead SSH session still leaves a verified HEAD.
+printf '%s\n' "$HEAD" >"$STAMP"
+echo "pre-push: Linux CI OK (stamped $HEAD)"
+echo "  If the push fails with 'Connection closed by remote host', run: git push"
+echo "  (will skip CI via stamp). Or use: ./scripts/push-with-ci.sh"

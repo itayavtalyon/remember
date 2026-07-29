@@ -31,9 +31,13 @@ GATE=$(./scripts/read-gate-suites.sh)        # grows via tests/gate-suites
 # Full Linux CI locally (Docker one-liner — same as GHA linux job)
 ./scripts/ci-linux.sh
 
-# Auto-run that check on git push (once per clone)
+# Preferred push: CI *before* opening a GitHub connection (avoids idle SSH drop)
+./scripts/push-with-ci.sh
+
+# Optional: pre-push stamp gate (once per clone). Skips re-CI if HEAD already OK.
 ./scripts/install-hooks.sh
 # Skip: SKIP_LINUX_CI=1 git push  |  git push --no-verify
+# Do not put Docker CI in pre-commit — commits stay cheap.
 
 # Production line coverage (src/*.c; target 100%)
 PATH="$(brew --prefix llvm)/bin:$PATH" ./scripts/check-coverage.sh

@@ -14,5 +14,10 @@ chmod +x scripts/*.sh 2>/dev/null || true
 
 git config core.hooksPath .githooks
 echo "Installed: core.hooksPath=.githooks"
-echo "pre-push will run: ./scripts/ci-linux.sh (Docker Linux CI)"
-echo "Skip one push: SKIP_LINUX_CI=1 git push   or   git push --no-verify"
+echo
+echo "pre-push:"
+echo "  - Runs ./scripts/ci-linux.sh only when HEAD is not already stamped OK"
+echo "  - Prefer: ./scripts/push-with-ci.sh  (CI finishes before any GitHub connection)"
+echo "  - Skip:   SKIP_LINUX_CI=1 git push   or   git push --no-verify"
+echo
+echo "Not pre-commit: full Docker CI is multi-minute; keep commits cheap."
