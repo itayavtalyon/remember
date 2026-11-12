@@ -5,13 +5,13 @@
 #include "output.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <unistd.h>
 
-enum { BRAIN_LOCK_EXTRA = 6 };
+enum { BRAIN_LOCK_EXTRA = 6, BRAIN_LOCK_MODE = 0600 };
 
 typedef struct BrainDoc {
     BrainRow *rows;
@@ -81,11 +81,13 @@ static const JsonValue *member(const JsonValue *obj, const char *key)
     return NULL;
 }
 
+/* A string with an embedded NUL is refused: C would see only its prefix. */
 static bool take_string(const JsonValue *obj, const char *key, char **out)
 {
     const JsonValue *value = member(obj, key);
 
-    if (value == NULL || value->type != JSON_STRING || value->u.string.bytes == NULL) {
+    if (value == NULL || value->type != JSON_STRING || value->u.string.bytes == NULL ||
+        memchr(value->u.string.bytes, '\0', value->u.string.len) != NULL) {
         return false;
     }
     *out = dup_text(value->u.string.bytes);
@@ -212,6 +214,7 @@ static int lock_file(const char *json_path)
 {
     size_t n = strlen(json_path);
     char *lock_path = (char *)malloc(n + (size_t)BRAIN_LOCK_EXTRA);
+    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     int fd = -1;
 
     if (lock_path == NULL) {
@@ -219,9 +222,10 @@ static int lock_file(const char *json_path)
     }
     memcpy(lock_path, json_path, n);
     memcpy(lock_path + n, ".lock", (size_t)BRAIN_LOCK_EXTRA);
-    fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    fd = open(lock_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, BRAIN_LOCK_MODE);
     free(lock_path);
-    if (fd < 0 || flock(fd, LOCK_EX) != 0) {
+    /* POSIX record lock: advisory, and the OS drops it when the holder dies. */
+    if (fd < 0 || fcntl(fd, F_SETLKW, &whole) != 0) {
         if (fd >= 0) {
             (void)close(fd);
         }

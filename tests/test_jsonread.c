@@ -1,4 +1,5 @@
 #include "jsonread.h"
+#include "plugin_manifest.h"
 #include "register.h"
 #include "test.h"
 #include "test_alloc.h"
@@ -11,10 +12,7 @@
  * Pure unit tests for jsonread (plan 23 stage 1, D3, P11). No CLI, no store.
  */
 
-enum {
-    NEST_BUF = (JSONREAD_NESTING_MAX * 2) + 16,
-    UTF8_INVALID = 0xFF
-};
+enum { NEST_BUF = (JSONREAD_NESTING_MAX * 2) + 16, UTF8_INVALID = 0xFF };
 
 /* Build "[" * depth + "0" + "]" * depth into buf. Returns byte length. */
 static size_t nest_array(char *buf, size_t cap, int depth)
@@ -213,6 +211,33 @@ TEST(jsonread_status_string_is_stable)
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_INTERNAL), "internal");
 }
 
+/* Plan 25 base review: every heap step of the manifest parser (error and
+   warning lists, echoed sentences, pointers, the repeated-key sort) fails
+   cleanly. Lives here because this binary has the shared malloc fault hook. */
+TEST(plugin_manifest_survives_each_allocation_failure)
+{
+    static const char doc[] =
+        "{\"format\":\"remember-plugin\",\"version\":1,\"plugin_version\":\"1.0.0\","
+        "\"protocol\":2,\"name\":\"url-x\",\"x/y\":1,\"x/y\":2,\"actions\":[{\"name\":\"Bad\","
+        "\"events\":[\"no\"],\"run\":{\"command\":[\"a\"],\"proces\":1}}]}";
+    int n = 0;
+    PluginParseStatus st = PLUGIN_PARSE_OOM;
+    PluginManifest *man = NULL;
+
+    for (n = 0; n < 400 && st == PLUGIN_PARSE_OOM; n++) {
+        man = (PluginManifest *)(uintptr_t)1;
+        test_alloc_fail_after(n);
+        st = plugin_manifest_parse(doc, sizeof(doc) - 1U, &man);
+        test_alloc_fail_after(-1);
+        if (st == PLUGIN_PARSE_OOM) {
+            ASSERT_TRUE(man == NULL);
+        }
+    }
+    ASSERT_EQ_INT(st, PLUGIN_PARSE_UNSUPPORTED);
+    ASSERT_TRUE(man != NULL && man->nerrors == 6U && man->nwarnings == 1U);
+    plugin_manifest_free(man);
+}
+
 void register_jsonread_tests(void)
 {
     RUN_TEST(jsonread_accepts_nesting_at_the_named_limit);
@@ -226,4 +251,5 @@ void register_jsonread_tests(void)
     RUN_TEST(jsonread_null_out_is_internal);
     RUN_TEST(jsonread_reports_oom_on_the_first_allocation);
     RUN_TEST(jsonread_status_string_is_stable);
+    RUN_TEST(plugin_manifest_survives_each_allocation_failure);
 }

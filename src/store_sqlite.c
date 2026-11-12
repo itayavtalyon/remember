@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include "fileio.h" // IWYU pragma: keep (O_NOFOLLOW on Darwin)
 #include "normalize.h"
 #include "search_terms.h"
 #include "settings.h"
@@ -16,12 +17,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-
-/* Darwin hides O_NOFOLLOW when _POSIX_C_SOURCE is set, which is how
-   gcc -fanalyzer compiles this file. The value is the one in <sys/fcntl.h>. */
-#if defined(__APPLE__) && !defined(O_NOFOLLOW)
-#define O_NOFOLLOW 0x00000100
-#endif
 
 /* change_seq state of the open write transaction (stamp_change_seq). It sits on
    the connection under k_change_seq_tx (sqlite3_set_clientdata) so helpers that
@@ -8686,8 +8681,8 @@ static StoreStatus import_row_from_stmt_v6(sqlite3 *src, sqlite3_stmt *stmt, Imp
     out->body_hash = dup_str(u != NULL ? (const char *)u : "");
     out->source = dup_str("human"); /* unused; actors come from JSON */
     u = sqlite3_column_text(stmt, COL_CREATED_BY);
-    if (u == NULL || !actor_json_store_to_canonical((const char *)u, out->actor_json,
-                                                   sizeof out->actor_json)) {
+    if (u == NULL ||
+        !actor_json_store_to_canonical((const char *)u, out->actor_json, sizeof out->actor_json)) {
         (void)actor_json((Actor){.kind = "human"}, out->actor_json, sizeof out->actor_json);
     }
     /* ImportRow carries one actor; created_by is the insert/merge stamp. */
@@ -9583,12 +9578,18 @@ int store_mint_uuid(char *out, size_t out_cap)
 
 bool store_path_has_brain_id(const char *path, const char *brain_id)
 {
+    struct stat st;
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
     bool same = false;
     int rc = 0;
 
     if (path == NULL || brain_id == NULL) {
+        return false;
+    }
+    /* The path comes from brains.json. A FIFO or a device there would block
+       the open of every brain, so only a regular file is a brain. */
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
         return false;
     }
     rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL);
@@ -9928,8 +9929,8 @@ static StoreStatus import_doc_one(Store *dst, const ImportMemory *m, const char 
         return STORE_OK;
     }
     body_hash_hex(m->body, strlen(m->body), hash);
-    st = import_doc_merge_present(dst->db, dst->device_id, m, created_by, hash, &local, now,
-                                  counts, &dst->last);
+    st = import_doc_merge_present(dst->db, dst->device_id, m, created_by, hash, &local, now, counts,
+                                  &dst->last);
     store_entry_free(&local);
     return st;
 }
@@ -9979,8 +9980,8 @@ static StoreStatus import_doc_insert_link(Store *dst, long long from_id, long lo
         return STORE_ERR_SQLITE;
     }
     (void)sqlite3_finalize(stmt);
-    st = stamp_change_seq(dst->db, (ChangeSeqRow){.id = from_id, .to_id = to_id, .kind = tok},
-                          serr);
+    st =
+        stamp_change_seq(dst->db, (ChangeSeqRow){.id = from_id, .to_id = to_id, .kind = tok}, serr);
     if (st != STORE_OK) {
         return st;
     }
@@ -12704,9 +12705,8 @@ static int import_value(sqlite3 *db, const SettingSpec *spec, SettingLayer layer
         const char *one[1];
 
         if (spec->type == SETTING_BOOLEAN) {
-            if (in->type[IM_VALUE] == NULL ||
-                (strcmp(in->type[IM_VALUE], "true") != 0 &&
-                 strcmp(in->type[IM_VALUE], "false") != 0)) {
+            if (in->type[IM_VALUE] == NULL || (strcmp(in->type[IM_VALUE], "true") != 0 &&
+                                               strcmp(in->type[IM_VALUE], "false") != 0)) {
                 return 1;
             }
             one[0] = in->type[IM_VALUE];

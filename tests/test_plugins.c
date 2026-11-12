@@ -3,11 +3,13 @@
 #include "plugin_manifest.h"
 #include "register.h"
 #include "settings.h"
+#include "store.h"
 #include "test.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const char k_hello[] =
@@ -310,6 +312,7 @@ TEST(enum_and_integer_ranges_reach_the_registry)
     ASSERT_EQ_INT(plugin_manifest_parse(text, strlen(text), &manifest), PLUGIN_PARSE_OK);
     ASSERT_TRUE(manifest != NULL);
     if (manifest == NULL) {
+        free(json);
         return;
     }
     ASSERT_EQ_INT((int)manifest->nsettings, 2);
@@ -491,6 +494,341 @@ TEST(brain_list_prune_drops_a_missing_path)
     brain_list_free(&list);
 }
 
+/* Review of plan 25's base (2026-11-12): each test below exploits one hole
+   in plugin.json, brains.json, or a listed brain path. */
+
+#define HEAD                                                                                       \
+    "\"format\":\"remember-plugin\",\"version\":1,\"plugin_version\":\"1.0.0\",\"protocol\":1,"
+#define ECHO_ACTION                                                                                \
+    "\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],\"run\":{\"command\":["        \
+    "\"/bin/echo\"]}}]"
+
+static PluginManifest *given_parsed(const char *text, PluginParseStatus want)
+{
+    PluginManifest *manifest = NULL;
+
+    ASSERT_EQ_INT(plugin_manifest_parse(text, strlen(text), &manifest), want);
+    ASSERT_TRUE(manifest != NULL);
+    return manifest;
+}
+
+TEST(manifest_refuses_a_nul_inside_the_plugin_name)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\\u0000-evil\"," ECHO_ACTION "}", PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/name");
+    ASSERT_STREQ(manifest->name, "");
+    plugin_manifest_free(manifest);
+}
+
+TEST(manifest_refuses_a_nul_inside_a_command_argument)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],"
+        "\"run\":{\"command\":[\"/bin/echo\\u0000; rm -rf ~\"]}}]}",
+        PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/actions/0/run/command");
+    plugin_manifest_free(manifest);
+}
+
+TEST(manifest_refuses_a_repeated_protocol)
+{
+    PluginManifest *manifest =
+        given_parsed("{\"format\":\"remember-plugin\",\"version\":1,\"plugin_version\":\"1.0.0\","
+                     "\"protocol\":1,\"protocol\":2,\"name\":\"wake\"," ECHO_ACTION "}",
+                     PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/protocol");
+    plugin_manifest_free(manifest);
+}
+
+TEST(manifest_refuses_repeated_permissions)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],"
+        "\"run\":{\"command\":[\"a\"]},\"permissions\":{\"needs\":[\"body\"]},\"permissions\":{"
+        "\"needs\":[\"remember.sync.token\"]}}]}",
+        PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/actions/0/permissions");
+    plugin_manifest_free(manifest);
+}
+
+TEST(working_directory_is_an_unknown_action_field)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],"
+        "\"working_directory\":\"../../..\",\"run\":{\"command\":[\"a\"]}}]}",
+        PLUGIN_PARSE_OK);
+
+    if (manifest == NULL || manifest->nwarnings == 0U) {
+        ASSERT_TRUE(manifest != NULL && manifest->nwarnings == 1U);
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->warnings[0].path, "/actions/0");
+    ASSERT_STREQ(manifest->warnings[0].field, "working_directory");
+    plugin_manifest_free(manifest);
+}
+
+TEST(filter_run_timeout_is_an_unknown_closed_field)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"filters\":[{\"name\":\"rank\",\"point\":\"search.results\","
+        "\"run\":{\"process\":\"persistent\",\"command\":[\"a\"],\"timeout\":\"5s\"}}]}",
+        PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/filters/0/run/timeout");
+    plugin_manifest_free(manifest);
+}
+
+TEST(unknown_field_in_open_tags_is_a_warning)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],"
+        "\"filter\":{\"tags\":{\"any\":[\"x\"],\"extra\":1}},\"run\":{\"command\":[\"a\"]}}]}",
+        PLUGIN_PARSE_OK);
+
+    if (manifest == NULL || manifest->nwarnings == 0U) {
+        ASSERT_TRUE(manifest != NULL && manifest->nwarnings == 1U);
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->warnings[0].path, "/actions/0/filter/tags");
+    ASSERT_STREQ(manifest->warnings[0].field, "extra");
+    plugin_manifest_free(manifest);
+}
+
+TEST(unknown_field_in_a_setting_range_is_a_warning)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\"," ECHO_ACTION
+        ",\"settings\":[{\"key\":\"mode\",\"description\":"
+        "\"A "
+        "mode.\",\"type\":\"enum\",\"default\":\"a\",\"range\":{\"values\":[\"a\"],\"extra\":1}}"
+        "]}",
+        PLUGIN_PARSE_OK);
+
+    if (manifest == NULL || manifest->nwarnings == 0U) {
+        ASSERT_TRUE(manifest != NULL && manifest->nwarnings == 1U);
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->warnings[0].path, "/settings/0/range");
+    ASSERT_STREQ(manifest->warnings[0].field, "extra");
+    plugin_manifest_free(manifest);
+}
+
+TEST(unknown_field_pointer_escapes_slash_and_tilde)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],"
+        "\"run\":{\"command\":[\"a\"],\"a/b~c\":1}}]}",
+        PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/actions/0/run/a~1b~0c");
+    plugin_manifest_free(manifest);
+}
+
+TEST(a_long_unknown_field_keeps_its_whole_name_and_pointer)
+{
+    char key[301];
+    char path[320];
+    char *text = (char *)malloc(1024);
+    PluginManifest *manifest = NULL;
+
+    ASSERT_TRUE(text != NULL);
+    if (text == NULL) {
+        return;
+    }
+    memset(key, 'k', 300);
+    key[300] = '\0';
+    (void)snprintf(text, 1024,
+                   "{" HEAD "\"name\":\"wake\",\"%s\":1,\"actions\":[{\"name\":\"run\","
+                   "\"events\":[\"memory.created\"],\"run\":{\"command\":[\"a\"],\"%s\":1}}]}",
+                   key, key);
+    (void)snprintf(path, sizeof(path), "/actions/0/run/%s", key);
+    manifest = given_parsed(text, PLUGIN_PARSE_INVALID);
+    free(text);
+    if (manifest == NULL || manifest->nerrors == 0U || manifest->nwarnings == 0U) {
+        ASSERT_TRUE(manifest != NULL && manifest->nerrors == 1U && manifest->nwarnings == 1U);
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->warnings[0].field, key);
+    ASSERT_STREQ(manifest->errors[0].path, path);
+    ASSERT_STR_CONTAINS(manifest->errors[0].message, key);
+    plugin_manifest_free(manifest);
+}
+
+TEST(every_error_comes_back_past_sixteen)
+{
+    char text[4096];
+    size_t used = 0;
+    size_t i = 0;
+    PluginManifest *manifest = NULL;
+
+    used = (size_t)snprintf(text, sizeof(text),
+                            "{\"format\":\"nope\",\"version\":3,\"protocol\":1,\"name\":\"A\","
+                            "\"plugin_version\":\"x\",\"actions\":[");
+    for (i = 0; i < 12U; i++) {
+        used +=
+            (size_t)snprintf(text + used, sizeof(text) - used,
+                             "%s{\"name\":\"B\",\"events\":[\"no\"],\"run\":{\"command\":[\"\"]}}",
+                             i == 0U ? "" : ",");
+    }
+    (void)snprintf(text + used, sizeof(text) - used, "]}");
+    manifest = given_parsed(text, PLUGIN_PARSE_UNSUPPORTED);
+    if (manifest == NULL) {
+        return;
+    }
+    /* 4 root errors (format, version, name, plugin_version) + 3 per action. */
+    ASSERT_EQ_INT((long long)manifest->nerrors, 40);
+    plugin_manifest_free(manifest);
+}
+
+TEST(a_key_with_a_nul_is_not_the_field_it_starts_with)
+{
+    PluginManifest *manifest =
+        given_parsed("{\"format\":\"remember-plugin\",\"version\":1,\"plugin_version\":\"1.0.0\","
+                     "\"protocol\\u0000x\":2,\"protocol\":1,\"name\":\"wake\"," ECHO_ACTION "}",
+                     PLUGIN_PARSE_OK);
+
+    if (manifest == NULL) {
+        return;
+    }
+    ASSERT_EQ_INT((long long)manifest->nwarnings, 1);
+    plugin_manifest_free(manifest);
+}
+
+TEST(a_second_persistent_command_points_at_its_own_entry)
+{
+    PluginManifest *manifest = given_parsed(
+        "{" HEAD "\"name\":\"wake\",\"actions\":[{\"name\":\"a\",\"events\":[\"memory.created\"],"
+        "\"run\":{\"process\":\"persistent\",\"command\":[\"a\"]}}],\"filters\":[{\"name\":"
+        "\"rank\",\"point\":\"search.results\",\"run\":{\"process\":\"persistent\",\"command\":["
+        "\"b\"]}}]}",
+        PLUGIN_PARSE_INVALID);
+
+    if (manifest == NULL || manifest->nerrors == 0U) {
+        plugin_manifest_free(manifest);
+        return;
+    }
+    ASSERT_STREQ(manifest->errors[0].path, "/filters/0/run/command");
+    plugin_manifest_free(manifest);
+}
+
+static void given_brains_json(const char *file, const char *body)
+{
+    FILE *out = fopen(file, "wb");
+
+    int wrote = 0;
+    int closed = 0;
+
+    ASSERT_TRUE(out != NULL);
+    if (out == NULL) {
+        return;
+    }
+    wrote = fputs(body, out);
+    closed = fclose(out);
+    ASSERT_TRUE(wrote >= 0);
+    ASSERT_EQ_INT(closed, 0);
+}
+
+TEST(brain_list_refuses_a_nul_inside_a_path)
+{
+    char dir[] = "/tmp/remember-nul-XXXXXX";
+    char file[256];
+    BrainList list;
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(file, sizeof(file), "%s/brains.json", dir) > 0);
+    given_brains_json(file, "{\"format\":\"remember-brains\",\"version\":1,\"brains\":[{\"path\":"
+                            "\"/tmp/a\\u0000/evil\",\"brain_id\":\"x\",\"added_at\":\"y\"}]}");
+    memset(&list, 0, sizeof(list));
+    ASSERT_EQ_INT(brain_list_read(file, &list), BRAIN_LIST_PARSE);
+    brain_list_free(&list);
+}
+
+TEST(brain_list_lock_does_not_follow_a_symlink)
+{
+    char dir[] = "/tmp/remember-lock-XXXXXX";
+    char file[256];
+    char lock[256];
+    char target[256];
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(file, sizeof(file), "%s/brains.json", dir) > 0);
+    ASSERT_TRUE(snprintf(lock, sizeof(lock), "%s/brains.json.lock", dir) > 0);
+    ASSERT_TRUE(snprintf(target, sizeof(target), "%s/planted", dir) > 0);
+    ASSERT_EQ_INT(symlink(target, lock), 0);
+    ASSERT_EQ_INT(brain_list_record(file, "/tmp/a.db", "01a0d90a-e71c-7000-8000-000000000001",
+                                    "2026-11-11T00:00:00.000Z", NULL, still_there, NULL),
+                  BRAIN_LIST_IO);
+    ASSERT_TRUE(access(target, F_OK) != 0);
+}
+
+TEST(a_listed_fifo_is_not_a_brain_and_does_not_block)
+{
+    char dir[] = "/tmp/remember-fifo-XXXXXX";
+    char fifo[256];
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(fifo, sizeof(fifo), "%s/brain.db", dir) > 0);
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    ASSERT_FALSE(store_path_has_brain_id(fifo, "01a0d90a-e71c-7000-8000-000000000001"));
+}
+
+TEST(brain_list_masks_control_bytes_in_a_listed_path)
+{
+    char dir[] = "/tmp/remember-ctl-XXXXXX";
+    char userdb[256];
+    char brain[256];
+    char file[256];
+    const char *listed[] = {"brain", "list"};
+    CmdResult got;
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(userdb, sizeof(userdb), "%s/user.db", dir) > 0);
+    ASSERT_TRUE(snprintf(brain, sizeof(brain), "%s/brain.db", dir) > 0);
+    ASSERT_TRUE(snprintf(file, sizeof(file), "%s/brains.json", dir) > 0);
+    given_brains_json(file, "{\"format\":\"remember-brains\",\"version\":1,\"brains\":[{\"path\":"
+                            "\"/tmp/x\\u001b[2J\\ny\",\"brain_id\":\"x\",\"added_at\":\"y\"}]}");
+    ASSERT_EQ_INT(setenv("REMEMBER_USER_DB", userdb, 1), 0);
+    got = run_remember(brain, listed, 2U, NULL);
+    ASSERT_EQ_INT(got.exit_code, 0);
+    ASSERT_STR_CONTAINS(got.out, "/tmp/x?[2J?y\n");
+    ASSERT_STR_NOT_CONTAINS(got.out, "\x1b");
+    cmd_result_free(&got);
+    ASSERT_EQ_INT(unsetenv("REMEMBER_USER_DB"), 0);
+}
+
 void register_plugins_tests(void)
 {
     RUN_TEST(manifest_parses_the_hello_fixture);
@@ -507,4 +845,21 @@ void register_plugins_tests(void)
     RUN_TEST(brain_list_mints_a_copy_and_follows_a_move);
     RUN_TEST(opening_a_brain_records_it_and_a_copy_gets_a_new_id);
     RUN_TEST(brain_list_prune_drops_a_missing_path);
+    RUN_TEST(manifest_refuses_a_nul_inside_the_plugin_name);
+    RUN_TEST(manifest_refuses_a_nul_inside_a_command_argument);
+    RUN_TEST(manifest_refuses_a_repeated_protocol);
+    RUN_TEST(manifest_refuses_repeated_permissions);
+    RUN_TEST(working_directory_is_an_unknown_action_field);
+    RUN_TEST(filter_run_timeout_is_an_unknown_closed_field);
+    RUN_TEST(unknown_field_in_open_tags_is_a_warning);
+    RUN_TEST(unknown_field_in_a_setting_range_is_a_warning);
+    RUN_TEST(unknown_field_pointer_escapes_slash_and_tilde);
+    RUN_TEST(a_long_unknown_field_keeps_its_whole_name_and_pointer);
+    RUN_TEST(every_error_comes_back_past_sixteen);
+    RUN_TEST(a_key_with_a_nul_is_not_the_field_it_starts_with);
+    RUN_TEST(a_second_persistent_command_points_at_its_own_entry);
+    RUN_TEST(brain_list_refuses_a_nul_inside_a_path);
+    RUN_TEST(brain_list_lock_does_not_follow_a_symlink);
+    RUN_TEST(a_listed_fifo_is_not_a_brain_and_does_not_block);
+    RUN_TEST(brain_list_masks_control_bytes_in_a_listed_path);
 }

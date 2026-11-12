@@ -1,8 +1,15 @@
 #ifndef REMEMBER_FILEIO_H
 #define REMEMBER_FILEIO_H
 
+#include <fcntl.h> // IWYU pragma: export (O_NOFOLLOW below)
 #include <stdbool.h>
 #include <stdio.h>
+
+/* Darwin hides O_NOFOLLOW when _POSIX_C_SOURCE is set, which is how
+   gcc -fanalyzer compiles this tree. The value is the one in <sys/fcntl.h>. */
+#if defined(__APPLE__) && !defined(O_NOFOLLOW)
+#define O_NOFOLLOW 0x00000100
+#endif
 
 /*
  * Export file I/O (plan 22): temp names, writes, renames. A failing call

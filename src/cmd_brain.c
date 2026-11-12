@@ -68,7 +68,9 @@ static int cmd_brain_list(bool json)
     }
     if (!json) {
         for (i = 0; i < list.count; i++) {
-            if (fprintf(app_out(), "%s\n", list.rows[i].path) < 0) {
+            /* Masked: brains.json is a file anyone with the data dir can edit. */
+            if (output_text_human(app_out(), list.rows[i].path, false) != 0 ||
+                fputc('\n', app_out()) == EOF) {
                 rc = REMEMBER_ERR;
                 break;
             }

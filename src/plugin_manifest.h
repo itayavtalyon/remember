@@ -22,12 +22,8 @@ enum {
     PLUGIN_EVENT_CAP = 32,
     PLUGIN_ENTRIES_MAX = 16,
     PLUGIN_SETTINGS_MAX = 16,
-    PLUGIN_ERRORS_MAX = 16,
-    PLUGIN_WARNS_MAX = 16,
     PLUGIN_ISSUE_CAP = 240,
     PLUGIN_PATH_CAP = 80,
-    PLUGIN_RULE_CAP = 8,
-    PLUGIN_CODE_CAP = 40,
     PLUGIN_VALUES_MAX = 8,
     PLUGIN_VALUE_CAP = 64,
     PLUGIN_TAGS_MAX = 8,
@@ -52,18 +48,21 @@ typedef enum PluginParseStatus {
     PLUGIN_PARSE_OOM
 } PluginParseStatus;
 
+/* Heap strings sized to what they hold: a hostile key or value is echoed
+   whole, never cut (standard:c). code and rule point at literals. */
 typedef struct PluginError {
-    char code[PLUGIN_CODE_CAP];
-    char path[PLUGIN_PATH_CAP];
-    char rule[PLUGIN_RULE_CAP];
-    char message[PLUGIN_ISSUE_CAP];
-    char fix[PLUGIN_ISSUE_CAP];
+    const char *code;
+    const char *rule;
+    char *path;
+    char *message;
+    char *fix;
 } PluginError;
 
-/* An unknown field outside a closed object (R2.6). plugin add prints C-35. */
+/* An unknown field on an open object (R2.6). plugin add prints C-35.
+   path is the JSON Pointer of the object that holds the field. */
 typedef struct PluginUnknown {
-    char path[PLUGIN_PATH_CAP];
-    char field[PLUGIN_NAME_CAP + 1];
+    char *path;
+    char *field;
 } PluginUnknown;
 
 typedef struct PluginRun {
@@ -94,8 +93,7 @@ typedef struct PluginEntry {
     bool has_match_before;
     bool match_before;
     bool origins_set;
-    bool has_working_directory;
-    char pad_[2];
+    char pad_[3];
     char name[PLUGIN_NAME_CAP + 1];
     char events[PLUGIN_EVENTS_MAX][PLUGIN_EVENT_CAP];
     char point[PLUGIN_POINT_CAP];
@@ -107,7 +105,6 @@ typedef struct PluginEntry {
     char bins[PLUGIN_BINS_MAX][PLUGIN_BIN_CAP];
     char not_caused_by[PLUGIN_CAUSE_MAX][PLUGIN_CAUSE_CAP];
     char origins[PLUGIN_ORIGINS_MAX][PLUGIN_ORIGIN_CAP];
-    char working_directory[PLUGIN_ARG_CAP];
     char tail_[3];
 } PluginEntry;
 
@@ -132,12 +129,14 @@ typedef struct PluginSettingDecl {
 typedef struct PluginManifest {
     PluginEntry entries[PLUGIN_ENTRIES_MAX];
     PluginSettingDecl settings[PLUGIN_SETTINGS_MAX];
-    PluginError errors[PLUGIN_ERRORS_MAX];
-    PluginUnknown warnings[PLUGIN_WARNS_MAX];
+    PluginError *errors;     /* every error, in document order (R2.5a) */
+    PluginUnknown *warnings; /* every unknown field on an open object */
     size_t nentries;
     size_t nsettings;
     size_t nerrors;
     size_t nwarnings;
+    size_t errors_cap;
+    size_t warnings_cap;
     long long idle_timeout_ms;
     long long max_batch_bytes;
     int data_version;
@@ -145,7 +144,8 @@ typedef struct PluginManifest {
     bool has_idle_timeout;
     bool backfill;
     bool has_description;
-    char pad_[5];
+    bool oom;
+    char pad_[4];
     char name[PLUGIN_NAME_CAP + 1];
     char plugin_version[PLUGIN_VER_CAP];
     char description[PLUGIN_TEXT_CAP + 1];
