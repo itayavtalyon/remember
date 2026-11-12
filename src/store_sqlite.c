@@ -9538,6 +9538,87 @@ static StoreStatus set_brain_id(sqlite3 *db, const char *brain_id, StoreError *s
     return STORE_OK;
 }
 
+StoreStatus store_brain_id(Store *s, char *out, size_t out_cap)
+{
+    char *stored = NULL;
+    char err_unused[1];
+
+    if (s == NULL || s->db == NULL || out == NULL || out_cap < (size_t)UUID_STR_LEN + 1U) {
+        return STORE_ERR_INTERNAL;
+    }
+    out[0] = '\0';
+    if (select_text(s->db, "SELECT brain_id FROM brain_meta;", &stored, err_unused, 0U, &s->last) !=
+            0 ||
+        stored == NULL) {
+        free(stored);
+        return STORE_ERR_SQLITE;
+    }
+    if (strlen(stored) >= out_cap) {
+        free(stored);
+        return STORE_ERR_INTERNAL;
+    }
+    memcpy(out, stored, strlen(stored) + 1U);
+    free(stored);
+    return STORE_OK;
+}
+
+StoreStatus store_brain_set_id(Store *s, const char *brain_id)
+{
+    if (s == NULL || s->db == NULL || !uuid_v7_is_canonical(brain_id)) {
+        return STORE_ERR_INTERNAL;
+    }
+    return set_brain_id(s->db, brain_id, &s->last);
+}
+
+int store_mint_uuid(char *out, size_t out_cap)
+{
+    char minted[UUID_STR_LEN + 1];
+
+    if (out == NULL || out_cap < (size_t)UUID_STR_LEN + 1U || mint_uuid_v7(minted) != 0) {
+        return -1;
+    }
+    memcpy(out, minted, (size_t)UUID_STR_LEN + 1U);
+    return 0;
+}
+
+bool store_path_has_brain_id(const char *path, const char *brain_id)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *stmt = NULL;
+    bool same = false;
+    int rc = 0;
+
+    if (path == NULL || brain_id == NULL) {
+        return false;
+    }
+    rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL);
+    if (rc != SQLITE_OK) {
+        if (db != NULL) {
+            (void)sqlite3_close(db);
+        }
+        return false;
+    }
+    rc = sqlite3_prepare_v2(db, "SELECT brain_id FROM brain_meta;", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW && sqlite3_column_text(stmt, 0) != NULL &&
+            strcmp((const char *)sqlite3_column_text(stmt, 0), brain_id) == 0) {
+            same = true;
+        }
+    }
+    (void)sqlite3_finalize(stmt);
+    (void)sqlite3_close(db);
+    return same;
+}
+
+bool store_is_writable(const Store *s)
+{
+    if (s == NULL || s->db == NULL) {
+        return false;
+    }
+    return sqlite3_db_readonly(s->db, "main") == 0;
+}
+
 static bool expires_equal(const char *a, const char *b)
 {
     if (a == NULL && b == NULL) {
@@ -12604,7 +12685,7 @@ static int import_value(sqlite3 *db, const SettingSpec *spec, SettingLayer layer
     SettingLayer chosen = SETTING_LAYER_AUTO;
     SettingStatus st = SETTING_OK;
 
-    if (spec->type == SETTING_STRING_LIST) {
+    if (spec->type == SETTING_STRING_LIST || spec->type == SETTING_TEXT_LIST) {
         char **items = NULL;
         size_t n = 0;
         int rc = 0;
@@ -12622,10 +12703,24 @@ static int import_value(sqlite3 *db, const SettingSpec *spec, SettingLayer layer
     } else {
         const char *one[1];
 
-        if (!member_is(in, IM_VALUE, spec->type == SETTING_INTEGER ? "integer" : "text")) {
-            return 1;
+        if (spec->type == SETTING_BOOLEAN) {
+            if (in->type[IM_VALUE] == NULL ||
+                (strcmp(in->type[IM_VALUE], "true") != 0 &&
+                 strcmp(in->type[IM_VALUE], "false") != 0)) {
+                return 1;
+            }
+            one[0] = in->type[IM_VALUE];
+        } else if (spec->type == SETTING_INTEGER) {
+            if (!member_is(in, IM_VALUE, "integer")) {
+                return 1;
+            }
+            one[0] = in->text[IM_VALUE];
+        } else {
+            if (!member_is(in, IM_VALUE, "text")) {
+                return 1;
+            }
+            one[0] = in->text[IM_VALUE];
         }
-        one[0] = in->text[IM_VALUE];
         st = setting_prepare(spec->key, one, 1U, layer, json, cap, NULL, &chosen, perr,
                              sizeof(perr));
     }

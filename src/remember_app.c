@@ -1,6 +1,7 @@
 #include "remember_app.h"
 
 #include "appio.h"
+#include "brain_note.h"
 #include "cli.h"
 #include "commands.h"
 #include "commands_common.h"
@@ -366,6 +367,8 @@ static void print_command_help(CliCommand topic)
         (void)fprintf(out, "It does not change change_seq, a version vector, or a memory.\n");
         (void)fprintf(out, "--json type is brain.new_id.result.\n");
         (void)fprintf(out, "data is {brain_id, previous_brain_id}.\n");
+        (void)fprintf(out, "remember brain list prints each brain path in the list.\n");
+        (void)fprintf(out, "remember brain prune removes a path that has no brain file.\n");
         (void)fprintf(out, "\n");
     } else if (topic == CLI_CMD_SETTINGS) {
         (void)fprintf(out, "Show or change a setting.\n");
@@ -521,6 +524,16 @@ static Store *open_store(const CliArgs *args, int *out_rc)
         return NULL;
     }
     warn_open_settings(s);
+    {
+        char list_path[REMEMBER_PATH_MAX];
+        char cloned[768];
+
+        cloned[0] = '\0';
+        if (brain_json_path(list_path, sizeof(list_path)) == 0 &&
+            brain_note_open(s, list_path, cloned, sizeof(cloned)) == 0 && cloned[0] != '\0') {
+            (void)diag_warning(DIAG_WARN_BRAIN_ID_CLONED, cloned);
+        }
+    }
     return s;
 }
 
@@ -667,7 +680,7 @@ static const char *reply_noun_verb(const CliArgs *args)
     case CLI_CMD_REPAIR:
         return "repair.search_index";
     case CLI_CMD_BRAIN:
-        return "brain.new_id";
+        return cmd_brain_reply(args->rest_argc, args->rest_argv);
     case CLI_CMD_SETTINGS:
         return cmd_settings_reply(args->rest_argc, args->rest_argv);
     case CLI_CMD_NONE:

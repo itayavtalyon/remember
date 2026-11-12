@@ -400,6 +400,22 @@ typedef struct {
  */
 StoreStatus store_brain_new_id(Store *s, StoreBrainId *out);
 
+/* Copy brain_meta.brain_id into out. out_cap includes the NUL. */
+StoreStatus store_brain_id(Store *s, char *out, size_t out_cap);
+
+/* Replace brain_meta.brain_id with a canonical UUID v7. No other row changes. */
+StoreStatus store_brain_set_id(Store *s, const char *brain_id);
+
+/* Write a new UUID v7 into out. Does not touch the database. */
+int store_mint_uuid(char *out, size_t out_cap);
+
+/* True when path is a brain file whose brain_meta.brain_id equals brain_id.
+   A missing file, a file that will not open, or a different id is false. */
+bool store_path_has_brain_id(const char *path, const char *brain_id);
+
+/* False when the main database was opened read-only. */
+bool store_is_writable(const Store *s);
+
 /* Release heap fields of *e and zero it. Safe with NULL e or zeroed Entry. */
 void store_entry_free(Entry *e);
 

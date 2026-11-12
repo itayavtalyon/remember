@@ -102,6 +102,9 @@ set_property(SOURCE
     src/store_sqlite.c
     src/normalize.c
     src/settings.c
+    src/plugin_manifest.c
+    src/brains.c
+    src/brain_note.c
     src/sync_credential.c
     src/unicode.c
     src/search_terms.c
@@ -238,6 +241,9 @@ set(REMEMBER_LIB_SOURCES
     src/store_sqlite.c
     src/normalize.c
     src/settings.c
+    src/plugin_manifest.c
+    src/brains.c
+    src/brain_note.c
     src/sync_credential.c
     src/unicode.c
     src/search_terms.c
@@ -346,6 +352,7 @@ set(REMEMBER_TEST_SOURCES
     tests/test_envelope.c
     tests/test_export.c
     tests/test_import_formats.c
+    tests/test_plugins.c
     tests/fixture_roundtrip.c
 )
 add_executable(remember_tests
@@ -402,6 +409,7 @@ add_executable(remember_store_tests
     src/store_sqlite.c
     src/normalize.c
     src/settings.c
+    src/plugin_manifest.c
     src/unicode.c
     src/search_terms.c
     src/output.c

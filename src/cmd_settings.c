@@ -8,6 +8,7 @@
 #include "export_format.h"
 #include "normalize.h"
 #include "output.h"
+#include "plugin_manifest.h"
 #include "settings.h"
 #include "store.h"
 #include "sync_credential.h"
@@ -444,10 +445,18 @@ static const char *type_token(SettingType type)
     case SETTING_DURATION:
         return "duration";
     case SETTING_STRING:
+    case SETTING_TEXT:
         return "string";
     case SETTING_STRING_LIST:
-    default:
+    case SETTING_TEXT_LIST:
         return "string_list";
+    case SETTING_BOOLEAN:
+        return "boolean";
+    case SETTING_ENUM:
+        return "enum";
+    case SETTING_SIZE:
+    default:
+        return "size";
     }
 }
 
@@ -493,6 +502,41 @@ static int report_unknown(const char *key)
 
     if (plugin_manifest_key(key)) {
         fix = k_manifest_fix;
+    } else {
+        char folded[SETTING_KEY_MAX + 1];
+        char plugin[41];
+        const char *dot = NULL;
+        const char *rest = NULL;
+
+        if (setting_key_fold(key, folded, sizeof(folded)) &&
+            strncmp(folded, "plugin.", PLUGIN_DOT_LEN) == 0) {
+            dot = strchr(folded + PLUGIN_DOT_LEN, '.');
+            rest = (dot != NULL) ? dot + 1 : NULL;
+            if (dot != NULL && rest != NULL && rest[0] != '\0' &&
+                (size_t)(dot - (folded + PLUGIN_DOT_LEN)) <= 40U) {
+                memcpy(plugin, folded + PLUGIN_DOT_LEN, (size_t)(dot - (folded + PLUGIN_DOT_LEN)));
+                plugin[dot - (folded + PLUGIN_DOT_LEN)] = '\0';
+                if (plugin_name_ok(plugin) && !plugin_name_installed(plugin)) {
+                    n = snprintf(NULL, 0,
+                                 "unknown setting \"%s\": plugin %s isn't installed.", key, plugin);
+                    if (n < 0) {
+                        err_msg(DIAG_INTERNAL, "internal error");
+                        return REMEMBER_ERR;
+                    }
+                    msg = (char *)malloc((size_t)n + 1U);
+                    if (msg == NULL) {
+                        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+                        return REMEMBER_ERR;
+                    }
+                    (void)snprintf(msg, (size_t)n + 1U,
+                                   "unknown setting \"%s\": plugin %s isn't installed.", key,
+                                   plugin);
+                    (void)diag_error_fix(DIAG_SETTING_UNKNOWN, msg, fix);
+                    free(msg);
+                    return REMEMBER_NOT_FOUND;
+                }
+            }
+        }
     }
     if (suggest != NULL) {
         n = snprintf(NULL, 0, "unknown setting \"%s\". Did you mean \"%s\"?", key, suggest);
@@ -639,7 +683,10 @@ static bool json_text_ok(SettingType type, const char *text)
     if (type == SETTING_INTEGER) {
         return setting_integer(text, &n);
     }
-    if (type == SETTING_STRING) {
+    if (type == SETTING_BOOLEAN) {
+        return strcmp(text, "true") == 0 || strcmp(text, "false") == 0;
+    }
+    if (type == SETTING_STRING || type == SETTING_TEXT || type == SETTING_ENUM) {
         return setting_quoted_plain(text, inner, sizeof(inner));
     }
     if (type == SETTING_DURATION) {
@@ -649,6 +696,14 @@ static bool json_text_ok(SettingType type, const char *text)
             return false;
         }
         return norm_duration_canonical(inner, &ms, canon, sizeof(canon));
+    }
+    if (type == SETTING_SIZE) {
+        char canon[NORM_MEASURE_CANON_CAP];
+
+        if (!setting_quoted_plain(text, inner, sizeof(inner))) {
+            return false;
+        }
+        return norm_size_canonical(inner, &ms, canon, sizeof(canon));
     }
     return array_plain(text);
 }
@@ -861,7 +916,7 @@ static int fill_display(SettingType type, const char *json, char *out, size_t ca
         memcpy(out, "(unset)", (size_t)UNSET_CHARS);
         return 0;
     }
-    if (type == SETTING_INTEGER) {
+    if (type == SETTING_INTEGER || type == SETTING_BOOLEAN) {
         size_t n = strlen(json);
 
         if (n >= cap) {
@@ -870,7 +925,8 @@ static int fill_display(SettingType type, const char *json, char *out, size_t ca
         memcpy(out, json, n + 1U);
         return 0;
     }
-    if (type == SETTING_STRING || type == SETTING_DURATION) {
+    if (type == SETTING_STRING || type == SETTING_DURATION || type == SETTING_SIZE ||
+        type == SETTING_ENUM || type == SETTING_TEXT) {
         char inner[SETTING_VALUE_CAP];
 
         if (!setting_quoted_plain(json, inner, sizeof(inner))) {
@@ -1402,12 +1458,55 @@ static bool duration_shape(const char *text)
     return false;
 }
 
+/* ^[0-9]+(\.[0-9]+)?(B|KiB|MiB)$ . A match that still fails canonical is sub-byte. */
+static bool size_shape(const char *text)
+{
+    size_t i = 0;
+
+    if (text == NULL || text[0] < '0' || text[0] > '9') {
+        return false;
+    }
+    while (text[i] >= '0' && text[i] <= '9') {
+        i++;
+    }
+    if (text[i] == '.') {
+        i++;
+        if (text[i] < '0' || text[i] > '9') {
+            return false;
+        }
+        while (text[i] >= '0' && text[i] <= '9') {
+            i++;
+        }
+    }
+    if (text[i] == 'B' && text[i + 1] == '\0') {
+        return true;
+    }
+    if (text[i] == 'K' && text[i + 1] == 'i' && text[i + 2] == 'B' && text[i + 3] == '\0') {
+        return true;
+    }
+    if (text[i] == 'M' && text[i + 1] == 'i' && text[i + 2] == 'B' && text[i + 3] == '\0') {
+        return true;
+    }
+    return false;
+}
+
 static int format_bound(const SettingSpec *spec, long long value, char *buf, size_t cap)
 {
     long long unit = value;
     const char *suffix = "";
     int wrote = 0;
 
+    if (spec->type == SETTING_SIZE) {
+        char raw[32];
+        long long bytes = 0;
+
+        wrote = snprintf(raw, sizeof(raw), "%lldB", value);
+        if (wrote < 0 || (size_t)wrote >= sizeof(raw) ||
+            !norm_size_canonical(raw, &bytes, buf, cap)) {
+            return -1;
+        }
+        return 0;
+    }
     if (spec->type != SETTING_INTEGER) {
         if (value % (long long)MS_PER_HOUR == 0 && value / (long long)MS_PER_HOUR != 0) {
             unit = value / (long long)MS_PER_HOUR;
@@ -1511,6 +1610,30 @@ static int report_scalar_invalid(const SettingSpec *spec, const char *value)
     if (spec->type == SETTING_INTEGER) {
         msg = fmt_alloc("\"%s\" needs a whole number; you gave \"%s\".", spec->key, value);
         return emit_invalid(spec, value, msg, k_integer_fix, NULL, 0U);
+    }
+    if (spec->type == SETTING_BOOLEAN) {
+        msg = fmt_alloc("\"%s\" must be true or false; you gave \"%s\".", spec->key, value);
+        return emit_invalid(spec, value, msg, "Use true or false.", NULL, 0U);
+    }
+    if (spec->type == SETTING_SIZE && size_shape(value)) {
+        msg = fmt_alloc("\"%s\" can't be \"%s\": a size must be a whole number of bytes.", spec->key,
+                        value);
+        return emit_invalid(spec, value, msg, "Use a whole number of bytes, like 512B or 2KiB.",
+                            NULL, 0U);
+    }
+    if (spec->type == SETTING_SIZE) {
+        msg = fmt_alloc("\"%s\" needs a size with a unit; you gave \"%s\".", spec->key, value);
+        return emit_invalid(spec, value, msg, "Use a number with B, KiB, or MiB, like 512KiB or 2MiB.",
+                            NULL, 0U);
+    }
+    if (spec->type == SETTING_ENUM) {
+        msg = fmt_alloc("\"%s\" must be one of its values; you gave \"%s\".", spec->key, value);
+        return emit_invalid(spec, value, msg, "Use one of the values in plugin.json.", NULL, 0U);
+    }
+    if (spec->type == SETTING_TEXT) {
+        msg = fmt_alloc("\"%s\" needs plain text; you gave \"%s\".", spec->key, value);
+        return emit_invalid(spec, value, msg, "Use plain text, with no quotes or control characters.",
+                            NULL, 0U);
     }
     if (spec->type == SETTING_STRING) {
         msg = fmt_alloc("\"%s\" isn't a helper id.", value);
@@ -3211,7 +3334,7 @@ enum {
     VIEW_CURSOR_PAD = 7,
     LIST_PAGE = 100,
     HISTORY_PAGE = 50,
-    REGISTRY_CAP = 64,
+    REGISTRY_CAP = 256,
     CURSOR_DOC_CAP = 512,
     CURSOR_NAME_CAP = 4,
     CURSOR_FIELD_CAP = 128,
@@ -4303,6 +4426,18 @@ static int write_bound_json(FILE *out, const SettingSpec *spec, const char *name
 
     if (spec->type == SETTING_INTEGER) {
         return fprintf(out, ",\"%s\":%lld", name, value) < 0 ? -1 : 0;
+    }
+    if (spec->type == SETTING_SIZE) {
+        const char *bytes_name = "min_bytes";
+
+        if (strcmp(name, "max") == 0) {
+            bytes_name = "max_bytes";
+        }
+        if (format_bound(spec, value, text, sizeof(text)) != 0) {
+            return -1;
+        }
+        return fprintf(out, ",\"%s\":\"%s\",\"%s\":%lld", name, text, bytes_name, value) < 0 ? -1
+                                                                                             : 0;
     }
     if (format_bound(spec, value, text, sizeof(text)) != 0) {
         return -1;

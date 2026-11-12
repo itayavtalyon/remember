@@ -1406,7 +1406,7 @@ TEST(envelope_brain_new_id_replaces_only_the_brain_id)
 
     r = run_remember(bare, alone, sizeof alone / sizeof alone[0], NULL);
     ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STREQ(r.err, "remember: brain takes 'new-id'\n");
+    ASSERT_STREQ(r.err, "remember: brain takes 'new-id', 'list', or 'prune'\n");
     ASSERT_TRUE(access(bare, F_OK) != 0);
     cmd_result_free(&r);
 

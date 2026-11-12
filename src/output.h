@@ -117,6 +117,12 @@ int output_device_new_data(FILE *out, const char *device_id, const char *previou
 /* brain new-id data{brain_id, previous_brain_id}. */
 int output_brain_new_id_data(FILE *out, const StoreBrainId *ids);
 
+/* data{field:[strings]}. field is a fixed token the caller owns. */
+int output_string_list_data(FILE *out, const char *field, const char *const *items, size_t count);
+
+/* data{removed:n}. */
+int output_removed_count_data(FILE *out, size_t removed);
+
 /* conflicts --json list. */
 int output_conflicts_data(FILE *out, const StoreConflict *rows, size_t count);
 

@@ -247,10 +247,11 @@ TEST(key_grammar_folds_hyphens_and_requires_a_full_key)
     ASSERT_FALSE(setting_key_fold(key, out, sizeof(out)));
 }
 
-TEST(registry_lists_the_six_keys)
+TEST(registry_lists_compiled_keys_and_hybrid)
 {
     size_t n = 0;
     const SettingSpec *all = setting_registry(&n);
+    const SettingSpec *hybrid = NULL;
     const SettingSpec *pool = NULL;
     const SettingSpec *prefixes = NULL;
     const SettingSpec *budget = NULL;
@@ -258,8 +259,17 @@ TEST(registry_lists_the_six_keys)
     const SettingSpec *idle = NULL;
     const SettingSpec *helper = NULL;
 
-    ASSERT_EQ_INT((long long)n, 6);
+    ASSERT_EQ_INT((long long)n, 7);
     ASSERT_TRUE(setting_registry(NULL) == all);
+    hybrid = setting_by_key("plugin.hybrid.enabled");
+    ASSERT_TRUE(hybrid != NULL);
+    if (hybrid == NULL) {
+        return;
+    }
+    ASSERT_EQ_INT(hybrid->type, SETTING_BOOLEAN);
+    ASSERT_STREQ(hybrid->default_text, "false");
+    ASSERT_TRUE(hybrid->allow_brain);
+    ASSERT_TRUE(hybrid->allow_user);
     pool = setting_by_key("remember.search.candidate-pool");
     ASSERT_TRUE(pool != NULL);
     if (pool == NULL) {
@@ -8804,7 +8814,8 @@ TEST(list_prints_c13_lines_and_filters)
     got = get_at(brain, userdb, all, 2U);
     ASSERT_EQ_INT(got.exit_code, 0);
     ASSERT_STREQ(got.err, "");
-    ASSERT_STREQ(got.out, "remember.buckets.prefixes = project: status:   (default)\n"
+    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = false   (default)\n"
+                          "remember.buckets.prefixes = project: status:   (default)\n"
                           "remember.plugins.chain_budget = 2s   (user)\n"
                           "remember.plugins.idle_timeout = 10m   (default)\n"
                           "remember.search.candidate_pool = 400   (brain)\n"
@@ -8824,7 +8835,8 @@ TEST(list_prints_c13_lines_and_filters)
                           "remember.search.candidate_pool = 400   (brain)\n");
     cmd_result_free(&got);
     got = get_at(brain, userdb, user, 4U);
-    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = 2s   (user)\n"
+    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = (unset)   (user)\n"
+                          "remember.plugins.chain_budget = 2s   (user)\n"
                           "remember.plugins.idle_timeout = (unset)   (user)\n"
                           "remember.search.candidate_pool = (unset)   (user)\n"
                           "remember.search.max_results = (unset)   (user)\n"
@@ -8916,16 +8928,16 @@ TEST(list_pages_with_a_cursor_that_keeps_its_filters)
     store_close(store);
     got = get_at(brain, userdb, first, 4U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STREQ(got.out, "remember.buckets.prefixes = project: status:   (default)\n"
-                          "remember.plugins.chain_budget = 1.5s   (default)\n");
+    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = false   (default)\n"
+                          "remember.buckets.prefixes = project: status:   (default)\n");
     ASSERT_TRUE(strncmp(got.err, "remember: more settings. Run 'remember settings list --cursor ",
                         62) == 0);
     ASSERT_STR_CONTAINS(got.err, "' to see them.\n");
     take_cursor(got.err, "--cursor ", cursor, sizeof(cursor));
     cmd_result_free(&got);
     got = get_at(brain, userdb, next, 6U);
-    ASSERT_STREQ(got.out, "remember.plugins.idle_timeout = 10m   (default)\n"
-                          "remember.search.candidate_pool = 200   (default)\n");
+    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = 1.5s   (default)\n"
+                          "remember.plugins.idle_timeout = 10m   (default)\n");
     ASSERT_STR_CONTAINS(got.err, "remember: more settings.");
     cmd_result_free(&got);
     got = get_at(brain, userdb, other, 6U);
@@ -8947,11 +8959,11 @@ TEST(list_pages_with_a_cursor_that_keeps_its_filters)
         cmd_result_free(&got);
     }
     got = get_at(brain, userdb, user_first, 6U);
-    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = (unset)   (user)\n");
+    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = (unset)   (user)\n");
     take_cursor(got.err, "--cursor ", scoped, sizeof(scoped));
     cmd_result_free(&got);
     got = get_at(brain, userdb, user_next, 6U);
-    ASSERT_STREQ(got.out, "remember.plugins.idle_timeout = (unset)   (user)\n");
+    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = (unset)   (user)\n");
     cmd_result_free(&got);
     got = get_at(brain, userdb, zero, 4U);
     ASSERT_EQ_INT(got.exit_code, 1);
@@ -9294,6 +9306,11 @@ TEST(explain_prints_the_block_and_the_entry)
     cmd_result_free(&got);
     got = get_at(brain, userdb, all, 3U);
     ASSERT_TRUE(snprintf(want, sizeof(want), "%s",
+                         "plugin.hybrid.enabled  (boolean, default false)\n"
+                         "  Whether this plugin runs.\n"
+                         "  Can be set for: user, brain\n"
+                         "  Now: false, from default\n"
+                         "\n"
                          "remember.buckets.prefixes  (string_list, default project: status:)\n"
                          "  The tag prefixes that group memories into buckets.\n"
                          "  Can be set for: brain\n"
@@ -9672,7 +9689,7 @@ void register_settings_tests(void)
     RUN_TEST(size_rejects_a_fraction_of_a_byte);
     RUN_TEST(integer_grammar);
     RUN_TEST(key_grammar_folds_hyphens_and_requires_a_full_key);
-    RUN_TEST(registry_lists_the_six_keys);
+    RUN_TEST(registry_lists_compiled_keys_and_hybrid);
     RUN_TEST(user_db_path_follows_remember_user_db_then_xdg_then_home);
     RUN_TEST(user_db_is_created_on_ensure_not_when_a_brain_opens);
     RUN_TEST(ensure_leaves_a_non_database_file_unchanged);

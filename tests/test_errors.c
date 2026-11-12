@@ -82,6 +82,14 @@ static const char *const k_error_codes[] = {
     "quota_exceeded",
     "confirmation_required",
     "setting_from_hook",
+    "wrong_bin",
+    "plugin_run_forbidden",
+    "plugin_approval_required",
+    "plugin_approval_denied",
+    "plugin_exists",
+    "plugin_not_rerunnable",
+    "plugin_unsupported",
+    "plugin_backfill_incomplete",
 };
 
 /* error.fix and retryable per code, in catalog order (decision:plan21-error-fix-drafts-c42,
@@ -132,6 +140,14 @@ static const ExpectedFix k_error_fixes[] = {
     {"Reset settings you don't need with 'remember settings reset'.", "false"},
     {"Run the command again with --yes to confirm.", "false"},
     {"Change them yourself in a terminal or in Settings.", "false"},
+    {"Run 'remember delete <key>' first.", "false"},
+    {"Run it yourself in a terminal.", "false"},
+    {"Run '<command>' in your own terminal.", "false"},
+    {"To try again, run '<command>' and type \"<name>\" to allow it.", "false"},
+    {"Give your plugin another name in its plugin.json.", "false"},
+    {"Run 'remember plugin log <name>' to see its runs.", "false"},
+    {"Use a build of remember that can start programs.", "false"},
+    {"Run '<command>' again to continue where it stopped.", "false"},
 };
 
 /* Unit tests pick the mode per call. JSON mode buffers the notice for the
@@ -260,6 +276,13 @@ TEST(error_catalog_rejects_names_outside_e4_3)
 static const char *const k_warning_codes[] = {
     "raw_query_ignored",    "deprecated_flag", "synced_folder",          "setting_invalid",
     "flag_meaning_changed", "unknown_field",   "setting_import_skipped",
+    "brain_id_cloned",      "brain_missing",   "plugin_untrusted",
+    "plugin_missing",       "plugin_preflight_failed", "plugin_dispatch_failed",
+    "plugin_unsupported",   "plugin_dev_mode", "plugin_disabled_crash_loop",
+    "plugin_filter_timeout", "plugin_filter_failed", "plugin_filter_cold_start",
+    "plugin_action_timeout", "plugin_action_failed", "plugin_additions_capped",
+    "plugin_note_truncated", "plugin_request_trimmed", "plugin_loop_halted",
+    "plugin_chain_capped",
 };
 
 TEST(warning_catalog_round_trips_every_code)

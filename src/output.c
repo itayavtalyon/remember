@@ -1137,6 +1137,40 @@ int output_device_new_data(FILE *out, const char *device_id, const char *previou
     return 0;
 }
 
+int output_string_list_data(FILE *out, const char *field, const char *const *items, size_t count)
+{
+    size_t i = 0;
+
+    if (out == NULL || field == NULL || (count > 0U && items == NULL)) {
+        return -1;
+    }
+    if (write_data_open(out) != 0 || fputc('"', out) == EOF || fputs(field, out) < 0 ||
+        fputs("\":[", out) < 0) {
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        if ((i > 0U && fputc(',', out) == EOF) || output_json_string(out, items[i]) != 0) {
+            return -1;
+        }
+    }
+    if (fputc(']', out) == EOF || fputs(DATA_END, out) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int output_removed_count_data(FILE *out, size_t removed)
+{
+    if (out == NULL) {
+        return -1;
+    }
+    if (write_data_open(out) != 0 || fprintf(out, "\"removed\":%zu", removed) < 0 ||
+        fputs(DATA_END, out) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
 /* brain_id then previous_brain_id: the new id, then the id it replaced. */
 int output_brain_new_id_data(FILE *out, const StoreBrainId *ids)
 {

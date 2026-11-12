@@ -10,15 +10,21 @@ enum { SETTING_KEY_MAX = 96 };
 typedef enum SettingType {
     SETTING_INTEGER = 0,
     SETTING_DURATION,
-    SETTING_STRING,
-    SETTING_STRING_LIST
+    SETTING_STRING,      /* credential helper id */
+    SETTING_STRING_LIST, /* bucket prefixes */
+    SETTING_BOOLEAN,
+    SETTING_ENUM,
+    SETTING_SIZE,
+    SETTING_TEXT,      /* a plugin string setting */
+    SETTING_TEXT_LIST  /* a plugin string_list setting */
 } SettingType;
 
-/* One compiled-in registry row. min/max are milliseconds for a duration
-   and the integer itself for an integer. Both 0 means the type has no
-   numeric range. default_text is NULL when the row has no single stored
+/* One registry row. min/max are milliseconds for a duration, bytes for a
+   size, and the integer itself for an integer. Both 0 means the type has
+   no numeric range. default_text is NULL when the row has no single stored
    default. Prefixes still resolve to project: and status: with no row
-   written until set. */
+   written until set. values is NULL when the type is not an enum.
+   max_items 0 means a list has no count cap beyond the value-size cap. */
 typedef struct SettingSpec {
     const char *key;
     const char *default_text;
@@ -26,12 +32,15 @@ typedef struct SettingSpec {
     const char *description;
     /* One related key or NULL (decision:plan20-empty-list-related). */
     const char *related;
+    const char *const *values;
     long long min_value;
     long long max_value;
+    size_t nvalues;
+    int max_items;
     SettingType type;
     bool allow_brain;
     bool allow_user;
-    char pad_[2]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[6]; /* explicit tail padding (kept -Wpadded-clean) */
 } SettingSpec;
 
 /* Rewrite '-' to '_' and require namespace '.' segment { '.' segment }

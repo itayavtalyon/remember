@@ -41,8 +41,9 @@ int cmd_settings(Store *s, bool json, int rest_argc, const char **rest_argv);
 int settings_import_warn_skips(const SettingImportReport *rep, bool settings_alone);
 /* "setting.get" when rest starts with get, otherwise "unknown". */
 const char *cmd_settings_reply(int rest_argc, const char **rest_argv);
-/* 0 for exactly `new-id`; else prints usage and returns -1. Runs before open,
-   so `remember brain` does not create a brain file. */
+/* 0 for `new-id`, `list`, or `prune`; else prints usage and returns -1.
+   Runs before open, so `remember brain` does not create a brain file. */
 int cmd_brain_reject_args(int rest_argc, const char **rest_argv);
+const char *cmd_brain_reply(int rest_argc, const char **rest_argv);
 
 #endif /* REMEMBER_COMMANDS_H */

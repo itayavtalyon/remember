@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "normalize.h"
+#include "plugin_manifest.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -189,13 +190,42 @@ bool setting_integer(const char *src, long long *out)
     return true;
 }
 
+enum { SETTING_STATIC_COUNT = sizeof(k_registry) / sizeof(k_registry[0]) };
+enum { SETTING_VIEW_MAX = SETTING_STATIC_COUNT + 64 };
+
+static SettingSpec g_view[SETTING_VIEW_MAX];
+static size_t g_view_count;
+static unsigned g_view_generation;
+
 /* cppcheck-suppress staticFunction ; public API (settings.h); used by tests */
 const SettingSpec *setting_registry(size_t *count)
 {
-    if (count != NULL) {
-        *count = sizeof(k_registry) / sizeof(k_registry[0]);
+    unsigned generation = plugin_registry_generation();
+    size_t extra = 0;
+    size_t i = 0;
+
+    if (g_view_generation != generation) {
+        extra = plugin_generated_count();
+        if (extra > (size_t)SETTING_VIEW_MAX - (size_t)SETTING_STATIC_COUNT) {
+            extra = (size_t)SETTING_VIEW_MAX - (size_t)SETTING_STATIC_COUNT;
+        }
+        for (i = 0; i < (size_t)SETTING_STATIC_COUNT; i++) {
+            g_view[i] = k_registry[i];
+        }
+        for (i = 0; i < extra; i++) {
+            const SettingSpec *spec = plugin_generated_at(i);
+
+            if (spec != NULL) {
+                g_view[(size_t)SETTING_STATIC_COUNT + i] = *spec;
+            }
+        }
+        g_view_count = (size_t)SETTING_STATIC_COUNT + extra;
+        g_view_generation = generation;
     }
-    return k_registry;
+    if (count != NULL) {
+        *count = g_view_count;
+    }
+    return g_view;
 }
 
 /* cppcheck-suppress staticFunction ; public API (settings.h); used by tests */
@@ -339,7 +369,8 @@ static void default_json(const SettingSpec *spec, char *out, size_t cap, bool *h
     if (spec->default_text == NULL) {
         return;
     }
-    if (spec->type == SETTING_DURATION) {
+    if (spec->type == SETTING_DURATION || spec->type == SETTING_SIZE || spec->type == SETTING_ENUM ||
+        spec->type == SETTING_TEXT || spec->type == SETTING_STRING) {
         if (!json_quote(spec->default_text, out, cap)) {
             return;
         }
@@ -370,7 +401,8 @@ static SettingStatus canon_integer(const SettingSpec *spec, const char *src, cha
     if (!setting_integer(src, &v)) {
         return SETTING_ERR_INVALID;
     }
-    if (v < spec->min_value || v > spec->max_value) {
+    if ((spec->min_value != 0 || spec->max_value != 0) &&
+        (v < spec->min_value || v > spec->max_value)) {
         return SETTING_ERR_RANGE;
     }
     /* The caller passes SETTING_VALUE_CAP. A decimal long long fits in it. */
@@ -387,11 +419,132 @@ static SettingStatus canon_duration(const SettingSpec *spec, const char *src, ch
     if (!norm_duration_canonical(src, &ms, canon, sizeof(canon))) {
         return SETTING_ERR_INVALID;
     }
-    if (ms < spec->min_value || ms > spec->max_value) {
+    if ((spec->min_value != 0 || spec->max_value != 0) &&
+        (ms < spec->min_value || ms > spec->max_value)) {
         return SETTING_ERR_RANGE;
     }
     /* Canonical durations fit in SETTING_VALUE_CAP, which the caller passes. */
     (void)json_quote(canon, json, json_cap);
+    return SETTING_OK;
+}
+
+static bool range_set(const SettingSpec *spec)
+{
+    return spec->min_value != 0 || spec->max_value != 0;
+}
+
+static SettingStatus canon_boolean(const char *src, char *json, size_t json_cap)
+{
+    if (strcmp(src, "true") != 0 && strcmp(src, "false") != 0) {
+        return SETTING_ERR_INVALID;
+    }
+    if (strlen(src) >= json_cap) {
+        return SETTING_ERR_QUOTA;
+    }
+    memcpy(json, src, strlen(src) + 1U);
+    return SETTING_OK;
+}
+
+static SettingStatus canon_enum(const SettingSpec *spec, const char *src, char *json,
+                                size_t json_cap)
+{
+    size_t i = 0;
+
+    if (spec->values == NULL) {
+        return SETTING_ERR_INVALID;
+    }
+    for (i = 0; i < spec->nvalues; i++) {
+        if (spec->values[i] != NULL && strcmp(spec->values[i], src) == 0) {
+            if (!json_quote(src, json, json_cap)) {
+                return SETTING_ERR_QUOTA;
+            }
+            return SETTING_OK;
+        }
+    }
+    return SETTING_ERR_INVALID;
+}
+
+static SettingStatus canon_size(const SettingSpec *spec, const char *src, char *json,
+                                size_t json_cap)
+{
+    char canon[NORM_MEASURE_CANON_CAP];
+    long long bytes = 0;
+
+    if (!norm_size_canonical(src, &bytes, canon, sizeof(canon))) {
+        return SETTING_ERR_INVALID;
+    }
+    if (range_set(spec) && (bytes < spec->min_value || bytes > spec->max_value)) {
+        return SETTING_ERR_RANGE;
+    }
+    if (!json_quote(canon, json, json_cap)) {
+        return SETTING_ERR_QUOTA;
+    }
+    return SETTING_OK;
+}
+
+static SettingStatus canon_text(const char *src, char *json, size_t json_cap)
+{
+    size_t i = 0;
+
+    for (i = 0; src[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)src[i];
+
+        if (ch < (unsigned char)ASCII_UNIT || ch == (unsigned char)ASCII_DEL || ch == '"' ||
+            ch == '\\') {
+            return SETTING_ERR_INVALID;
+        }
+    }
+    if (!json_quote(src, json, json_cap)) {
+        return SETTING_ERR_QUOTA;
+    }
+    if (strlen(json) > (size_t)SETTING_VALUE_MAX) {
+        json[0] = '\0';
+        return SETTING_ERR_QUOTA;
+    }
+    return SETTING_OK;
+}
+
+static SettingStatus canon_text_list(const SettingSpec *spec, const char *const *items,
+                                     size_t nitems, char *json, size_t json_cap)
+{
+    size_t i = 0;
+    size_t pos = 0;
+
+    if (spec->max_items > 0 && nitems > (size_t)spec->max_items) {
+        return SETTING_ERR_RANGE;
+    }
+    if (nitems > 0U && items == NULL) {
+        return SETTING_ERR_INVALID;
+    }
+    if (pos + 1U >= json_cap) {
+        return SETTING_ERR_QUOTA;
+    }
+    json[pos++] = '[';
+    for (i = 0; i < nitems; i++) {
+        char one[SETTING_VALUE_CAP];
+        size_t n = 0;
+
+        if (items[i] == NULL || canon_text(items[i], one, sizeof(one)) != SETTING_OK) {
+            json[0] = '\0';
+            return SETTING_ERR_INVALID;
+        }
+        n = strlen(one);
+        if (pos + n + 2U >= json_cap) {
+            json[0] = '\0';
+            return SETTING_ERR_QUOTA;
+        }
+        if (i > 0U) {
+            json[pos++] = ',';
+        }
+        memcpy(json + pos, one, n);
+        pos += n;
+    }
+    json[pos++] = ']';
+    json[pos] = '\0';
+    if (pos > (size_t)SETTING_VALUE_MAX) {
+        json[0] = '\0';
+        return SETTING_ERR_QUOTA;
+    }
     return SETTING_OK;
 }
 
@@ -539,6 +692,9 @@ static SettingStatus setting_canon(const SettingSpec *spec, const char *const *i
         }
         return canon_prefixes(items, nitems, json, json_cap, err, errlen);
     }
+    if (spec->type == SETTING_TEXT_LIST) {
+        return canon_text_list(spec, items, nitems, json, json_cap);
+    }
     if (items == NULL || nitems != 1U || items[0] == NULL) {
         return SETTING_ERR_INVALID;
     }
@@ -547,6 +703,18 @@ static SettingStatus setting_canon(const SettingSpec *spec, const char *const *i
     }
     if (spec->type == SETTING_DURATION) {
         return canon_duration(spec, items[0], json, json_cap);
+    }
+    if (spec->type == SETTING_BOOLEAN) {
+        return canon_boolean(items[0], json, json_cap);
+    }
+    if (spec->type == SETTING_ENUM) {
+        return canon_enum(spec, items[0], json, json_cap);
+    }
+    if (spec->type == SETTING_SIZE) {
+        return canon_size(spec, items[0], json, json_cap);
+    }
+    if (spec->type == SETTING_TEXT) {
+        return canon_text(items[0], json, json_cap);
     }
     return canon_helper(items[0], json, json_cap);
 }

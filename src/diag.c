@@ -87,6 +87,14 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "quota_exceeded",
     [DIAG_CONFIRMATION_REQUIRED] = "confirmation_required",
     [DIAG_SETTING_FROM_HOOK] = "setting_from_hook",
+    [DIAG_WRONG_BIN] = "wrong_bin",
+    [DIAG_PLUGIN_RUN_FORBIDDEN] = "plugin_run_forbidden",
+    [DIAG_PLUGIN_APPROVAL_REQUIRED] = "plugin_approval_required",
+    [DIAG_PLUGIN_APPROVAL_DENIED] = "plugin_approval_denied",
+    [DIAG_PLUGIN_EXISTS] = "plugin_exists",
+    [DIAG_PLUGIN_NOT_RERUNNABLE] = "plugin_not_rerunnable",
+    [DIAG_PLUGIN_UNSUPPORTED] = "plugin_unsupported",
+    [DIAG_PLUGIN_BACKFILL_INCOMPLETE] = "plugin_backfill_incomplete",
 };
 
 /* error.fix per code (decision:plan21-error-fix-drafts-c42). The SQLite codes
@@ -140,6 +148,14 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "Reset settings you don't need with 'remember settings reset'.",
     [DIAG_CONFIRMATION_REQUIRED] = "Run the command again with --yes to confirm.",
     [DIAG_SETTING_FROM_HOOK] = "Change them yourself in a terminal or in Settings.",
+    [DIAG_WRONG_BIN] = "Run 'remember delete <key>' first.",
+    [DIAG_PLUGIN_RUN_FORBIDDEN] = "Run it yourself in a terminal.",
+    [DIAG_PLUGIN_APPROVAL_REQUIRED] = "Run '<command>' in your own terminal.",
+    [DIAG_PLUGIN_APPROVAL_DENIED] = "To try again, run '<command>' and type \"<name>\" to allow it.",
+    [DIAG_PLUGIN_EXISTS] = "Give your plugin another name in its plugin.json.",
+    [DIAG_PLUGIN_NOT_RERUNNABLE] = "Run 'remember plugin log <name>' to see its runs.",
+    [DIAG_PLUGIN_UNSUPPORTED] = "Use a build of remember that can start programs.",
+    [DIAG_PLUGIN_BACKFILL_INCOMPLETE] = "Run '<command>' again to continue where it stopped.",
 };
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); remember_run */
@@ -170,6 +186,25 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_FLAG_MEANING_CHANGED] = "flag_meaning_changed",
     [DIAG_WARN_UNKNOWN_FIELD] = "unknown_field",
     [DIAG_WARN_SETTING_IMPORT_SKIPPED] = "setting_import_skipped",
+    [DIAG_WARN_BRAIN_ID_CLONED] = "brain_id_cloned",
+    [DIAG_WARN_BRAIN_MISSING] = "brain_missing",
+    [DIAG_WARN_PLUGIN_UNTRUSTED] = "plugin_untrusted",
+    [DIAG_WARN_PLUGIN_MISSING] = "plugin_missing",
+    [DIAG_WARN_PLUGIN_PREFLIGHT_FAILED] = "plugin_preflight_failed",
+    [DIAG_WARN_PLUGIN_DISPATCH_FAILED] = "plugin_dispatch_failed",
+    [DIAG_WARN_PLUGIN_UNSUPPORTED] = "plugin_unsupported",
+    [DIAG_WARN_PLUGIN_DEV_MODE] = "plugin_dev_mode",
+    [DIAG_WARN_PLUGIN_DISABLED_CRASH_LOOP] = "plugin_disabled_crash_loop",
+    [DIAG_WARN_PLUGIN_FILTER_TIMEOUT] = "plugin_filter_timeout",
+    [DIAG_WARN_PLUGIN_FILTER_FAILED] = "plugin_filter_failed",
+    [DIAG_WARN_PLUGIN_FILTER_COLD_START] = "plugin_filter_cold_start",
+    [DIAG_WARN_PLUGIN_ACTION_TIMEOUT] = "plugin_action_timeout",
+    [DIAG_WARN_PLUGIN_ACTION_FAILED] = "plugin_action_failed",
+    [DIAG_WARN_PLUGIN_ADDITIONS_CAPPED] = "plugin_additions_capped",
+    [DIAG_WARN_PLUGIN_NOTE_TRUNCATED] = "plugin_note_truncated",
+    [DIAG_WARN_PLUGIN_REQUEST_TRIMMED] = "plugin_request_trimmed",
+    [DIAG_WARN_PLUGIN_LOOP_HALTED] = "plugin_loop_halted",
+    [DIAG_WARN_PLUGIN_CHAIN_CAPPED] = "plugin_chain_capped",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -182,6 +217,25 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_FLAG_MEANING_CHANGED] = "warning: ",
     [DIAG_WARN_UNKNOWN_FIELD] = "warning: ",
     [DIAG_WARN_SETTING_IMPORT_SKIPPED] = "warning: ",
+    [DIAG_WARN_BRAIN_ID_CLONED] = "warning: ",
+    [DIAG_WARN_BRAIN_MISSING] = "warning: ",
+    [DIAG_WARN_PLUGIN_UNTRUSTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_MISSING] = "warning: ",
+    [DIAG_WARN_PLUGIN_PREFLIGHT_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_DISPATCH_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_UNSUPPORTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_DEV_MODE] = "warning: ",
+    [DIAG_WARN_PLUGIN_DISABLED_CRASH_LOOP] = "warning: ",
+    [DIAG_WARN_PLUGIN_FILTER_TIMEOUT] = "warning: ",
+    [DIAG_WARN_PLUGIN_FILTER_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_FILTER_COLD_START] = "warning: ",
+    [DIAG_WARN_PLUGIN_ACTION_TIMEOUT] = "warning: ",
+    [DIAG_WARN_PLUGIN_ACTION_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_ADDITIONS_CAPPED] = "warning: ",
+    [DIAG_WARN_PLUGIN_NOTE_TRUNCATED] = "warning: ",
+    [DIAG_WARN_PLUGIN_REQUEST_TRIMMED] = "warning: ",
+    [DIAG_WARN_PLUGIN_LOOP_HALTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_CHAIN_CAPPED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
