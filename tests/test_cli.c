@@ -369,9 +369,12 @@ static void check_requests_section(const char *spec, Seen *seen, Report *r)
     while (p < end) {
         const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
         size_t len = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
-        bool is_row = len > 0 && p[0] == '|' &&
-                      strncmp(p, k_req_header, strlen(k_req_header)) != 0 &&
-                      strncmp(p, k_rule, sizeof(k_rule) - 1) != 0;
+        bool is_row = false;
+
+        if (len > 0 && p[0] == '|' && strncmp(p, k_req_header, strlen(k_req_header)) != 0 &&
+            strncmp(p, k_rule, sizeof(k_rule) - 1) != 0) {
+            is_row = true;
+        }
 
         if (is_row && split_cells(p, len, cells, VT_REQ_CELLS + 1) != VT_REQ_CELLS) {
             report_add(r, "request row does not have 4 cells", cells[0]);
@@ -912,8 +915,10 @@ static bool is_write_without_surface(const ApiRow *row)
     if (row->cli != NULL && strncmp(row->cli, k_plugin_verb, strlen(k_plugin_verb)) == 0) {
         return true;
     }
-    return row->request != NULL &&
-           strncmp(row->request, k_plugin_request, strlen(k_plugin_request)) == 0;
+    if (row->request == NULL) {
+        return false;
+    }
+    return strncmp(row->request, k_plugin_request, strlen(k_plugin_request)) == 0;
 }
 
 /* X1-4 A as amended by decision:2026-11-18-surfaces-catalog-plus-rekey: REST and MCP carry only

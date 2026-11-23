@@ -262,17 +262,14 @@ TEST(open_copies_env_strings)
     Fixture f;
     RememberHandle *h = NULL;
     char *error_json = NULL;
-    char *brain = NULL;
-    char *user_db = NULL;
-    char *plugins = NULL;
-    char *runtime = NULL;
+    char brain[512];
+    char user_db[] = "/u/user-copy.db";
+    char plugins[] = "/p/plugins-copy";
+    char runtime[] = "/r/run-copy";
     const EngineEnv *e = NULL;
 
     given_fixture(&f);
-    brain = strdup(f.brain);
-    user_db = strdup("/u/user-copy.db");
-    plugins = strdup("/p/plugins-copy");
-    runtime = strdup("/r/run-copy");
+    (void)snprintf(brain, sizeof(brain), "%s", f.brain);
     f.env.user_db_path = user_db;
     f.env.plugins_dir = plugins;
     f.env.runtime_dir = runtime;
@@ -292,10 +289,6 @@ TEST(open_copies_env_strings)
     ASSERT_STREQ(e->pub.runtime_dir, "/r/run-copy");
     ASSERT_TRUE(e->pub.data_dir != f.data_dir);
     remember_close(h);
-    free(brain);
-    free(user_db);
-    free(plugins);
-    free(runtime);
     fixture_free(&f);
 }
 
@@ -747,12 +740,22 @@ static void given_seeded_brain(const Fixture *f)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the text, then from -> to
 static char *replace_all(const char *text, const char *from, const char *to)
 {
-    size_t cap = (strlen(text) * (strlen(to) + 1U)) + 1U;
-    char *out = (char *)malloc(cap);
-    char *w = out;
+    size_t cap = 0;
+    char *out = NULL;
+    char *w = NULL;
     const char *at = NULL;
 
+    ASSERT_TRUE(text != NULL);
+    if (text == NULL) {
+        return NULL;
+    }
+    cap = (strlen(text) * (strlen(to) + 1U)) + 1U;
+    out = (char *)malloc(cap);
     ASSERT_TRUE(out != NULL);
+    if (out == NULL) {
+        return NULL;
+    }
+    w = out;
     while ((at = strstr(text, from)) != NULL) {
         w += snprintf(w, cap - (size_t)(w - out), "%.*s%s", (int)(at - text), text, to);
         text = at + strlen(from);
@@ -766,7 +769,10 @@ static bool is_hex(char c)
     if (c >= '0' && c <= '9') {
         return true;
     }
-    return c >= 'a' && c <= 'f';
+    if (c >= 'a' && c <= 'f') {
+        return true;
+    }
+    return false;
 }
 
 /* A UUID (8-4-4-4-12 hex) starts at p. */
@@ -805,7 +811,7 @@ static char *normalized(const char *reply, const Fixture *f)
 {
     char *dir = dir_of_path(f->brain);
     char *no_dir = replace_all(reply, dir, "<DIR>");
-    char *out = (char *)malloc(strlen(no_dir) + 1U);
+    char *out = no_dir != NULL ? (char *)malloc(strlen(no_dir) + 1U) : NULL;
     const char *r = no_dir;
     char *w = out;
 
@@ -1979,6 +1985,53 @@ TEST(two_handles_keep_their_own_state_across_interleaved_calls)
     fixture_free(&f);
 }
 
+/* The reply type a call carries (plugin.enable runs a settings set) is the call's own: another
+   thread finishing a whole call while this one waits must not change it. */
+TEST(a_call_keeps_its_reply_type_while_another_thread_finishes_a_call)
+{
+    Fixture f;
+    RememberHandle *a = NULL;
+    RememberHandle *b = NULL;
+    RememberEnv env_b;
+    Gate gate;
+    char *error_json = NULL;
+    CallJob job;
+    pthread_t thread = 0;
+    char *reply = NULL;
+    struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
+    int spins = 0;
+
+    atomic_init(&gate.entered, 0);
+    atomic_init(&gate.release, 0);
+    given_fixture(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    env_b = f.env;
+    f.env.progress = progress_wait_on_gate;
+    f.env.callback_ctx = &gate;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &a, &error_json), 0);
+    ASSERT_EQ_INT(remember_open(&env_b, f.brain, &b, &error_json), 0);
+    job.h = a;
+    job.request = REQ("plugin.enable", "{\"name\":\"hooker\",\"scope\":\"brain\"}");
+    job.reply = NULL;
+    ASSERT_EQ_INT(pthread_create(&thread, NULL, call_in_thread, &job), 0);
+    while (atomic_load(&gate.entered) == 0 && spins++ < 10000) {
+        (void)nanosleep(&nap, NULL);
+    }
+    ASSERT_EQ_INT(atomic_load(&gate.entered), 1);
+    /* b waits out its busy timeout on the lock a holds, and its call ends. */
+    reply = call(b, REQ("tag.list", "{}"));
+    free(reply);
+    atomic_store(&gate.release, 1);
+    ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
+    ASSERT_STR_PREFIX(job.reply,
+                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
+                      "result\",\"data\":{\"setting\":{\"key\":\"plugin.hooker.enabled\"");
+    free(job.reply);
+    remember_close(a);
+    remember_close(b);
+    fixture_free(&f);
+}
+
 enum { THREAD_WRITES = 25 };
 
 typedef struct {
@@ -2184,6 +2237,37 @@ TEST(engine_reads_no_home)
     free(reply);
     remember_close(h);
     restore_path_vars(&saved);
+    fixture_free(&f);
+}
+
+/* An event shows the brain's path as the host gave it: only the CLI knows a home folder to write
+   as ~, and a handle's env has none, whatever HOME says. */
+TEST(handle_events_show_the_absolute_brain_path_and_never_a_home_tilde)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *dir = NULL;
+    char *path = NULL;
+    SavedVars saved = save_path_vars();
+
+    given_fixture(&f);
+    dir = dir_of_path(f.brain);
+    put_env("HOME", dir);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set",
+                     "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
+    free(call(h, REQ("memory.add", "{\"body\":\"an event\"}")));
+    path = harness_sqlite_query_line(f.brain,
+                                     "SELECT json_extract(payload, '$.brain.path') FROM outbox;");
+    ASSERT_TRUE(path != NULL);
+    ASSERT_STREQ(path != NULL ? path : "", f.brain);
+    free(path);
+    remember_close(h);
+    restore_path_vars(&saved);
+    free(dir);
     fixture_free(&f);
 }
 
@@ -2485,6 +2569,8 @@ void register_library_api_tests(void)
     RUN_TEST(call_same_handle_two_threads_handle_busy);
     RUN_TEST(two_handles_two_threads_both_succeed);
     RUN_TEST(two_handles_keep_their_own_state_across_interleaved_calls);
+    RUN_TEST(a_call_keeps_its_reply_type_while_another_thread_finishes_a_call);
+    RUN_TEST(handle_events_show_the_absolute_brain_path_and_never_a_home_tilde);
     RUN_TEST(null_confirm_is_never_yes);
     RUN_TEST(dispatch_never_called);
     RUN_TEST(engine_reads_no_home);

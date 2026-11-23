@@ -5494,11 +5494,12 @@ static int list_append_tag_exists(char *sql, size_t sql_cap, size_t *pos, int *n
  * Append shared list/search filter ANDs (source, key, tag EXISTS) at *pos / *nbinds.
  * Tags are AND'd via EXISTS subqueries (one per tag). Returns -1 if truncated.
  */
-/* The clause of one set of bins (ListQuery.bin_mask), with ph the placeholder number of now.
+/* The clause of one set of bins (ListQuery.bin_mask), with placeholder the number of now's ?N.
    Live and Expired together are every row that is not deleted, and all three are every row:
-   neither reads the clock. Returns snprintf's count; *needs_now says the clause reads ?ph. */
+   neither reads the clock. Returns snprintf's count; *needs_now says the clause reads ?placeholder.
+ */
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
-static int bin_clause(unsigned mask, int ph, char *sql, size_t cap, bool *needs_now)
+static int bin_clause(unsigned mask, int placeholder, char *sql, size_t cap, bool *needs_now)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
     *needs_now = true;
@@ -5516,17 +5517,20 @@ static int bin_clause(unsigned mask, int ph, char *sql, size_t cap, bool *needs_
     case STORE_BIN_BIT(STORE_BIN_EXPIRED):
         return snprintf(
             sql, cap,
-            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d", ph);
+            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
+            placeholder);
     case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_DELETED):
         return snprintf(
             sql, cap,
-            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)", ph);
+            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
+            placeholder);
     case STORE_BIN_BIT(STORE_BIN_EXPIRED) | STORE_BIN_BIT(STORE_BIN_DELETED):
-        return snprintf(sql, cap, " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)", ph);
+        return snprintf(sql, cap, " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)",
+                        placeholder);
     default:
         return snprintf(
             sql, cap, " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
-            ph);
+            placeholder);
     }
 }
 
@@ -11861,18 +11865,26 @@ static StoreStatus accept_keep_both(sqlite3 *db, const char *device_id, const ch
     return accept_out_two(db, local_id, new_id, out_entries, out_count, serr);
 }
 
+/* Whether counters[of] is higher than another version's counter. */
+static bool higher_than_another(const unsigned long long *counters, size_t n, size_t of)
+{
+    size_t other = 0;
+
+    for (; other < n; other++) {
+        if (other != of && counters[of] > counters[other]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// cppcheck-suppress staticFunction ; public API (store.h); used by the tests
 void store_versions_from_device(const unsigned long long *counters, size_t n, bool *out_local)
 {
     size_t i = 0;
-    size_t j = 0;
 
     for (i = 0; i < n; i++) {
-        out_local[i] = false;
-        for (j = 0; j < n; j++) {
-            if (j != i && counters[i] > counters[j]) {
-                out_local[i] = true;
-            }
-        }
+        out_local[i] = higher_than_another(counters, n, i);
     }
 }
 

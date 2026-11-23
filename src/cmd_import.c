@@ -534,7 +534,11 @@ static char *versions_detail_json(const StoreConflictVersions *v)
     size_t len = 0U;
     FILE *fp = open_memstream(&buf, &len);
     size_t i = 0;
-    bool written = fp != NULL && fputs("{\"versions\":[", fp) >= 0;
+    bool written = false;
+
+    if (fp != NULL) {
+        written = fputs("{\"versions\":[", fp) >= 0;
+    }
 
     for (i = 0; written && i < v->count; i++) {
         if (i > 0U && fputc(',', fp) == EOF) {

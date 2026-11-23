@@ -2,6 +2,7 @@
 
 #include "api_table.h"
 #include "appio.h"
+#include "cli.h"
 #include "commands_common.h"
 #include "diag.h"
 #include "events.h"
@@ -16,6 +17,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -557,6 +559,7 @@ static char *dispatch_request(RememberHandle *h, Replier r)
     return reply;
 }
 
+// cppcheck-suppress staticFunction ; engine-private API (remember_api.h); used by the tests
 char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
 {
     Request req;
