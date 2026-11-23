@@ -157,7 +157,7 @@ Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the 
 - [x] `cli_env_xdg_data_home` and `cli_env_home_default`.
 - [x] `header_compiles_cxx` (ctest `header_compiles_cxx`, `tests/test_header_cxx.sh`).
 - [x] `specs/LIBRARY-API.md` is written and `specs/API-SURFACE.md` has the request-type and member columns; `decision:library-handle-api`, `decision:remember-env`, `decision:g2-13` (storage half), `decision:g-21`, `decision:plan20-remember-call-deferred` are `state:implemented`, and so are `decision:2026-11-11-handle-api-shape`, `decision:2026-11-12-x1-gaps-bin-keep-archived-hidden` and `decision:2026-11-22-plan29-stop-and-ask`. `decision:2026-11-12-x1-remember-call-requests` stays accepted: its plugin, archive, sync and daemon rows are reserved.
-- [ ] The gate passes on the committed tree (see the notes below for the runs).
+- [x] The gate passes on the committed tree (see the notes below for the runs).
 
 ## Implementation Notes
 
@@ -190,5 +190,7 @@ Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the 
 - `capabilities` other than `PROCESSES` and the `dispatch`, `token` callbacks are stored and read by nothing yet (plans 35 to 41).
 - `util_read_stdin` still reads the process's stdin: a request can never reach it (a body of `-` goes after `--`, `text` goes as `--text=VALUE`), and `tests/test_library_api.c` has the request with body `-` in the parity table.
 - A cancel asks about the commit of the call's own write. The open's writes (the brain file and its sidecar, the `brains.json` row, the expiry clear) are not asked, so a cancelled first write still leaves an empty brain behind.
+
+**Gate runs.** `scripts/lint-all.sh` (llvm@22): LINT OK on 3fd7310. `./scripts/ci-linux.sh --ubuntu=24.04`: OK on 3fd7310 (clang-tidy 18, IWYU, scan-build, cppcheck 2.13, gcc -fanalyzer, ctest 9 of 9, LeakSanitizer). The Linux runs before it found real things macOS cannot: format 18 and cppcheck 2.13 findings, IWYU include moves (`remember.h` in `appio.h`, `sync_credential.h`, `cli_env.c`), and clang-tidy 18 analyzer paths in the test fixture (asserts do not stop a test, so the fixture now zero-initialises and returns early). Mac ctest and coverage on the head are in `.claude/REVIEW_REQUEST`.
 
 ## Review Notes
