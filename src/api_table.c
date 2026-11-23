@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The braces of these macros format differently in clang-format 18 and 22, so neither formats them.
+ */
+// clang-format off
 /* The members every write takes (X1-6 A): the author and the hooks switch. */
 #define AUTHOR_MEMBERS                                                                             \
     {.name = "as", .flag = "--as", .kind = API_STR},                                               \
@@ -37,6 +40,7 @@
     {                                                                                              \
         .name = "limit", .flag = "--limit", .kind = API_SCALAR                                     \
     }
+// clang-format on
 
 static const ApiMember k_add[] = {{.name = "body", .flag = NULL, .kind = API_POS},
                                   {.name = "key", .flag = "--key", .kind = API_STR},
@@ -198,6 +202,7 @@ static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_
 
 /* One row per line of the spec's Verbs table, in its order; then the requests that have no CLI
    verb. */
+// clang-format off
 #define ROW(cli_, request_, members_, rights_, rest_, mcp_, plan_, command_, sub_)                 \
     {.cli = (cli_),                                                                                \
      .request = (request_),                                                                        \
@@ -208,6 +213,7 @@ static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_
      .plan = (plan_),                                                                              \
      .command = (command_),                                                                        \
      .sub = (sub_)}
+// clang-format on
 
 static const ApiRow k_rows[] = {
     ROW("help", NULL, NULL, "none", "-", "-", "main", CLI_CMD_HELP, CLI_SUB_NONE),
