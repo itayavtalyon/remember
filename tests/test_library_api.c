@@ -49,13 +49,23 @@ static void given_fixture(Fixture *f)
 
     f->brain = make_temp_db_path();
     ASSERT_TRUE(f->brain != NULL);
+    if (f->brain == NULL) { // asserts do not stop the test; the analyzer needs the path cut
+        return;
+    }
     dir = dir_of_path(f->brain);
     ASSERT_TRUE(dir != NULL);
+    if (dir == NULL) {
+        return;
+    }
     n = strlen(dir) + sizeof("/xdg/remember");
     f->data_dir = (char *)malloc(n);
     f->xdg = (char *)malloc(n);
     ASSERT_TRUE(f->data_dir != NULL);
     ASSERT_TRUE(f->xdg != NULL);
+    if (f->data_dir == NULL || f->xdg == NULL) {
+        free(dir);
+        return;
+    }
     (void)snprintf(f->xdg, n, "%s/xdg", dir);
     (void)snprintf(f->data_dir, n, "%s/xdg/remember", dir);
     free(dir);
