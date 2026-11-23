@@ -310,9 +310,7 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     call.unknown = build->unknown;
     call.nunknown = build->nunknown;
     call.bin_mask = build->bin_mask;
-    if (out == NULL || err == NULL) {
-        *r.rc = REMEMBER_ERR;
-    } else {
+    if (out != NULL && err != NULL) {
         bool processes = events_processes();
 
         app_set_env(&h->env);

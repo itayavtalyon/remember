@@ -1181,6 +1181,25 @@ TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in)
     ASSERT_TRUE(!is_local[0]);
 }
 
+/* The versions of a conflict that is not there are NOT_FOUND, nothing is left to free, and a store
+   that is not there is refused. */
+TEST(store_conflict_versions_refuses_a_missing_conflict_and_a_null_store)
+{
+    char *db = make_temp_db_path();
+    char err[256];
+    Store *s = store_open(db, err, sizeof(err));
+    StoreConflictVersions v = {.items = NULL, .count = 7U, .local = 7U};
+
+    ASSERT_TRUE(s != NULL);
+    ASSERT_EQ_STATUS(store_conflict_versions(s, 99, &v), STORE_ERR_NOT_FOUND);
+    ASSERT_TRUE(v.items == NULL && v.count == 0U && v.local == 0U);
+    ASSERT_EQ_STATUS(store_conflict_versions(NULL, 1, &v), STORE_ERR_INTERNAL);
+    store_conflict_versions_free(&v);
+    store_conflict_versions_free(NULL);
+    store_close(s);
+    free(db);
+}
+
 void register_store_sync_tests(void)
 {
     RUN_TEST(store_open_creates_v6_sidecar_and_device);
@@ -1211,6 +1230,7 @@ void register_store_sync_tests(void)
     RUN_TEST(store_sidecar_rename_failure_leaves_no_file);
 #endif
     RUN_TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in);
+    RUN_TEST(store_conflict_versions_refuses_a_missing_conflict_and_a_null_store);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,android-cloexec-fopen)

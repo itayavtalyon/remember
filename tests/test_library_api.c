@@ -1124,6 +1124,19 @@ TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5)
         free(reply);
         ASSERT_TRUE(access(trust, F_OK) != 0);
     }
+    /* plugin.add names the folder it was given; with neither member the name is empty. */
+    {
+        char *reply = call(h, REQ("plugin.add", "{\"dir\":\"/tmp/demo-plugin\"}"));
+
+        ASSERT_STR_CONTAINS(reply,
+                            "\"message\":\"\\\"/tmp/demo-plugin\\\" has to be allowed first,");
+        ASSERT_STR_CONTAINS(
+            reply, "\"fix\":\"Run 'remember plugin add /tmp/demo-plugin' in your own terminal.\"");
+        free(reply);
+        reply = call(h, REQ("plugin.trust", "{}"));
+        ASSERT_STR_CONTAINS(reply, "\"message\":\"\\\"\\\" has to be allowed first,");
+        free(reply);
+    }
     remember_close(h);
     fixture_free(&f);
 }

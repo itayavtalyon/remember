@@ -563,14 +563,14 @@ int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersio
 static int report_author_unclear(Store *s, long long conflict_id)
 {
     StoreConflictVersions versions;
-    StoreStatus st = store_conflict_versions(s, conflict_id, &versions);
     int rc = REMEMBER_ERR;
 
-    if (st != STORE_OK) {
-        return store_status_to_exit(s, st);
+    if (store_conflict_versions(s, conflict_id, &versions) == STORE_OK) {
+        rc = cmd_conflict_report_unclear(conflict_id, &versions);
+        store_conflict_versions_free(&versions);
+    } else {
+        err_msg(DIAG_INTERNAL, "internal error");
     }
-    rc = cmd_conflict_report_unclear(conflict_id, &versions);
-    store_conflict_versions_free(&versions);
     return rc;
 }
 
