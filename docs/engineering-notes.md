@@ -237,6 +237,15 @@ Rules:
 - `plugin_settings_load` reads `plugin.json` through `fileio_read_regular` with the 64 KiB cap, parses with plan 25's parser, and registers only a manifest with no error. It keeps no state. Plan 33 reads the same files for trust and must not re-read them for keys.
 - The registry is built on every store open, so every command allocates before it runs. A test that counts allocation faults per command sees that.
 
+## Handle API (plan 29)
+
+- `include/remember.h` is the whole public C surface (`specs/LIBRARY-API.md`). `src/remember_api.c` is `remember_open`, `remember_call`, `remember_close`, `remember_free`. It builds no argv itself: `src/api_table.c` holds one row per verb (CLI words, request type, members, rights, REST route, MCP tool, plan), and `api_build` turns a request's `data` into the `rest_argv` the CLI verb takes. `remember_call` then fills a `CliArgs` by hand (never `cli_parse`, so a body of `--json` is a body) and runs `app_run_parsed`, the same pipeline `remember_run` runs, so the reply is the CLI's `--json` bytes by construction. `specs/API-SURFACE.md` and the table are kept equal by `cli_verbs_match_api_surface` (suite `cli`); a new verb or request is a row in both.
+- Per-call state the pipeline needs beyond argv is the thread-local `AppCall` (`appio.h`): the request's unknown members, the bins of a list or search, the progress callback, the cancel flag, a reply type override (`plugin.enable`), and `keep_by_authorship`. A CLI run has none (`app_call()` is NULL). The env is the thread-local `EngineEnv` (`app_env()`): the CLI builds it in `cli_env.c`, a handle copies the host's `RememberEnv` into its own.
+- Cancel is `StoreOpenOpts.commit_check`: `sqlite3_commit_hook` on the brain connection and on a `user.db` write connection, installed after the open (the open's own writes are not asked). A non-zero answer turns the COMMIT into a rollback; the call's reply is then `cancelled`.
+- A list or search over several bins is `ListQuery.bin_mask`; one bin keeps the `bin` field and its SQL. The cursor of a multi-bin list names the bins (`live+expired`), so a continued page has the same set.
+- `keep` by authorship is `STORE_KEEP_AUTHORED` and `STORE_KEEP_NOT_AUTHORED`, resolved inside the write transaction of `store_conflict_accept` (`accept_resolve_authored`), so the classification and the write see the same rows. `store_conflict_versions` lists the versions for the failure's detail.
+- A new file-scope mutable in `src/` is `_Thread_local` or it is a bug: two handles run on two threads. `scripts/check-api-boundaries.sh` (ctest `api_boundaries`) holds the other lasting rules: no `HOME` or `XDG_*` read outside `cli_env.c`, no thread or process in `remember_api.c`, no `remember_run` in the public header.
+
 ## Process
 
 - After **each implementation plan step**: run a strict review (see skill `remember-step-review` / project checklist).
