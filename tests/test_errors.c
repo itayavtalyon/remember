@@ -79,6 +79,11 @@ static const char *const k_error_codes[] = {
     "quota_exceeded",
     "confirmation_required",
     "setting_from_hook",
+    "unknown_request_type",
+    "handle_busy",
+    "cancelled",
+    "plugin_approval_required",
+    "hook_approval_required",
 };
 
 /* error.fix and retryable per code, in catalog order (decision:plan21-error-fix-drafts-c42,
@@ -126,6 +131,11 @@ static const ExpectedFix k_error_fixes[] = {
     {"Reset settings you don't need with 'remember settings reset'.", "false"},
     {"Run the command again with --yes to confirm.", "false"},
     {"Change them yourself in a terminal or in Settings.", "false"},
+    {"Check the request type, or update remember if the type is newer than this build.", "false"},
+    {"Wait for that call to finish, or open a second handle.", "true"},
+    {"Call again if you still want it to run.", "false"},
+    {"Run the command in a terminal of your own.", "false"},
+    {"Run the command in a terminal of your own.", "false"},
 };
 
 /* Unit tests pick the mode per call. JSON mode buffers the notice for the

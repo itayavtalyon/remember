@@ -1,6 +1,8 @@
 #ifndef REMEMBER_UTIL_H
 #define REMEMBER_UTIL_H
 
+#include "remember_env.h"
+
 #include <stddef.h>
 
 /*
@@ -10,22 +12,21 @@
 #define REMEMBER_STDIN_MAX ((size_t)16U * 1024U * 1024U)
 
 /* Precedence: --db > REMEMBER_DB > the absolute path in ~/.remember/default-db
- * > ~/.remember/remember.db (specs/DEFAULT-DB.md). Never creates default-db.
+ * > ~/.remember/remember.db (specs/DEFAULT-DB.md). REMEMBER_DB and the home folder come from
+ * env (the CLI fills them, cli_env.c; a handle has neither). Never creates default-db.
  * Rejects :memory: and file: URIs (silent data-loss via sqlite open flags).
  */
-int util_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err, size_t errlen);
+int util_resolve_db_path(const EngineEnv *env, const char *cli_db, char *buf, size_t buflen,
+                         char *err, size_t errlen);
 
-/* user.db path. Does not create the file.
-   REMEMBER_USER_DB when it is set and non-empty, else
-   $XDG_DATA_HOME/remember/user.db when XDG_DATA_HOME is set and non-empty,
-   else $HOME/.remember/user.db. An empty variable counts as unset.
-   Rejects :memory: and file: URIs. */
-int util_resolve_user_db_path(char *buf, size_t buflen, char *err, size_t errlen);
+/* user.db path: env's user_db_path. Does not create the file. Rejects :memory: and file: URIs. */
+int util_resolve_user_db_path(const EngineEnv *env, char *buf, size_t buflen, char *err,
+                              size_t errlen);
 
-/* The data dir (decision:g-01): $XDG_DATA_HOME/remember when XDG_DATA_HOME is set
-   and non-empty, else $HOME/.remember. user.db, brains.json and plugins/ live in it.
-   REMEMBER_USER_DB moves user.db only. Does not create the folder. */
-int util_resolve_data_dir(char *buf, size_t buflen, char *err, size_t errlen);
+/* The data dir (decision:g-01): env's data_dir. user.db, brains.json and plugins/ live in it.
+   Does not create the folder. */
+int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err,
+                          size_t errlen);
 
 /* Substring markers only (not a real FS-type probe). Callers warn on stderr. */
 int util_path_looks_synced(const char *path);

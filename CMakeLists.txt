@@ -100,6 +100,10 @@ endif()
 set_property(SOURCE
     src/main.c
     src/remember_app.c
+    src/remember_env.c
+    src/remember_api.c
+    src/api_table.c
+    src/cli_env.c
     src/appio.c
     src/cli.c
     src/store_sqlite.c
@@ -250,6 +254,10 @@ target_compile_options(utf8proc PRIVATE -w)
 # stay uninstrumented while the CLI and store unit binary take sanitizers).
 set(REMEMBER_LIB_SOURCES
     src/remember_app.c
+    src/remember_env.c
+    src/remember_api.c
+    src/api_table.c
+    src/cli_env.c
     src/appio.c
     src/cli.c
     src/store_sqlite.c
@@ -292,7 +300,8 @@ add_executable(remember
     src/main.c
     ${REMEMBER_LIB_SOURCES}
 )
-target_include_directories(remember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -312,7 +321,8 @@ add_executable(remember_plain
     src/main.c
     ${REMEMBER_LIB_SOURCES}
 )
-target_include_directories(remember_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember_plain PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_plain PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -324,7 +334,8 @@ remember_apply_test_hooks(remember_plain)
 # Same sources as the CLI minus src/main.c, exposing remember_run (remember_app.h)
 # so an in-process caller reuses the exact pipeline and byte-identical JSON.
 add_library(remember_core STATIC ${REMEMBER_LIB_SOURCES})
-target_include_directories(remember_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember_core PUBLIC sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_core PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -377,6 +388,7 @@ set(REMEMBER_TEST_SOURCES
     tests/test_events.c
     tests/test_sweep.c
     tests/test_brain_list.c
+    tests/test_library_api.c
     tests/fixture_roundtrip.c
 )
 add_executable(remember_tests
@@ -388,6 +400,7 @@ add_executable(remember_tests
 target_include_directories(remember_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(remember_tests PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_tests PRIVATE
@@ -462,6 +475,7 @@ add_executable(remember_store_tests
 target_include_directories(remember_store_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sha256
 )
 # Warnings off for the vendored digest only; sanitizer flags still apply to it.
@@ -598,6 +612,7 @@ add_custom_target(lint
 install(TARGETS remember RUNTIME DESTINATION bin)
 install(PROGRAMS scripts/remember-install-skill DESTINATION bin)
 install(FILES skills/remember/SKILL.md DESTINATION share/remember)
+install(FILES include/remember.h DESTINATION include)
 
 find_program(SCAN_BUILD scan-build)
 if(SCAN_BUILD)

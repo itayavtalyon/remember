@@ -14,9 +14,9 @@
    the accessors rather than initializing the globals to them. Deliberately mutable:
    app_set_streams() is the test seam that redirects output for capture. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static FILE *g_out = NULL;
+static _Thread_local FILE *g_out = NULL;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static FILE *g_err = NULL;
+static _Thread_local FILE *g_err = NULL;
 
 FILE *app_out(void)
 {
@@ -39,6 +39,32 @@ void app_set_streams(AppStreams streams)
     g_err = streams.err;
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static _Thread_local const EngineEnv *g_env = NULL;
+
+void app_set_env(const EngineEnv *env)
+{
+    g_env = env;
+}
+
+const EngineEnv *app_env(void)
+{
+    return g_env;
+}
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static _Thread_local AppCall *g_call = NULL;
+
+void app_set_call(AppCall *call)
+{
+    g_call = call;
+}
+
+AppCall *app_call(void)
+{
+    return g_call;
+}
+
 typedef struct {
     char *next_cursor; /* owned; NULL with active means JSON null */
     bool active;
@@ -47,7 +73,7 @@ typedef struct {
 } ListPage;
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static ListPage g_list_page;
+static _Thread_local ListPage g_list_page;
 
 static char *dup_cstr(const char *s)
 {
@@ -62,7 +88,7 @@ static char *dup_cstr(const char *s)
 }
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static bool g_document;
+static _Thread_local bool g_document;
 
 void app_mark_document(void)
 {
@@ -122,7 +148,7 @@ typedef struct {
 } PresentationState;
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static PresentationState g_state;
+static _Thread_local PresentationState g_state;
 
 void app_set_presentation(AppPresentation presentation)
 {

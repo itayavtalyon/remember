@@ -5478,30 +5478,39 @@ static int list_append_tag_exists(char *sql, size_t sql_cap, size_t *pos, int *n
  */
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
-                           const char **bind_text, size_t bind_cap, StoreBin bin, const char *now)
+                           const char **bind_text, size_t bind_cap, const ListQuery *q,
+                           const char *now)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
+    unsigned live = 1U << STORE_BIN_LIVE;
+    unsigned expired = 1U << STORE_BIN_EXPIRED;
+    unsigned deleted = 1U << STORE_BIN_DELETED;
+    unsigned mask = q->bin_mask != 0U ? q->bin_mask : 1U << (unsigned)q->bin;
     int n = 0;
 
-    if (bin == STORE_BIN_DELETED) {
-        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NOT NULL");
-        if (n < 0 || (size_t)n >= sql_cap - *pos) {
-            return -1;
-        }
-        *pos += (size_t)n;
+    /* Live and Expired together are every row that is not deleted, and all three bins are every
+       row: neither reads the clock. */
+    if (mask == (live | expired | deleted)) {
         return 0;
     }
-    if (now == NULL) {
+    if (mask == (live | expired)) {
+        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NULL");
+    } else if (mask == deleted) {
+        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NOT NULL");
+    } else if (now == NULL || (size_t)*nbinds >= bind_cap) {
         return -1;
-    }
-    if ((size_t)*nbinds >= bind_cap) {
-        return -1;
-    }
-    if (bin == STORE_BIN_EXPIRED) {
+    } else if (mask == expired) {
         n = snprintf(
             sql + *pos, sql_cap - *pos,
             " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
             *nbinds + 1);
+    } else if (mask == (live | deleted)) {
+        n = snprintf(sql + *pos, sql_cap - *pos,
+                     " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
+                     *nbinds + 1);
+    } else if (mask == (expired | deleted)) {
+        n = snprintf(sql + *pos, sql_cap - *pos,
+                     " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)", *nbinds + 1);
     } else {
         n = snprintf(sql + *pos, sql_cap - *pos,
                      " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
@@ -5511,7 +5520,9 @@ static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
         return -1;
     }
     *pos += (size_t)n;
-    bind_text[(*nbinds)++] = now;
+    if (mask != deleted && mask != (live | expired)) {
+        bind_text[(*nbinds)++] = now;
+    }
     return 0;
 }
 
@@ -5635,7 +5646,7 @@ static int list_build_where(const ListQuery *q, const char *now, const char *tim
         0) {
         return -1;
     }
-    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, q->bin, now) != 0) {
+    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, q, now) != 0) {
         return -1;
     }
     *out_nbinds = nbinds;
@@ -5676,7 +5687,7 @@ static int search_build_where(const ListQuery *f, SearchBinds b, const char *now
         0) {
         return -1;
     }
-    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, f->bin, now) != 0) {
+    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, f, now) != 0) {
         return -1;
     }
     *out_nbinds = nbinds;

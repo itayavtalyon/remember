@@ -3,6 +3,7 @@
 
 #include "cli.h"
 #include "harness.h"
+#include "process_env.h"
 #include "normalize.h"
 #include "output.h"
 #include "register.h"
@@ -125,7 +126,7 @@ TEST(util_resolve_null_buffer_fails)
 {
     char err[64];
     err[0] = '\0';
-    ASSERT_EQ_INT(util_resolve_db_path("/tmp/x.db", NULL, 16, err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path("/tmp/x.db", NULL, 16, err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "internal");
 }
 
@@ -133,7 +134,7 @@ TEST(util_resolve_zero_buflen_fails)
 {
     char buf[8];
     char err[64];
-    ASSERT_EQ_INT(util_resolve_db_path("/tmp/x.db", buf, 0, err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path("/tmp/x.db", buf, 0, err, sizeof(err)), -1);
 }
 
 TEST(util_resolve_empty_env_falls_through_to_home)
@@ -143,7 +144,7 @@ TEST(util_resolve_empty_env_falls_through_to_home)
     char err[64];
     given_home(&h, NULL);
     ASSERT_EQ_INT(setenv("REMEMBER_DB", "", 1), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STR_CONTAINS(buf, "/.remember/remember.db");
     given_home_release(&h);
 }
@@ -158,7 +159,7 @@ TEST(util_resolve_path_too_long)
         longp[i] = 'a';
     }
     longp[sizeof(longp) - 1U] = '\0';
-    ASSERT_EQ_INT(util_resolve_db_path(longp, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(longp, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "too long");
 }
 
@@ -169,7 +170,7 @@ TEST(util_resolve_home_missing)
     char *saved = dup_home_or_null();
     unsetenv("HOME");
     unsetenv("REMEMBER_DB");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "HOME");
     if (saved != NULL) {
         (void)setenv("HOME", saved, 1);
@@ -184,7 +185,7 @@ TEST(util_resolve_home_empty)
     char *saved = dup_home_or_null();
     (void)setenv("HOME", "", 1);
     unsetenv("REMEMBER_DB");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "HOME");
     if (saved != NULL) {
         (void)setenv("HOME", saved, 1);
@@ -205,7 +206,7 @@ TEST(util_resolve_default_path_buffer_too_small)
     }
     (void)setenv("HOME", "/Users/verylonghomeopathfortest", 1);
     unsetenv("REMEMBER_DB");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "too long");
     (void)setenv("HOME", saved, 1);
     free(saved);
@@ -220,7 +221,7 @@ TEST(util_resolve_env_hides_default_db)
     char err[128];
     given_home(&h, "/tmp/from-file.db\n");
     ASSERT_EQ_INT(setenv("REMEMBER_DB", "/tmp/from-env.db", 1), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/from-env.db");
     given_home_release(&h);
 }
@@ -231,7 +232,7 @@ TEST(util_resolve_cli_db_hides_default_db)
     char buf[REMEMBER_PATH_MAX];
     char err[128];
     given_home(&h, "/tmp/from-file.db\n");
-    ASSERT_EQ_INT(util_resolve_db_path("/tmp/from-cli.db", buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path("/tmp/from-cli.db", buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/from-cli.db");
     given_home_release(&h);
 }
@@ -242,7 +243,7 @@ TEST(util_resolve_default_db_absolute_line_is_the_brain)
     char buf[REMEMBER_PATH_MAX];
     char err[128];
     given_home(&h, "/tmp/from-file.db\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/from-file.db");
     given_home_release(&h);
 }
@@ -254,7 +255,7 @@ TEST(util_resolve_default_db_missing_file_uses_builtin_and_creates_nothing)
     char err[128];
     char want[128];
     given_home(&h, NULL);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_STREQ(buf, want);
     ASSERT_FALSE(default_db_exists(&h));
@@ -268,13 +269,13 @@ TEST(util_resolve_default_db_empty_line_uses_builtin_and_creates_nothing)
     char err[128];
     char want[128];
     given_home(&h, "\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_STREQ(buf, want);
     ASSERT_TRUE(default_db_is(&h, "\n"));
     given_home_release(&h);
     given_home(&h, " \t\r\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_STREQ(buf, want);
     given_home_release(&h);
@@ -287,7 +288,7 @@ TEST(util_resolve_default_db_relative_line_uses_builtin_and_creates_nothing)
     char err[128];
     char want[128];
     given_home(&h, "rel/brain.db\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_STREQ(buf, want);
     ASSERT_TRUE(default_db_is(&h, "rel/brain.db\n"));
@@ -300,11 +301,11 @@ TEST(util_resolve_default_db_trims_ascii_whitespace_and_needs_no_newline)
     char buf[REMEMBER_PATH_MAX];
     char err[128];
     given_home(&h, " \t/tmp/trimmed.db \r\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/trimmed.db");
     given_home_release(&h);
     given_home(&h, "/tmp/no-newline.db");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/no-newline.db");
     given_home_release(&h);
 }
@@ -316,7 +317,7 @@ TEST(util_resolve_empty_remember_db_does_not_hide_default_db)
     char err[128];
     given_home(&h, "/tmp/from-file.db\n");
     ASSERT_EQ_INT(setenv("REMEMBER_DB", "", 1), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/from-file.db");
     given_home_release(&h);
 }
@@ -335,9 +336,9 @@ TEST(util_resolve_default_db_ephemeral_fails_like_cli_db)
         given_home(&h, lines[i]);
         (void)snprintf(line, sizeof(line), "%s", lines[i]);
         line[strlen(line) - 1U] = '\0';
-        ASSERT_EQ_INT(util_resolve_db_path(line, buf, sizeof(buf), want, sizeof(want)), -1);
+        ASSERT_EQ_INT(process_resolve_db_path(line, buf, sizeof(buf), want, sizeof(want)), -1);
         ASSERT_STR_CONTAINS(want, "must be a regular file");
-        ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+        ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
         ASSERT_STREQ(err, want);
         ASSERT_TRUE(default_db_is(&h, lines[i]));
         given_home_release(&h);
@@ -360,10 +361,10 @@ TEST(util_resolve_default_db_xdg_data_home_does_not_move_it)
     (void)snprintf(dir, sizeof(dir), "%s/.remember/default-db", xdg);
     write_text_file(dir, "/tmp/from-xdg.db\n");
     ASSERT_EQ_INT(setenv("XDG_DATA_HOME", xdg, 1), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/from-home.db");
     ASSERT_EQ_INT(unlink(h.file), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_STREQ(buf, want);
     given_home_release(&h);
@@ -376,7 +377,7 @@ TEST(util_resolve_default_db_line_too_long_fails)
     char err[128];
     char big[REMEMBER_PATH_MAX + 64];
     given_home(&h, "/a/path/longer/than/sixteen.db\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STR_CONTAINS(err, "too long");
     given_home_release(&h);
     memset(big, 'a', sizeof(big) - 1U);
@@ -385,7 +386,7 @@ TEST(util_resolve_default_db_line_too_long_fails)
     given_home(&h, big);
     {
         char wide[REMEMBER_PATH_MAX * 2];
-        ASSERT_EQ_INT(util_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), -1);
+        ASSERT_EQ_INT(process_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), -1);
         ASSERT_STR_CONTAINS(err, "too long");
     }
     given_home_release(&h);
@@ -409,14 +410,14 @@ TEST(util_resolve_default_db_read_limit_is_path_max_bytes)
     line[PATH_MAX - 1] = '\n';
     line[PATH_MAX] = '\0';
     given_home(&h, line);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), 0);
     ASSERT_EQ_INT((int)strlen(wide), PATH_MAX - 1);
     given_home_release(&h);
     line[PATH_MAX - 1] = 'a';
     line[PATH_MAX] = '\n';
     line[PATH_MAX + 1] = '\0';
     given_home(&h, line);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, wide, sizeof(wide), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "database path is too long");
     given_home_release(&h);
 }
@@ -431,7 +432,7 @@ TEST(util_resolve_default_db_directory_fails_with_no_fallback)
     char err[128];
     given_home(&h, NULL);
     ASSERT_EQ_INT(mkdir(h.file, 0700), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     given_home_release(&h);
 }
@@ -444,7 +445,7 @@ TEST(util_resolve_default_db_symlink_loop_fails_with_no_fallback)
     char err[128];
     given_home(&h, NULL);
     ASSERT_EQ_INT(symlink("default-db", h.file), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     given_home_release(&h);
 }
@@ -461,7 +462,7 @@ TEST(util_resolve_default_db_without_permission_fails_with_no_fallback)
     }
     given_home(&h, "/tmp/from-file.db\n");
     ASSERT_EQ_INT(chmod(h.file, 0000), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     given_home_release(&h);
 }
@@ -477,13 +478,13 @@ TEST(util_resolve_default_db_not_a_regular_file_fails)
     int probe_fd = -1;
     given_home(&h, NULL);
     ASSERT_EQ_INT(symlink("/dev/null", h.file), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     ASSERT_EQ_INT(unlink(h.file), 0);
     ASSERT_EQ_INT(mkfifo(h.file, 0600), 0);
     next_fd = dup(0);
     ASSERT_EQ_INT(close(next_fd), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     probe_fd = dup(0); /* the lowest free descriptor: the resolver closed its own */
     ASSERT_EQ_INT(probe_fd, next_fd);
@@ -500,7 +501,7 @@ TEST(util_resolve_default_db_nul_byte_fails)
     char err[128];
     given_home(&h, NULL);
     write_bytes_file(h.file, line, sizeof(line) - 1U);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "cannot read default-db");
     given_home_release(&h);
 }
@@ -517,13 +518,13 @@ TEST(util_resolve_default_db_that_does_not_exist_uses_builtin)
     given_home(&h, NULL);
     given_builtin_path(&h, want, sizeof(want));
     ASSERT_EQ_INT(symlink("/nonexistent/remember-target", h.file), 0);
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, want);
     ASSERT_EQ_INT(unlink(h.file), 0);
     (void)snprintf(dir, sizeof(dir), "%s/.remember", h.dir);
     ASSERT_EQ_INT(rmdir(dir), 0);
     write_text_file(dir, "not a folder");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, want);
     given_home_release(&h);
 }
@@ -539,7 +540,7 @@ TEST(util_set_err_truncates)
         longp[i] = 'p';
     }
     longp[sizeof(longp) - 1U] = '\0';
-    ASSERT_EQ_INT(util_resolve_db_path(longp, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(longp, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_TRUE(err[sizeof(err) - 1U] == '\0');
     ASSERT_TRUE(strlen(err) < sizeof(err));
 }

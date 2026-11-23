@@ -2,21 +2,20 @@
 #define REMEMBER_APPIO_H
 
 #include "cli.h"
+#include "remember_env.h"
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
 /*
- * Process-global output/error streams for the CLI pipeline.
+ * Per-thread output/error streams and environment for the engine pipeline.
  *
- * They default to stdout/stderr; remember_run swaps them so an in-process caller
- * (the native GUI, which links the core instead of spawning the process) can
- * capture the exact same bytes the CLI would print.
- *
- * ponytail: process-global, not threaded through every command signature. The
- * CLI is single-threaded (SQLITE_THREADSAFE=0) and the GUI serializes calls
- * through an actor, so one global pair is enough. Thread a FILE* through the
- * command layer only if concurrent in-process callers ever appear.
+ * They default to stdout/stderr; remember_run and remember_call swap them so an in-process caller
+ * (the native GUI, a host linking the library) can capture the exact same bytes the CLI would
+ * print. Every piece of state below is thread-local, so two handles on two threads run side by
+ * side (decision:2026-11-22-plan29-stop-and-ask, THREADS).
  */
 
 /* Current output stream (never NULL — falls back to stdout). */
@@ -37,6 +36,36 @@ typedef struct {
 
 /* Swap the streams. NULL fields restore the stdout/stderr default. */
 void app_set_streams(AppStreams streams);
+
+/* The environment this thread's run reads its paths from (util_resolve_*). The caller owns env
+   and keeps it alive until it sets NULL. NULL means no environment: every path is unset. */
+void app_set_env(const EngineEnv *env);
+const EngineEnv *app_env(void);
+
+/*
+ * What one remember_call hands the pipeline beside its argv (remember_api.c fills it, the
+ * pipeline reads it). Thread-local like the env. NULL: a CLI run, which has none of it.
+ */
+typedef struct AppCall {
+    /* Members the request carried that no CLI option has: each is one unknown_field warning
+       (X1-7 B). */
+    const char *const *unknown;
+    size_t nunknown;
+    /* The host's progress callback, called with its context, "commit" and the commits so far
+       just before a write transaction commits. A non-zero return rolls the transaction back. */
+    remember_progress_fn progress;
+    void *progress_ctx;
+    uint64_t commits;
+    /* The bins a list or a search covers when the request named more than one; bit i is
+       StoreBin i. 0: the one bin the argv names. */
+    unsigned bin_mask;
+    /* Set when progress asked to cancel. */
+    bool cancelled;
+    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
+} AppCall;
+
+void app_set_call(AppCall *call);
+AppCall *app_call(void);
 
 /* How this process presents progress, prompts, and color. One struct so the
    two switches cannot be swapped at the call. The next remember_run replaces it. */

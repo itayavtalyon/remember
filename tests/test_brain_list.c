@@ -4,6 +4,7 @@
 
 #include "failing_stream.h"
 #include "harness.h"
+#include "process_env.h"
 #include "register.h"
 #include "remember_app.h"
 #include "store.h"
@@ -2570,6 +2571,7 @@ TEST(brain_new_id_that_waits_past_the_busy_timeout_for_the_lock_fails_busy_and_t
     char *id = NULL;
     Store *s = NULL;
     pid_t holder = 0;
+    EngineEnv env;
     CmdResult r;
 
     given_brain_opened(scn.brain);
@@ -2578,11 +2580,13 @@ TEST(brain_new_id_that_waits_past_the_busy_timeout_for_the_lock_fails_busy_and_t
     ASSERT_TRUE(s != NULL);
     ASSERT_EQ_STATUS(store_brain_new_id(s, &ids), STORE_OK);
     holder = given_list_lock_held_for(lock, LIST_LOCK_HOLD_MS);
+    process_env_enter(&env);
     ASSERT_EQ_INT(brain_note_open(s, true), -1);
     list_lock_holder_done(holder);
     after = file_text(scn.list);
     ASSERT_STREQ(after, before);
     ASSERT_EQ_INT(brain_note_open(s, true), 0);
+    process_env_leave();
     store_close(s);
     id = brain_id_in(scn.brain);
     ASSERT_STREQ(id, ids.id);
@@ -3330,7 +3334,7 @@ static void data_dir_is(const char *want)
     char got[PATH_CAP];
     char err[ID_CAP];
 
-    ASSERT_EQ_INT(util_resolve_data_dir(got, sizeof(got), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_data_dir(got, sizeof(got), err, sizeof(err)), 0);
     ASSERT_STREQ(got, want);
 }
 
@@ -3366,7 +3370,7 @@ TEST(data_dir_without_xdg_data_home_or_home_is_an_error)
     char got[PATH_CAP];
     char err[ID_CAP];
 
-    ASSERT_EQ_INT(util_resolve_data_dir(got, sizeof(got), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_data_dir(got, sizeof(got), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "HOME is not set");
     env_release(&home);
     env_release(&xdg);
@@ -3378,8 +3382,8 @@ TEST(data_dir_that_does_not_fit_the_buffer_is_an_error)
     char got[SMALL_BUF];
     char err[ID_CAP];
 
-    ASSERT_EQ_INT(util_resolve_data_dir(got, sizeof(got), err, sizeof(err)), -1);
-    ASSERT_EQ_INT(util_resolve_data_dir(NULL, 0U, err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_data_dir(got, sizeof(got), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_data_dir(NULL, 0U, err, sizeof(err)), -1);
     env_release(&xdg);
 }
 
@@ -3390,11 +3394,11 @@ TEST(user_db_still_follows_remember_user_db_then_the_data_dir)
     char got[PATH_CAP];
     char err[ID_CAP];
 
-    ASSERT_EQ_INT(util_resolve_user_db_path(got, sizeof(got), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(got, sizeof(got), err, sizeof(err)), 0);
     ASSERT_STREQ(got, "/tmp/elsewhere/user.db");
     // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
     ASSERT_EQ_INT(unsetenv("REMEMBER_USER_DB"), 0);
-    ASSERT_EQ_INT(util_resolve_user_db_path(got, sizeof(got), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(got, sizeof(got), err, sizeof(err)), 0);
     ASSERT_STREQ(got, "/tmp/xdg-x/remember/user.db");
     env_release(&user_db);
     env_release(&xdg);

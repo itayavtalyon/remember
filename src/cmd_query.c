@@ -418,6 +418,8 @@ static int list_prepare_query(const ListParse *parsed, char *key_norm, size_t ke
     if (cmd_bin_resolve(&parsed->bins, &q->bin) != 0) {
         return -1;
     }
+    /* A request that names several bins (X1-5 C); the CLI names one. */
+    q->bin_mask = app_call() != NULL ? app_call()->bin_mask : 0U;
     return 0;
 }
 
@@ -809,12 +811,32 @@ static bool sort_token_ok(const char *text)
     return false;
 }
 
-static bool bin_token_ok(const char *text)
+/* The bins of a list cursor: a bin's name, or the names of several joined by "+" in bin order
+   (plan 29: a request may list or search several bins). */
+static const char *const k_bin_tokens[8] = {
+    [1] = "live",         [2] = "expired",
+    [3] = "live+expired", [4] = "deleted",
+    [5] = "live+deleted", [6] = "expired+deleted",
+    [7] = "live+expired+deleted",
+};
+
+/* The bit mask of a token, or 0 when it is none of them. */
+static unsigned bin_mask_of_token(const char *text)
 {
-    if (strcmp(text, "live") == 0 || strcmp(text, "expired") == 0 || strcmp(text, "deleted") == 0) {
-        return true;
+    unsigned mask = 1U;
+
+    for (; mask < 8U; mask++) {
+        if (strcmp(k_bin_tokens[mask], text) == 0) {
+            return mask;
+        }
     }
-    return false;
+    return 0U;
+}
+
+/* The mask of the bins a query covers. */
+static unsigned query_bin_mask(const ListQuery *q)
+{
+    return q->bin_mask != 0U ? q->bin_mask : 1U << (unsigned)q->bin;
 }
 
 static int cursor_decode(const char *raw, CursorDoc *doc)
@@ -852,7 +874,7 @@ static int cursor_decode(const char *raw, CursorDoc *doc)
     if (st == CURSOR_OK) {
         st = take_req_string(&p, "bin", true, &doc->bin);
     }
-    if (st == CURSOR_OK && !bin_token_ok(doc->bin)) {
+    if (st == CURSOR_OK && bin_mask_of_token(doc->bin) == 0U) {
         st = CURSOR_BAD;
     }
     if (st == CURSOR_OK) {
@@ -892,20 +914,6 @@ static int cursor_decode(const char *raw, CursorDoc *doc)
 static const char *sort_token(StoreSort sort)
 {
     return sort == STORE_SORT_CREATED ? "created" : "updated";
-}
-
-static const char *bin_token(StoreBin bin)
-{
-    switch (bin) {
-    case STORE_BIN_LIVE:
-        return "live";
-    case STORE_BIN_EXPIRED:
-        return "expired";
-    case STORE_BIN_DELETED:
-        return "deleted";
-    default:
-        return NULL;
-    }
 }
 
 /* qsort passes the two element slots. The caller cannot swap the parameters. */
@@ -958,7 +966,7 @@ static char *list_cursor_encode(const ListQuery *q, const char *at, long long lo
     char *encoded = NULL;
     const char **tags = NULL;
     const char *sort = sort_token(q->sort);
-    const char *bin = bin_token(q->bin);
+    const char *bin = k_bin_tokens[query_bin_mask(q)];
     size_t i = 0U;
 
     if (fp == NULL) {
@@ -1013,7 +1021,8 @@ static bool list_has_query_flags(const ListParse *p)
 {
     if (p->created_by != NULL || p->updated_by != NULL || p->key_raw != NULL ||
         p->sort_raw != NULL || p->since_raw != NULL || p->until_raw != NULL || p->ntag_raw > 0U ||
-        p->bins.expired || p->bins.deleted || p->bins.trash) {
+        p->bins.expired || p->bins.deleted || p->bins.trash ||
+        (app_call() != NULL && app_call()->bin_mask != 0U)) {
         return true;
     }
     return false;
@@ -1042,10 +1051,13 @@ static int cursor_fill_query(const CursorDoc *doc, ListQuery *q, char *key_norm,
 
     q->sort = (strcmp(doc->sort, "created") == 0) ? STORE_SORT_CREATED : STORE_SORT_UPDATED;
     q->bin = STORE_BIN_LIVE;
+    q->bin_mask = 0U;
     if (strcmp(doc->bin, "expired") == 0) {
         q->bin = STORE_BIN_EXPIRED;
     } else if (strcmp(doc->bin, "deleted") == 0) {
         q->bin = STORE_BIN_DELETED;
+    } else if (strcmp(doc->bin, "live") != 0) {
+        q->bin_mask = bin_mask_of_token(doc->bin);
     }
     if ((doc->created_by != NULL && !actor_kind_is_stored(doc->created_by)) ||
         (doc->updated_by != NULL && !actor_kind_is_stored(doc->updated_by)) ||

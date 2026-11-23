@@ -51,6 +51,14 @@ typedef enum {
     DIAG_QUOTA_EXCEEDED,
     DIAG_CONFIRMATION_REQUIRED,
     DIAG_SETTING_FROM_HOOK,
+    /* Plan 29, R29-1 (decision:2026-11-12-copy-batch-final): the handle API's own failures. */
+    DIAG_UNKNOWN_REQUEST_TYPE,
+    DIAG_HANDLE_BUSY,
+    DIAG_CANCELLED,
+    /* Exit 5, C-15: a plugin or a hook needs the host's confirm callback, and there is none
+       (plan 33 builds the trust file behind them). */
+    DIAG_PLUGIN_APPROVAL_REQUIRED,
+    DIAG_HOOK_APPROVAL_REQUIRED,
     DIAG_CODE_COUNT
 } DiagCode;
 
@@ -264,7 +272,7 @@ size_t diag_warning_count(void);
  * 'remember get --help' ..."); NULL when no command is known. Returns -1 when
  * the buffers cannot be made (out of memory); diag stays in plain mode, and
  * the caller still calls diag_json_end.
- * ponytail: process-wide, same reason as the appio streams (single-threaded CLI).
+ * The buffers are per thread, like the appio streams, so two handles can run at once.
  */
 int diag_json_begin(const char *command);
 

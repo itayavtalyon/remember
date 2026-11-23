@@ -554,6 +554,10 @@ typedef struct {
     StoreSort sort;           /* UPDATED (zero) / CREATED */
     const char *since;
     const char *until;
+    /* A list or a search over several bins (plan 29, X1-5 C): bit i is StoreBin i, and the
+       memories of any of those bins match. 0 means the one bin above. */
+    unsigned bin_mask;
+    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } ListQuery;
 
 /*

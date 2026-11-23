@@ -30,23 +30,23 @@ typedef struct {
 } JsonNotices;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static JsonNotices g_json;
+static _Thread_local JsonNotices g_json;
 
 /* Survives diag_json_end so --strict can see a warning after the envelope is written.
    Deliberately mutable; one call at a time (reset at remember_run). */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static size_t g_warning_count;
+static _Thread_local size_t g_warning_count;
 
 /* Paths that already warned unknown_field. stdin is the separate flag.
    Deliberately mutable; one call at a time (reset with the warning count). */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static char **g_unknown_paths;
+static _Thread_local char **g_unknown_paths;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static size_t g_unknown_npaths;
+static _Thread_local size_t g_unknown_npaths;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static bool g_unknown_stdin;
+static _Thread_local bool g_unknown_stdin;
 
 /* E4.3 order. One token per code; diag_code_name / diag_code_from_name share it. */
 static const char *const k_error_codes[DIAG_CODE_COUNT] = {
@@ -85,6 +85,11 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "quota_exceeded",
     [DIAG_CONFIRMATION_REQUIRED] = "confirmation_required",
     [DIAG_SETTING_FROM_HOOK] = "setting_from_hook",
+    [DIAG_UNKNOWN_REQUEST_TYPE] = "unknown_request_type",
+    [DIAG_HANDLE_BUSY] = "handle_busy",
+    [DIAG_CANCELLED] = "cancelled",
+    [DIAG_PLUGIN_APPROVAL_REQUIRED] = "plugin_approval_required",
+    [DIAG_HOOK_APPROVAL_REQUIRED] = "hook_approval_required",
 };
 
 /* error.fix per code (decision:plan21-error-fix-drafts-c42). The SQLite codes
@@ -138,6 +143,15 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "Reset settings you don't need with 'remember settings reset'.",
     [DIAG_CONFIRMATION_REQUIRED] = "Run the command again with --yes to confirm.",
     [DIAG_SETTING_FROM_HOOK] = "Change them yourself in a terminal or in Settings.",
+    /* R29-1, approved 2026-11-12. */
+    [DIAG_UNKNOWN_REQUEST_TYPE] =
+        "Check the request type, or update remember if the type is newer than this build.",
+    [DIAG_HANDLE_BUSY] = "Wait for that call to finish, or open a second handle.",
+    [DIAG_CANCELLED] = "Call again if you still want it to run.",
+    /* Draft (decision:open-2026-11-22-plan29-call-copy): the call sites give C-15's own fix; this
+       one is the fallback no command prints. */
+    [DIAG_PLUGIN_APPROVAL_REQUIRED] = "Run the command in a terminal of your own.",
+    [DIAG_HOOK_APPROVAL_REQUIRED] = "Run the command in a terminal of your own.",
 };
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); remember_run */
@@ -154,7 +168,8 @@ const char *diag_code_fix(DiagCode code)
 /* decision:plan21-retryable-codes */
 static bool code_retryable(DiagCode code)
 {
-    if (code == DIAG_BUSY || code == DIAG_IO_ERROR || code == DIAG_OUT_OF_MEMORY) {
+    if (code == DIAG_BUSY || code == DIAG_IO_ERROR || code == DIAG_OUT_OF_MEMORY ||
+        code == DIAG_HANDLE_BUSY) {
         return true;
     }
     return false;

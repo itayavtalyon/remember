@@ -1324,7 +1324,7 @@ static int cmd_settings_get(Store *store, bool json, int argc, const char **argv
     if (spec == NULL) {
         return report_unknown(store_settings_registry(store), opt.key);
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     st = store_setting_read(store, userdb, spec->key, NULL, &read, err, sizeof(err));
@@ -2415,7 +2415,7 @@ static int apply_set(Store *store, bool json, const WriteOpts *opt)
     if (guard_actor(opt, actor_buf, &updated_by) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     spec = setting_by_key(store_settings_registry(store), opt->key);
@@ -2960,7 +2960,7 @@ static int cmd_settings_reset(Store *store, bool json, int argc, const char **ar
     if (guard_actor(&opt, actor_buf, &updated_by) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     if (opt.key != NULL) {
@@ -3042,7 +3042,7 @@ static int cmd_settings_export(Store *store, int argc, const char **argv)
         return REMEMBER_ERR;
     }
     if (layer != SETTING_LAYER_BRAIN &&
-        util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+        util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     if (store_setting_export(store, userdb, layer, &rows, &n, err, sizeof(err)) != SETTING_OK) {
@@ -3572,7 +3572,7 @@ static int cmd_settings_import(Store *store, bool json, int argc, const char **a
         return REMEMBER_ERR;
     }
     if (opt.only != SETTING_LAYER_BRAIN &&
-        util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+        util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     doc = read_import_file(opt.path, &len);
@@ -4380,7 +4380,7 @@ static int cmd_settings_list(Store *store, bool json, int argc, const char **arg
     if (opt.cursor != NULL && list_cursor_read(&opt, mem, &after) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     nrows = settings_registry_count(store_settings_registry(store));
@@ -4589,7 +4589,7 @@ static int cmd_settings_history(Store *store, bool json, int argc, const char **
     if (opt.cursor != NULL && history_cursor_read(&opt, mem, &q) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     q.key = opt.key;
@@ -4847,7 +4847,7 @@ static int cmd_settings_explain(Store *store, bool json, int argc, const char **
             return report_unknown(store_settings_registry(store), opt.key);
         }
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         if (opt.all) {
             free((void *)specs);
         }
