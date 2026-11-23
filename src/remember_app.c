@@ -1253,6 +1253,7 @@ static char *envelope_of(const char *noun_verb, bool failed, const char *data,
     size_t len = 0U;
     FILE *fp = open_memstream(&buf, &len);
     bool written = false;
+    bool closed = false;
 
     diag_warnings_reset();
     if (fp != NULL && diag_json_begin(NULL) == 0) {
@@ -1261,10 +1262,10 @@ static char *envelope_of(const char *noun_verb, bool failed, const char *data,
                                  false, NULL) == 0;
     }
     diag_json_end();
-    if (fp != NULL && fclose(fp) != 0) {
-        written = false;
+    if (fp != NULL) {
+        closed = fclose(fp) == 0;
     }
-    if (!written) {
+    if (!written || !closed) {
         free(buf);
         return NULL;
     }

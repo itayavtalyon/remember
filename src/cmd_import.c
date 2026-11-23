@@ -534,30 +534,32 @@ static char *versions_detail_json(const StoreConflictVersions *v)
     size_t len = 0U;
     FILE *fp = open_memstream(&buf, &len);
     size_t i = 0;
-    bool written = false;
+    bool closed = false;
 
-    if (fp != NULL) {
-        written = fputs("{\"versions\":[", fp) >= 0;
+    if (fp == NULL || fputs("{\"versions\":[", fp) < 0) {
+        goto fail;
     }
-
-    for (i = 0; written && i < v->count; i++) {
-        if (i > 0U && fputc(',', fp) == EOF) {
-            written = false;
-        } else {
-            written = write_version(fp, &v->items[i]);
+    for (i = 0; i < v->count; i++) {
+        if ((i > 0U && fputc(',', fp) == EOF) || !write_version(fp, &v->items[i])) {
+            goto fail;
         }
     }
-    if (written && fputs("]}", fp) < 0) {
-        written = false;
+    if (fputs("]}", fp) < 0) {
+        goto fail;
     }
-    if (fp != NULL && fclose(fp) != 0) {
-        written = false;
-    }
-    if (!written) {
+    closed = fclose(fp) == 0;
+    if (!closed) {
         free(buf);
         return NULL;
     }
     return buf;
+
+fail:
+    if (fp != NULL) {
+        (void)fclose(fp);
+    }
+    free(buf);
+    return NULL;
 }
 
 /* cppcheck-suppress staticFunction ; public API (commands.h); used by tests */

@@ -270,6 +270,7 @@ static char *with_request_id(char *reply, const char *request_id)
     size_t len = 0U;
     FILE *fp = NULL;
     bool written = false;
+    bool closed = false;
 
     if (end == NULL) {
         return reply;
@@ -277,12 +278,10 @@ static char *with_request_id(char *reply, const char *request_id)
     fp = open_memstream(&buf, &len);
     if (fp != NULL) {
         written = write_spliced(fp, reply, end, request_id);
-        if (fclose(fp) != 0) {
-            written = false;
-        }
+        closed = fclose(fp) == 0;
     }
     free(reply);
-    if (!written) {
+    if (!written || !closed) {
         free(buf);
         return NULL;
     }

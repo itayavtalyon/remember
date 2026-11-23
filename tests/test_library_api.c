@@ -1687,6 +1687,27 @@ TEST(keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions)
         "\n");
     free(norm);
     free(reply);
+    /* keep incoming with no single local version keeps the stored incoming snapshot, as the CLI. */
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"incoming\"}"));
+    ASSERT_STR_CONTAINS(reply, "incoming-body");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(keep_both_after_a_failed_keep_local_still_resolves_the_conflict)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":2}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":2}");
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"invalid_argument\"");
+    free(reply);
     /* Nothing changed: the conflict is still open, and both words still work. */
     reply = call(h, REQ("conflict.list", "{}"));
     ASSERT_STR_CONTAINS(reply, "\"data\":{\"count\":1,");
@@ -2370,6 +2391,13 @@ TEST(cli_env_too_long_path_is_named_by_the_resolvers)
     /* No env at all: nothing to resolve from. */
     ASSERT_EQ_INT(util_resolve_data_dir(NULL, path, sizeof(path), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "HOME is not set");
+    /* A data dir that fits, whose user.db default does not. */
+    given_process(NULL, 0U);
+    huge[4082] = '\0';
+    put_env("XDG_DATA_HOME", huge);
+    ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path is too long");
+    ASSERT_TRUE(env.pub.data_dir != NULL && env.pub.user_db_path == NULL);
     restore_path_vars(&saved);
 }
 
@@ -2560,6 +2588,7 @@ void register_library_api_tests(void)
     RUN_TEST(conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label);
     RUN_TEST(conflict_accept_incoming_is_the_version_this_device_did_not_write);
     RUN_TEST(keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions);
+    RUN_TEST(keep_both_after_a_failed_keep_local_still_resolves_the_conflict);
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);

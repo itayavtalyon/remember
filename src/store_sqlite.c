@@ -5502,6 +5502,15 @@ static int list_append_tag_exists(char *sql, size_t sql_cap, size_t *pos, int *n
 static int bin_clause(unsigned mask, int placeholder, char *sql, size_t cap, bool *needs_now)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
+    /* What comes before and after the number of now's ?N in a clause that reads the clock. */
+    static const char k_expired[] =
+        " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?";
+    static const char k_live_deleted[] =
+        " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?";
+    static const char k_expired_deleted[] = " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?";
+    static const char k_live[] =
+        " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?";
+
     *needs_now = true;
     switch (mask) {
     case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_EXPIRED) |
@@ -5515,22 +5524,13 @@ static int bin_clause(unsigned mask, int placeholder, char *sql, size_t cap, boo
         *needs_now = false;
         return snprintf(sql, cap, " AND e.deleted_at IS NOT NULL");
     case STORE_BIN_BIT(STORE_BIN_EXPIRED):
-        return snprintf(
-            sql, cap,
-            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
-            placeholder);
+        return snprintf(sql, cap, "%s%d", k_expired, placeholder);
     case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_DELETED):
-        return snprintf(
-            sql, cap,
-            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
-            placeholder);
+        return snprintf(sql, cap, "%s%d)", k_live_deleted, placeholder);
     case STORE_BIN_BIT(STORE_BIN_EXPIRED) | STORE_BIN_BIT(STORE_BIN_DELETED):
-        return snprintf(sql, cap, " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)",
-                        placeholder);
+        return snprintf(sql, cap, "%s%d)", k_expired_deleted, placeholder);
     default:
-        return snprintf(
-            sql, cap, " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
-            placeholder);
+        return snprintf(sql, cap, "%s%d)", k_live, placeholder);
     }
 }
 
