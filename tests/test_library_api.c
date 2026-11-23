@@ -1,6 +1,7 @@
 #include "appio.h"
 #include "cli_env.h"
 #include "commands.h"
+#include "events.h"
 #include "harness.h"
 #include "normalize.h"
 #include "register.h"
@@ -1326,10 +1327,19 @@ TEST(open_no_create_flag_missing_brain_fails_like_cli_and_default_creates)
     free(call(h, REQ("memory.add", "{\"body\":\"first\"}")));
     ASSERT_EQ_INT(access(f.brain, F_OK), 0);
     remember_close(h);
-    /* With the flag and a brain there, the open succeeds and every call keeps the flag. */
+    /* With the flag and a brain there, the open succeeds and every call keeps the flag: when the
+       brain goes away, a call fails like the CLI's --no-create and makes nothing. */
     f.env.flags = REMEMBER_FLAG_NO_CREATE;
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
     ASSERT_TRUE(error_json == NULL);
+    ASSERT_EQ_INT(unlink(f.brain), 0);
+    {
+        char *reply = call(h, REQ("memory.add", "{\"body\":\"nowhere\"}"));
+
+        ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cannot_open\"");
+        free(reply);
+    }
+    ASSERT_TRUE(access(f.brain, F_OK) != 0);
     remember_close(h);
     fixture_free(&f);
 }
@@ -1771,7 +1781,7 @@ TEST(call_same_handle_two_threads_handle_busy)
     ASSERT_EQ_INT(atomic_load(&gate.entered), 1);
     /* The handle is in a call: another thread's call is refused, at once, and runs nothing. */
     reply = api_call_rc(h, REQ("memory.add", "{\"body\":\"second\"}"), &rc);
-    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"unknown.result\",\"error\":"
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add.result\",\"error\":"
                         "{\"code\":\"handle_busy\",\"message\":\"this handle is already running another call.\","
                         "\"fix\":\"Wait for that call to finish, or open a second handle.\",\"retryable\":true}}\n");
     ASSERT_EQ_INT(rc, 1);
@@ -2096,6 +2106,142 @@ TEST(cli_env_too_long_path_is_named_by_the_resolvers)
     restore_path_vars(&saved);
 }
 
+/* REMEMBER_CAP_PROCESSES says whether this host can start programs (log 010 H-0.7): without it a
+   write that a plugin action matches inserts no outbox row and warns plugin_unsupported. */
+TEST(capability_processes_decides_whether_a_matching_write_makes_an_outbox_row)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *reply = NULL;
+    char *rows = NULL;
+    bool before = events_processes();
+
+    given_fixture(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    f.env.capabilities = 0U;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set", "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
+    reply = call(h, REQ("memory.add", "{\"body\":\"no programs\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"warnings\":[{\"code\":\"plugin_unsupported\"");
+    free(reply);
+    rows = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(rows != NULL ? rows : "", "0");
+    free(rows);
+    remember_close(h);
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("memory.add", "{\"body\":\"with programs\"}"));
+    ASSERT_STR_NOT_CONTAINS(reply, "plugin_unsupported");
+    free(reply);
+    rows = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(rows != NULL ? rows : "", "1");
+    free(rows);
+    /* A call leaves this thread's setting as it found it. */
+    ASSERT_EQ_INT(events_processes(), before);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(call_progress_is_not_asked_of_a_read)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"one\"}")));
+    log.calls = 0;
+    free(call(h, REQ("memory.list", "{}")));
+    free(call(h, REQ("memory.search", "{\"query\":\"one\"}")));
+    free(call(h, REQ("tag.list", "{}")));
+    ASSERT_EQ_INT(log.calls, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* A list that pages over several bins: the cursor carries them, and the next page has the rest. */
+TEST(list_over_several_bins_pages_with_a_cursor)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    char *at = NULL;
+    char cursor[512];
+    char request[768];
+    size_t n = 0;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_three_bins(h, &f);
+    reply = call(h, REQ("memory.list", "{\"bin\":[\"live\",\"expired\"],\"limit\":1}"));
+    ASSERT_STR_CONTAINS(reply, "\"count\":1,\"total\":2,");
+    ASSERT_STR_CONTAINS(reply, "\"has_more\":true");
+    at = strstr(reply, "\"next_cursor\":\"");
+    ASSERT_TRUE(at != NULL);
+    at += strlen("\"next_cursor\":\"");
+    n = strcspn(at, "\"");
+    ASSERT_TRUE(n < sizeof(cursor));
+    (void)snprintf(cursor, sizeof(cursor), "%.*s", (int)n, at);
+    free(reply);
+    (void)snprintf(request, sizeof(request), REQ("memory.list", "{\"cursor\":\"%s\"}"), cursor);
+    reply = call(h, request);
+    ASSERT_STR_CONTAINS(reply, "\"count\":1,\"total\":2,");
+    ASSERT_STR_CONTAINS(reply, "\"has_more\":false");
+    free(reply);
+    /* A cursor carries the query, so a bin beside it is refused, as a bin flag is. */
+    (void)snprintf(request, sizeof(request), REQ("memory.list", "{\"cursor\":\"%s\",\"bin\":[\"live\",\"deleted\"]}"), cursor);
+    reply = call(h, request);
+    ASSERT_STR_CONTAINS(reply, "\"error\":{");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(call_member_types_are_checked_and_null_is_absent)
+{
+    static const struct {
+        const char *type;
+        const char *data;
+        const char *message;
+    } k_bad[] = {
+        {"memory.add", "{\"body\":5}", "the member \\\"body\\\" must be a string."},
+        {"memory.add", "{\"body\":\"x\",\"tags\":\"a\"}", "the member \\\"tags\\\" must be an array of strings."},
+        {"memory.add", "{\"body\":\"x\",\"tags\":[1]}", "the member \\\"tags\\\" must be an array of strings."},
+        {"memory.add", "{\"body\":\"x\",\"hooks\":\"yes\"}", "the member \\\"hooks\\\" must be true or false."},
+        {"memory.add", "{\"body\":\"x\",\"body\":\"y\"}", "the member \\\"body\\\" is there twice."},
+        {"memory.update", "{\"id\":1,\"text\":3}", "the member \\\"text\\\" must be a string."},
+        {"memory.list", "{\"limit\":true}", "the member \\\"limit\\\" must be a string or a number."},
+        {"setting.set", "{\"key\":\"k\",\"value\":{}}", "the member \\\"value\\\" must be a value or an array of values."},
+    };
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    char request[256];
+    size_t i = 0;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    for (i = 0; i < sizeof(k_bad) / sizeof(k_bad[0]); i++) {
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":%s}",
+                       k_bad[i].type, k_bad[i].data);
+        assert_invalid(h, request, k_bad[i].type, k_bad[i].message,
+                       "Check the member against the request type's member list.");
+    }
+    /* null is no member at all. */
+    reply = call(h, REQ("memory.add", "{\"body\":\"with nulls\",\"key\":null,\"tags\":null,\"hooks\":null}"));
+    ASSERT_STR_CONTAINS(reply, "\"action\":\"created\"");
+    ASSERT_STR_NOT_CONTAINS(reply, "warnings");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
 void register_library_api_tests(void)
 {
     RUN_TEST(open_null_env_fails_invalid_argument);
@@ -2138,6 +2284,9 @@ void register_library_api_tests(void)
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
+    RUN_TEST(call_progress_is_not_asked_of_a_read);
+    RUN_TEST(list_over_several_bins_pages_with_a_cursor);
+    RUN_TEST(call_member_types_are_checked_and_null_is_absent);
     RUN_TEST(call_same_handle_two_threads_handle_busy);
     RUN_TEST(two_handles_two_threads_both_succeed);
     RUN_TEST(null_confirm_is_never_yes);
@@ -2146,4 +2295,5 @@ void register_library_api_tests(void)
     RUN_TEST(cli_env_xdg_data_home);
     RUN_TEST(cli_env_home_default);
     RUN_TEST(cli_env_too_long_path_is_named_by_the_resolvers);
+    RUN_TEST(capability_processes_decides_whether_a_matching_write_makes_an_outbox_row);
 }

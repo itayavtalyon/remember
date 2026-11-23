@@ -542,6 +542,13 @@ add_test(NAME gate_stamp
     COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_gate_stamp.sh"
 )
 set_tests_properties(gate_stamp PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME header_compiles_cxx
+    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_header_cxx.sh" "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(header_compiles_cxx PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME api_boundaries
+    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_api_boundaries.sh" "${CMAKE_SOURCE_DIR}"
+)
 add_test(NAME release_text
     COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_release.sh" $<TARGET_FILE:remember>
 )

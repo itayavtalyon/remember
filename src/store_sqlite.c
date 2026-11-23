@@ -3239,8 +3239,8 @@ static char *dup_str(const char *s)
  * NUL). The 3-digit fraction is fixed-width so lexicographic order equals
  * chronological order (list/search sort on these strings), and sub-second
  * resolution keeps updated_at monotonic across writes within one second.
- * timespec_get with TIME_UTC is ISO C11 (no POSIX feature macros); gmtime (not
- * gmtime_r) is fine for a single-threaded CLI. */
+ * timespec_get with TIME_UTC is ISO C11 (no POSIX feature macros); gmtime_r, not gmtime,
+ * because two handles run on two threads (plan 29). */
 int utc_now(char *buf, size_t buflen)
 {
     struct timespec ts;

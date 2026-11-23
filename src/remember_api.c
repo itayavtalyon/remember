@@ -4,6 +4,7 @@
 #include "appio.h"
 #include "commands_common.h"
 #include "diag.h"
+#include "events.h"
 #include "exit_codes.h"
 #include "jsonread.h"
 #include "output.h"
@@ -311,9 +312,13 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     if (out == NULL || err == NULL) {
         *r.rc = REMEMBER_ERR;
     } else {
+        bool processes = events_processes();
+
         app_set_env(&h->env);
         app_set_call(&call);
+        events_set_processes((h->env.pub.capabilities & REMEMBER_CAP_PROCESSES) != 0U);
         *r.rc = app_run_parsed(&args, out, err);
+        events_set_processes(processes);
         app_set_call(NULL);
         app_set_env(NULL);
     }
@@ -499,14 +504,24 @@ static char *call_stub(RememberHandle *h, Replier r, const ApiRow *row)
     return reject_unbuilt(r);
 }
 
+/* One call: the request's type is a row of the table, or it is unknown. The handle runs one call at
+   a time; a second thread's call gets handle_busy at once (X1-14, decision:2026-11-11-handle-api-
+   shape). */
 static char *dispatch_request(RememberHandle *h, Replier r)
 {
     const ApiRow *row = api_row_for_request(r.req->type);
+    char *reply = NULL;
 
     if (row == NULL) {
         return reject_unbuilt(r);
     }
-    return api_row_is_built(row) ? call_row(h, r, row) : call_stub(h, r, row);
+    if (atomic_exchange(&h->busy, 1) != 0) {
+        return reject(r, row->request, DIAG_HANDLE_BUSY, "this handle is already running another call.",
+                      diag_code_fix(DIAG_HANDLE_BUSY));
+    }
+    reply = api_row_is_built(row) ? call_row(h, r, row) : call_stub(h, r, row);
+    atomic_store(&h->busy, 0);
+    return reply;
 }
 
 char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
@@ -517,15 +532,8 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
     Replier r = {.req = &req, .rc = &rc};
 
     parse_request(&req, request_json);
-    if (req.message != NULL) {
-        reply = reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request);
-    } else if (atomic_exchange(&h->busy, 1) != 0) {
-        reply = reject(r, "unknown", DIAG_HANDLE_BUSY, "this handle is already running another call.",
-                       diag_code_fix(DIAG_HANDLE_BUSY));
-    } else {
-        reply = dispatch_request(h, r);
-        atomic_store(&h->busy, 0);
-    }
+    reply = req.message != NULL ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
+                                : dispatch_request(h, r);
     jsonread_free(req.root);
     if (rc_out != NULL) {
         *rc_out = rc;
