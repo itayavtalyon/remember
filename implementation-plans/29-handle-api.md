@@ -2,7 +2,7 @@
 
 **Area:** the public C library API (`include/remember.h`, `src/remember_api.c`, `src/api_table.c` new) and the CLI's RememberEnv (`src/main.c`, `src/util.c`).
 **Needs:** plans 20 and 21 (both merged). No other plan (G3 A).
-**Blocked on:** the proposed record `decision:2026-11-11-handle-api-shape`, which Itay approves before work starts. It holds the shape choices this plan adds: the `struct_size` field, the `busy_timeout_ms` and `flags` fields, the `remember_open` out-parameter form, `remember_free`, the codes `unknown_request_type`, `handle_busy`, `cancelled`, and one thread per handle. Itay asked to review the whole shape first (G4 B). X1 and its gaps are answered (`decision:2026-11-12-x1-gaps-bin-keep-archived-hidden`); no request detail is open.
+**Blocked on:** nothing. `decision:2026-11-11-handle-api-shape` is approved (Itay, 2026-11-21, option A as written, with `flags` and `busy_timeout_ms`, 0 meaning 2000). It holds the shape choices this plan adds: the `struct_size` field, the `busy_timeout_ms` and `flags` fields, the `remember_open` out-parameter form, `remember_free`, the codes `unknown_request_type`, `handle_busy`, `cancelled`, and one thread per handle. X1 and its gaps are answered (`decision:2026-11-12-x1-gaps-bin-keep-archived-hidden`). The Stop-and-ask items are answered in `decision:2026-11-22-plan29-stop-and-ask`.
 
 ## Goal
 
@@ -56,7 +56,7 @@ Open. `remember_open` returns 0 and sets `*out` on success. On failure it return
 
 Call. `request_json` is one `remember-message` version 1 object with `type` (a request type, `<noun>.<verb>`), optional `request_id`, and `data`. The reply is the same envelope the CLI prints with `--json` for the same command, with `type` `<request type>.result`, and `request_id` copied when the request had one (JE-2.9). The supported requests and their `data` members are the X1 list below, built from one engine table in `src/api_table.c` (new), which also feeds the CLI verb table. Every verb that has a reply type in JSON-STYLE 1.7a is in it (X1-3 A), plus `plugin.warm`.
 
-Members (X1-1 A). A request's `data` members are the CLI's long option names with `-` turned into `_`; positionals are named (`body`, `query`); a repeatable option is an array (`tags`); a switch is a boolean. `bin` is an array of `live`, `expired` or `deleted`, with default `["live"]` (X1-5 C). `memory.list` and `memory.search` take one or more values. `memory.get`, `memory.update`, `memory.delete`, `memory.rekey` and `memory.purge` act on exactly one memory or one bin, so they take exactly one value; an empty array or two or more values fail with `invalid_argument` (G1 A). Writes take optional `as` and `actor`; the default is human with no id (X1-6 A). `yes` exists only where the CLI has `--yes` (bulk `setting.reset` and `daemon install`, which absorbed daemon takeover in `decision:2026-11-18-daemon-install-absorbs-takeover`); `plugin.add`, `plugin.trust`, `plugin.enable` and `plugin.hook` never take it and need the confirm callback (X1-8 A). A member the engine does not know is ignored and adds a warning with code `unknown_field`; nothing is rejected for it (X1-7 B).
+Members (X1-1 A). A request's `data` members are the CLI's long option names with `-` turned into `_`; positionals are named (`body`, `query`); a repeatable option is an array (`tags`); a switch is a boolean. `bin` is an array of `live`, `expired` or `deleted`, with default `["live"]` (X1-5 C). `memory.list` and `memory.search` take one or more values. `memory.get`, `memory.update`, `memory.delete` and `memory.rekey` act on exactly one memory in one bin, so they take exactly one value (`tag.list` too, SA-1); an empty array or two or more values fail with `invalid_argument` (G1 A). Writes take optional `as` and `actor`; the default is human with no id (X1-6 A). `yes` exists only where the CLI has `--yes` (bulk `setting.reset` and `daemon install`, which absorbed daemon takeover in `decision:2026-11-18-daemon-install-absorbs-takeover`); `plugin.add`, `plugin.trust`, `plugin.enable` and `plugin.hook` never take it and need the confirm callback (X1-8 A). A member the engine does not know is ignored and adds a warning with code `unknown_field`; nothing is rejected for it (X1-7 B).
 
 The list (`?` means optional):
 - `memory.add`: `body`, `key?`, `tags[]?`, `ttl?`, `expires?`, `as?`, `actor?`, `hooks?`. Reply `{action, memory}`.
@@ -65,25 +65,25 @@ The list (`?` means optional):
 - `memory.search`: `query`, `tags[]?`, `created_by?`, `updated_by?`, `key?`, `since?`, `until?`, `limit?`, `facet_limit?`, `bin?`, `no_filters?`, `explain?`. Reply `{count, total, archived_hidden, keys, tags, entries, query, ranked_by, filters}`; search never pages. `archived_hidden` is a number and is always present. It is 0 when `bin` includes `archived`, and 0 while no archive exists (G3 A). `specs/JSON-ENVELOPE.md` gets the member in its search row.
 - `memory.update`: `id` or `key`, `bin?`, `text?`, `tags[]?`, `clear_tags?`, `ttl?`, `expires?`, `clear_expires?`, `undelete?`, `if_version_vector?`, `as?`, `actor?`, `hooks?`. Reply `{memory}`. There is no restore request: restoring is this request with `undelete` or `clear_expires`.
 - `memory.delete`: `id` or `key`, `bin?`, `as?`, `actor?`, `hooks?`. Reply `{action}`.
-- `memory.purge`: `bin`, `hooks?`. Reply `{count}`.
+- `memory.purge`: `id` or `key`, `hooks?`. It takes no `bin` (Itay, 2026-11-23: a purge acts on a memory that is in the Trash, and any other bin is `wrong_bin`; `decision:2026-11-22-plan29-stop-and-ask`). Reply the CLI's `{action, count, entries}`.
 - `memory.rekey`: `id` or `key`, `bin?`, `to_key` or `clear_key`, `as?`, `actor?`, `hooks?`. Reply `{memory}`.
 - `memory.link`, `memory.unlink`: `from` or `from_key`, `to` or `to_key`, `kind?`, `deleted?`, `as?`, `actor?`, `hooks?`. Reply `{link}` or `{removed}`.
 - `memory.related`: `id` or `key`, `kind?`, `outgoing?`, `incoming?`, `deleted?`. Reply `{memory, links}`.
 - `memory.import`: `from_db` (and `from_json`, `from_md`, `from_csv` when the CLI has them), `origin?`, `hooks?`. Reply the import counts.
 - `memory.export`: `format`, `out`, `force?`. It writes the file at `out`, never returns the document, and replies `{format, path, count}` (X1-9 A).
 - `tag.list`: `bin?`. Reply `{tags[{tag, count}]}`.
-- `conflict.list`, `conflict.accept`: `id`, `keep` (`local`, `incoming` or `both`; local is the version this device authored, X1-12 C). `keep: local` fails with `invalid_argument` when no version, or more than one version, came from this device. The failure lists the versions in its detail, so the caller can retry with `incoming` or `both` or pick one (G2 A). Reply the conflict.
+- `conflict.list`, `conflict.accept`: `id`, `keep` (`local`, `incoming` or `both`; local is the version this device authored, X1-12 C). `keep: local` fails with `invalid_argument` when no version, or more than one version, came from this device. The failure lists the versions in its detail, so the caller can retry with `incoming` or `both` or pick one (G2 A). The member is `detail.versions` (SA-2). A version came from this device when this device's counter in it is higher than in at least one other version (Itay, 2026-11-23). Reply the conflict.
 - `setting.list`, `setting.get`, `setting.set`, `setting.reset`, `setting.explain`, `setting.history`, `setting.import`: the long option names of `remember settings`.
 - `plugin.list`, `plugin.show`, `plugin.add`, `plugin.trust`, `plugin.enable`, `plugin.disable`, `plugin.remove`, `plugin.reindex`, `plugin.rerun`, `plugin.status`, `plugin.log`, `plugin.test`, `plugin.hook`: the options of plan 34 (`plugin.hook` was `hook.add`, `decision:2026-11-18-hook-under-plugin`). `plugin.add`, `plugin.trust` and `plugin.hook` fail with exit 5 `plugin_approval_required` or `hook_approval_required` when the confirm callback is NULL (plan 33). `plugin.enable` asks nothing and takes no confirm callback; an untrusted hash fails with `plugin_untrusted` (`decision:2026-11-20-plugin-enable-asks-nothing`, S-05).
 - `plugin.warm`: `plugin?`, `wait_ms?`. Reply `{started[], running[], skipped[]}`. With `wait_ms` the call returns when the plugins are ready or the time ends. Plan 36 builds the behavior; this plan builds the row.
-- `device.get`, `device.new`, `brain.new_id`, `repair.search_index`, `brain.sweep`: the CLI options only (`brain.sweep` was `sweep`, `decision:2026-11-18-sweep-under-brain`). `dispatch` stays a host callback, not a request; `remember dispatch` is a CLI verb only (`decision:2026-11-18-dispatch-user-facing`).
+- `device.get`, `device.new`, `brain.new_id`, `brain.list`, `brain.prune`, `repair.search_index`, `brain.sweep`: the CLI options only (`brain.list` and `brain.prune` have reply types, so X1-3 A puts them in) (`brain.sweep` was `sweep`, `decision:2026-11-18-sweep-under-brain`). `dispatch` stays a host callback, not a request; `remember dispatch` is a CLI verb only (`decision:2026-11-18-dispatch-user-facing`).
 - Reserved: `memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`. They answer `unknown_request_type` until an engine plan builds them (X1-11 A). `device.set` joins the table with the v7 schema plan, plan 43 (Q10-2 A). Plan 44 builds `sync.pull` and `sync.peers`.
 
-Surfaces (X1-4 A, amended by `decision:2026-11-18-surfaces-catalog-plus-rekey`). The table has one column per surface. REST and MCP carry only the rows that `specs/API-SURFACE.md` gives a route and a tool: add, get, list, search, update, delete, link, unlink, related, tags, conflicts (list and accept), settings list, get and explain, archive, unarchive and rekey. Every other verb has no REST route and no MCP tool. `dispatch`, `help` and `version` are CLI-only and have no request either. `specs/API-SURFACE.md` exists before this plan (the verb table of `decision:2026-11-18-verb-table-is-api-surface`, checked by the test case `cli_verbs_match_api_surface` in suite `cli`, which ctest runs in `step_gate`; it reads the CLI's `k_commands` and `k_subcommands` tables, `decision:2026-11-20-subcommand-table`). This plan adds its request-type and member columns, and from then on generates it from the table. A test fails when a CLI verb or a table row has no counterpart in the other; it extends `cli_verbs_match_api_surface`, it does not add a second list.
+Surfaces (X1-4 A, amended by `decision:2026-11-18-surfaces-catalog-plus-rekey`). The table has one column per surface. REST and MCP carry only the rows that `specs/API-SURFACE.md` gives a route and a tool: add, get, list, search, update, delete, link, unlink, related, tags, conflicts (list and accept), settings list, get and explain, archive, unarchive and rekey. Every other verb has no REST route and no MCP tool. `dispatch`, `help` and `version` are CLI-only and have no request either. `specs/API-SURFACE.md` exists before this plan (the verb table of `decision:2026-11-18-verb-table-is-api-surface`, checked by the test case `cli_verbs_match_api_surface` in suite `cli`, which ctest runs in `step_gate`; it reads the CLI's `k_commands` and `k_subcommands` tables, `decision:2026-11-20-subcommand-table`). This plan adds its request-type and member columns, and from then on keeps them equal to the table: the Arguments and Why columns stay prose that people write, and a test fails when any other column differs from `src/api_table.c`. A test fails when a CLI verb or a table row has no counterpart in the other; it extends `cli_verbs_match_api_surface`, it does not add a second list.
 - Unknown `type` → `error.code` `unknown_request_type`, `type` `unknown.result`. Malformed JSON → `invalid_argument`, `type` `unknown.result`.
 - `updated_by` for a write through `remember_call` is `{kind: human, id: null}` (ST-11.2) unless the request carries `as` and `actor`.
 - A reply to a write that has `as` or `actor` records that author on the memory, the link and the event.
-- A `progress` callback that returns non-zero makes the call return `error.code` `cancelled`, `retryable` true, and roll back the write.
+- A `progress` callback that returns non-zero makes the call return `error.code` `cancelled`, `retryable` false (R29-1; this line said true, and the approved copy wins), and roll back the write.
 - Each `remember_call` opens and ends its own read or write transaction. No handle keeps a read snapshot between calls.
 - One handle is used by one thread at a time. A second thread calling the same handle while a call runs gets `error.code` `handle_busy`. Two handles on one brain from two threads work (SQLite WAL, busy timeout as the CLI).
 
@@ -93,18 +93,20 @@ The error codes `unknown_request_type`, `handle_busy` and `cancelled` are new. T
 
 ## Stop and ask
 
-The coder stops and asks Itay, through the architect, at each of these. The plan does not choose.
+The coder stopped and asked Itay at each of these. His answers are `decision:2026-11-22-plan29-stop-and-ask` (2026-11-22 and 2026-11-23):
 
-1. The `tag.list` `bin` arity. G1 A names search and list as multi-bin and the five single-record requests as single-bin; `tag.list` is neither.
-2. The member name of the version list in the `invalid_argument` detail for `keep: local` (G2 A says the reply lists the versions and names no member).
-3. Whether `archived` is an accepted `bin` value before the archive plan exists, and what a request with `archived` returns until then.
-4. Whether human `remember search` prints a line for a non-zero `archived_hidden`. The member exists for hosts (M79); the CLI text needs approved copy.
-5. Whether `daemon install` is a `remember_call` request (`daemon.install`, with `yes`), or CLI-only like `dispatch`; X1 has no `daemon.install` row. And how the table marks a CLI-only verb in the request column.
+1. `tag.list` takes exactly one `bin` value, like the CLI (SA-1).
+2. The member is `detail.versions`; a version came from this device when its counter for this device is higher than in at least one other version (SA-2).
+3. `archived` is not a `bin` value yet: it fails `invalid_argument` like any unknown value (SA-3).
+4. Human `remember search` prints no line for `archived_hidden`; the line is `decision:open-2026-11-22-archived-hidden-search-line` (SA-4).
+5. `daemon.install` is a request, with `yes`, a reserved row until plans 40 and 41. CLI-only verbs (`dispatch`, `help`, `version`, `daemon`, `settings export`) show `-` in the request column (SA-5).
+
+Also answered: the plugin rows are stubs that do what their plans already say (plan 29 builds the row, plans 33 to 36 the behavior); the engine is made thread-safe, not serialized behind one lock; `memory.purge` has no `bin`.
 
 ## Review points
 
 - A request member that is not on the list does not fail the call; it adds `unknown_field` and the call proceeds.
-- `memory.get`, `memory.update`, `memory.delete`, `memory.rekey` and `memory.purge` fail with `invalid_argument` for a `bin` of zero or several values (G1 A).
+- `memory.get`, `memory.update`, `memory.delete`, `memory.rekey` and `tag.list` fail with `invalid_argument` for a `bin` of zero or several values (G1 A). `memory.purge` has no `bin`.
 - `keep: local` never picks a version by guessing; it fails unless exactly one version is local (G2 A).
 - `archived_hidden` is in every search reply, as a number (G3 A).
 - `git grep -n 'getenv("HOME")\|XDG_' src/` lists only `src/cli_env.c`.

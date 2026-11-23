@@ -684,10 +684,12 @@ static void find_unknown_field(const JsonValue *root, ImportDoc *doc)
 {
     doc->unknown_field = first_unknown_in_object(root, known_export_root);
     if (doc->unknown_field == NULL) {
-        doc->unknown_field = first_unknown_in_array(jsonread_member(root, "entries"), known_entry_field);
+        doc->unknown_field =
+            first_unknown_in_array(jsonread_member(root, "entries"), known_entry_field);
     }
     if (doc->unknown_field == NULL) {
-        doc->unknown_field = first_unknown_in_array(jsonread_member(root, "links"), known_link_field);
+        doc->unknown_field =
+            first_unknown_in_array(jsonread_member(root, "links"), known_link_field);
     }
 }
 

@@ -18,12 +18,12 @@
 
 /* How one member of a request's data becomes CLI arguments. */
 typedef enum {
-    API_STR,  /* "flag", value */
-    API_POS,  /* a positional (a string) */
-    API_ID,   /* a positional that is a string or a number (a memory id) */
+    API_STR,    /* "flag", value */
+    API_POS,    /* a positional (a string) */
+    API_ID,     /* a positional that is a string or a number (a memory id) */
     API_SCALAR, /* "flag", a string or a number (an id, a limit, a count) */
-    API_BOOL, /* "flag" when true */
-    API_ARR,  /* "flag", item for each string of an array */
+    API_BOOL,   /* "flag" when true */
+    API_ARR,    /* "flag", item for each string of an array */
     API_VALUES, /* positionals: a string, or an array of strings */
     API_HOOKS,  /* true is --hooks, false is --no-hooks */
     API_TEXT,   /* "--text=VALUE": the literal form that never reads stdin */
@@ -39,8 +39,8 @@ typedef struct {
 } ApiMember;
 
 typedef struct {
-    const char *cli;     /* the words after `remember`, or NULL: a request with no CLI verb */
-    const char *request; /* "memory.add", or NULL: CLI-only (help, version, dispatch ...) */
+    const char *cli;          /* the words after `remember`, or NULL: a request with no CLI verb */
+    const char *request;      /* "memory.add", or NULL: CLI-only (help, version, dispatch ...) */
     const ApiMember *members; /* ends with a NULL name; NULL: none */
     const char *rights;       /* none, read or read-write, as the spec's Rights column */
     const char *rest;         /* the spec's REST route cell, verbatim */
@@ -55,12 +55,12 @@ typedef struct {
 typedef struct {
     const char **argv; /* the CLI's rest_argv: the subcommand word, options, positionals */
     size_t argc;
-    const char **unknown;  /* names of data members the row does not have; they alias data */
+    const char **unknown; /* names of data members the row does not have; they alias data */
     size_t nunknown;
     char **owned; /* the strings argv holds that api_build made */
     size_t nowned;
-    char *error;      /* the message of a failure (heap); NULL for out of memory; free it */
-    const char *fix; /* its next step (static) */
+    char *error;       /* the message of a failure (heap); NULL for out of memory; free it */
+    const char *fix;   /* its next step (static) */
     unsigned bin_mask; /* bit i is StoreBin i; 0 when the request named no more than one bin */
     char pad_[4];      /* explicit tail padding (kept -Wpadded-clean) */
 } ApiBuild;

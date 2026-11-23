@@ -231,8 +231,7 @@ int util_resolve_user_db_path(const EngineEnv *env, char *buf, size_t buflen, ch
     return copy_regular_db_path(env->pub.user_db_path, buf, buflen, err, errlen);
 }
 
-int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err,
-                          size_t errlen)
+int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err, size_t errlen)
 {
     if (buf == NULL || buflen == 0U) {
         set_err(err, errlen, "internal error: path buffer missing");

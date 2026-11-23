@@ -517,12 +517,13 @@ static char *versions_detail_json(const StoreConflictVersions *v)
     for (i = 0; ok && i < v->count; i++) {
         const StoreConflictVersion *item = &v->items[i];
 
-        ok = (i == 0U || fputc(',', fp) != EOF) && fputs("{\"id\":", fp) >= 0 &&
-             output_json_string(fp, item->id) == 0 && fputs(",\"key\":", fp) >= 0 &&
-             (item->key == NULL ? fputs("null", fp) >= 0 : output_json_string(fp, item->key) == 0) &&
-             fputs(",\"updated_at\":", fp) >= 0 && output_json_string(fp, item->updated_at) == 0 &&
-             fprintf(fp, ",\"updated_by\":%s,\"version_vector\":%s,\"local\":%s}", item->updated_by,
-                     item->version_vector, item->local ? "true" : "false") >= 0;
+        ok =
+            (i == 0U || fputc(',', fp) != EOF) && fputs("{\"id\":", fp) >= 0 &&
+            output_json_string(fp, item->id) == 0 && fputs(",\"key\":", fp) >= 0 &&
+            (item->key == NULL ? fputs("null", fp) >= 0 : output_json_string(fp, item->key) == 0) &&
+            fputs(",\"updated_at\":", fp) >= 0 && output_json_string(fp, item->updated_at) == 0 &&
+            fprintf(fp, ",\"updated_by\":%s,\"version_vector\":%s,\"local\":%s}", item->updated_by,
+                    item->version_vector, item->local ? "true" : "false") >= 0;
     }
     ok = ok && fputs("]}", fp) >= 0;
     if (fp != NULL) {

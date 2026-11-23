@@ -201,8 +201,9 @@ TEST(union_search_json_carries_the_facets_before_entries)
     CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
 
     ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STR_CONTAINS(r.out, "\"count\":2,\"total\":2,\"archived_hidden\":0,\"keys\":{\"total\":1,\"items\":[{"
-                               "\"key\":\"recs:books\",\"id\":\"");
+    ASSERT_STR_CONTAINS(
+        r.out, "\"count\":2,\"total\":2,\"archived_hidden\":0,\"keys\":{\"total\":1,\"items\":[{"
+               "\"key\":\"recs:books\",\"id\":\"");
     ASSERT_STR_CONTAINS(r.out, "\"label\":\"Book recommendations\"");
     ASSERT_STR_CONTAINS(r.out, "\"tags\":{\"total\":1,\"items\":[{\"tag\":\"type:books\","
                                "\"count\":1}]},\"entries\":[{");
@@ -303,8 +304,9 @@ TEST(union_search_example_2_has_facets_and_the_warning)
     CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
 
     ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STR_CONTAINS(r.out, "\"count\":1,\"total\":1,\"archived_hidden\":0,\"keys\":{\"total\":1,\"items\":[{"
-                               "\"key\":\"recs:books\",");
+    ASSERT_STR_CONTAINS(
+        r.out, "\"count\":1,\"total\":1,\"archived_hidden\":0,\"keys\":{\"total\":1,\"items\":[{"
+               "\"key\":\"recs:books\",");
     ASSERT_STR_CONTAINS(r.out, "\"tags\":{\"total\":0,\"items\":[]},\"entries\":[{");
     ASSERT_STREQ(r.err, "");
     ASSERT_STR_CONTAINS(r.out,
@@ -323,8 +325,9 @@ TEST(union_search_example_4_filter_scopes_the_facets)
     CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
 
     ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STR_CONTAINS(r.out, "\"count\":1,\"total\":1,\"archived_hidden\":0,\"keys\":{\"total\":0,\"items\":[]},"
-                               "\"tags\":{\"total\":0,\"items\":[]},\"entries\":[{");
+    ASSERT_STR_CONTAINS(
+        r.out, "\"count\":1,\"total\":1,\"archived_hidden\":0,\"keys\":{\"total\":0,\"items\":[]},"
+               "\"tags\":{\"total\":0,\"items\":[]},\"entries\":[{");
     ASSERT_STR_CONTAINS(r.out, "Book the dentist");
     cmd_result_free(&r);
     free(db);

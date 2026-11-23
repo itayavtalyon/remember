@@ -25,8 +25,7 @@ int util_resolve_user_db_path(const EngineEnv *env, char *buf, size_t buflen, ch
 
 /* The data dir (decision:g-01): env's data_dir. user.db, brains.json and plugins/ live in it.
    Does not create the folder. */
-int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err,
-                          size_t errlen);
+int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err, size_t errlen);
 
 /* Substring markers only (not a real FS-type probe). Callers warn on stderr. */
 int util_path_looks_synced(const char *path);

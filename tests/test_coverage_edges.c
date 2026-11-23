@@ -3,9 +3,9 @@
 
 #include "cli.h"
 #include "harness.h"
-#include "process_env.h"
 #include "normalize.h"
 #include "output.h"
+#include "process_env.h"
 #include "register.h"
 #include "store.h"
 #include "test.h"
@@ -232,7 +232,8 @@ TEST(util_resolve_cli_db_hides_default_db)
     char buf[REMEMBER_PATH_MAX];
     char err[128];
     given_home(&h, "/tmp/from-file.db\n");
-    ASSERT_EQ_INT(process_resolve_db_path("/tmp/from-cli.db", buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path("/tmp/from-cli.db", buf, sizeof(buf), err, sizeof(err)),
+                  0);
     ASSERT_STREQ(buf, "/tmp/from-cli.db");
     given_home_release(&h);
 }

@@ -2,8 +2,8 @@
 
 #include "appio.h"
 #include "brain_note.h"
-#include "cli_env.h"
 #include "cli.h"
+#include "cli_env.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -557,7 +557,8 @@ static Store *open_store(const CliArgs *args, int *out_rc)
     Store *s = NULL;
 
     err[0] = '\0';
-    if (util_resolve_db_path(app_env(), args->globals.db_path, path, sizeof(path), err, sizeof(err)) != 0) {
+    if (util_resolve_db_path(app_env(), args->globals.db_path, path, sizeof(path), err,
+                             sizeof(err)) != 0) {
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
         err_msg(code_for_store_text(msg), msg);
@@ -1277,8 +1278,7 @@ static void report_plain_failure(const void *ctx)
 
 /* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
  * handle API */
-char *app_failure_reply(const char *noun_verb, DiagCode code, const char *message,
-                        const char *fix)
+char *app_failure_reply(const char *noun_verb, DiagCode code, const char *message, const char *fix)
 {
     PlainFailure f = {.message = message, .fix = fix, .code = code, .pad_ = {0}};
 

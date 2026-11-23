@@ -288,10 +288,10 @@ typedef struct {
     const DiagDetailField *fields; /* JSON detail members; NULL when none */
     size_t nfields;
     const char *detail_json; /* instead of fields: the whole detail object, as JSON text */
-    DiagCode error_code; /* errors only: picks fix and retryable */
-    bool json_fix_only;  /* the plain line is the message alone; the fix is for JSON */
-    bool plain_stop;     /* the plain line ends the message with a full stop when it has none */
-    char pad_[2];        /* explicit tail padding (kept -Wpadded-clean) */
+    DiagCode error_code;     /* errors only: picks fix and retryable */
+    bool json_fix_only;      /* the plain line is the message alone; the fix is for JSON */
+    bool plain_stop;         /* the plain line ends the message with a full stop when it has none */
+    char pad_[2];            /* explicit tail padding (kept -Wpadded-clean) */
 } Notice;
 
 /* {"code":C,"message":M; the caller adds the rest and closes the object. */

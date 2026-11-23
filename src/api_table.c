@@ -10,20 +10,19 @@
 
 /* The members every write takes (X1-6 A): the author and the hooks switch. */
 #define AUTHOR_MEMBERS                                                                             \
-    {.name = "as", .flag = "--as", .kind = API_STR}, {.name = "actor", .flag = "--actor",          \
-                                                      .kind = API_STR},                            \
+    {.name = "as", .flag = "--as", .kind = API_STR},                                               \
+        {.name = "actor", .flag = "--actor", .kind = API_STR},                                     \
     {                                                                                              \
         .name = "hooks", .flag = NULL, .kind = API_HOOKS                                           \
     }
 
-#define END_MEMBERS                                                                                \
-    {                                                                                              \
-        .name = NULL                                                                               \
-    }
+#define END_MEMBERS {.name = NULL}
 
 #define LOCATOR_MEMBERS                                                                            \
-    {.name = "id", .flag = NULL, .kind = API_ID}, {.name = "key", .flag = "--key",                 \
-                                                   .kind = API_STR}
+    {.name = "id", .flag = NULL, .kind = API_ID},                                                  \
+    {                                                                                              \
+        .name = "key", .flag = "--key", .kind = API_STR                                            \
+    }
 
 #define FILTER_MEMBERS                                                                             \
     {.name = "tags", .flag = "--tag", .kind = API_ARR},                                            \
@@ -33,7 +32,9 @@
         {.name = "sort", .flag = "--sort", .kind = API_STR},                                       \
         {.name = "since", .flag = "--since", .kind = API_STR},                                     \
         {.name = "until", .flag = "--until", .kind = API_STR},                                     \
-        {.name = "limit", .flag = "--limit", .kind = API_SCALAR}
+    {                                                                                              \
+        .name = "limit", .flag = "--limit", .kind = API_SCALAR                                     \
+    }
 
 static const ApiMember k_add[] = {{.name = "body", .flag = NULL, .kind = API_POS},
                                   {.name = "key", .flag = "--key", .kind = API_STR},
@@ -43,21 +44,20 @@ static const ApiMember k_add[] = {{.name = "body", .flag = NULL, .kind = API_POS
                                   AUTHOR_MEMBERS,
                                   END_MEMBERS};
 
-static const ApiMember k_get[] = {LOCATOR_MEMBERS,
-                                  {.name = "bin", .flag = NULL, .kind = API_BIN1},
-                                  END_MEMBERS};
+static const ApiMember k_get[] = {
+    LOCATOR_MEMBERS, {.name = "bin", .flag = NULL, .kind = API_BIN1}, END_MEMBERS};
 
 static const ApiMember k_list[] = {FILTER_MEMBERS,
                                    {.name = "cursor", .flag = "--cursor", .kind = API_STR},
                                    {.name = "bin", .flag = NULL, .kind = API_BINN},
                                    END_MEMBERS};
 
-static const ApiMember k_search[] = {{.name = "query", .flag = NULL, .kind = API_POS},
-                                     FILTER_MEMBERS,
-                                     {.name = "facet_limit", .flag = "--facet-limit",
-                                      .kind = API_SCALAR},
-                                     {.name = "bin", .flag = NULL, .kind = API_BINN},
-                                     END_MEMBERS};
+static const ApiMember k_search[] = {
+    {.name = "query", .flag = NULL, .kind = API_POS},
+    FILTER_MEMBERS,
+    {.name = "facet_limit", .flag = "--facet-limit", .kind = API_SCALAR},
+    {.name = "bin", .flag = NULL, .kind = API_BINN},
+    END_MEMBERS};
 
 static const ApiMember k_update[] = {
     LOCATOR_MEMBERS,
@@ -73,27 +73,23 @@ static const ApiMember k_update[] = {
     AUTHOR_MEMBERS,
     END_MEMBERS};
 
-static const ApiMember k_delete[] = {LOCATOR_MEMBERS,
-                                     {.name = "bin", .flag = NULL, .kind = API_BIN1},
-                                     AUTHOR_MEMBERS,
-                                     END_MEMBERS};
+static const ApiMember k_delete[] = {
+    LOCATOR_MEMBERS, {.name = "bin", .flag = NULL, .kind = API_BIN1}, AUTHOR_MEMBERS, END_MEMBERS};
 
-static const ApiMember k_purge[] = {LOCATOR_MEMBERS,
-                                    {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
+static const ApiMember k_purge[] = {
+    LOCATOR_MEMBERS, {.name = "hooks", .flag = NULL, .kind = API_HOOKS}, END_MEMBERS};
+
+static const ApiMember k_rekey[] = {LOCATOR_MEMBERS,
+                                    {.name = "bin", .flag = NULL, .kind = API_BIN1},
+                                    {.name = "to_key", .flag = "--to-key", .kind = API_STR},
+                                    {.name = "clear_key", .flag = "--clear-key", .kind = API_BOOL},
+                                    AUTHOR_MEMBERS,
                                     END_MEMBERS};
 
-static const ApiMember k_rekey[] = {
-    LOCATOR_MEMBERS,
-    {.name = "bin", .flag = NULL, .kind = API_BIN1},
-    {.name = "to_key", .flag = "--to-key", .kind = API_STR},
-    {.name = "clear_key", .flag = "--clear-key", .kind = API_BOOL},
-    AUTHOR_MEMBERS,
-    END_MEMBERS};
-
 #define LINK_MEMBERS                                                                               \
-    {.name = "from", .flag = "--from", .kind = API_SCALAR},                                           \
+    {.name = "from", .flag = "--from", .kind = API_SCALAR},                                        \
         {.name = "from_key", .flag = "--from-key", .kind = API_STR},                               \
-        {.name = "to", .flag = "--to", .kind = API_SCALAR},                                           \
+        {.name = "to", .flag = "--to", .kind = API_SCALAR},                                        \
         {.name = "to_key", .flag = "--to-key", .kind = API_STR},                                   \
         {.name = "kind", .flag = "--kind", .kind = API_STR},                                       \
         {.name = "deleted", .flag = "--deleted", .kind = API_BOOL}, AUTHOR_MEMBERS, END_MEMBERS
@@ -109,13 +105,12 @@ static const ApiMember k_related[] = {LOCATOR_MEMBERS,
 
 static const ApiMember k_tags[] = {{.name = "bin", .flag = NULL, .kind = API_BIN1}, END_MEMBERS};
 
-static const ApiMember k_import[] = {
-    {.name = "from_json", .flag = "--from-json", .kind = API_STR},
-    {.name = "from_md", .flag = "--from-md", .kind = API_STR},
-    {.name = "from_csv", .flag = "--from-csv", .kind = API_STR},
-    {.name = "from_db", .flag = "--from-db", .kind = API_STR},
-    {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
-    END_MEMBERS};
+static const ApiMember k_import[] = {{.name = "from_json", .flag = "--from-json", .kind = API_STR},
+                                     {.name = "from_md", .flag = "--from-md", .kind = API_STR},
+                                     {.name = "from_csv", .flag = "--from-csv", .kind = API_STR},
+                                     {.name = "from_db", .flag = "--from-db", .kind = API_STR},
+                                     {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
+                                     END_MEMBERS};
 
 static const ApiMember k_export[] = {
     {.name = "format", .flag = "--format", .kind = API_STR},
@@ -126,17 +121,15 @@ static const ApiMember k_export[] = {
     {.name = "force", .flag = "--force", .kind = API_BOOL},
     END_MEMBERS};
 
-static const ApiMember k_conflict_accept[] = {
-    {.name = "id", .flag = "--id", .kind = API_SCALAR},
-    {.name = "keep", .flag = "--keep", .kind = API_STR},
-    {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
-    END_MEMBERS};
+static const ApiMember k_conflict_accept[] = {{.name = "id", .flag = "--id", .kind = API_SCALAR},
+                                              {.name = "keep", .flag = "--keep", .kind = API_STR},
+                                              {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
+                                              END_MEMBERS};
 
-static const ApiMember k_setting_get[] = {
-    {.name = "key", .flag = NULL, .kind = API_POS},
-    {.name = "scope", .flag = "--scope", .kind = API_STR},
-    {.name = "value", .flag = "--value", .kind = API_BOOL},
-    END_MEMBERS};
+static const ApiMember k_setting_get[] = {{.name = "key", .flag = NULL, .kind = API_POS},
+                                          {.name = "scope", .flag = "--scope", .kind = API_STR},
+                                          {.name = "value", .flag = "--value", .kind = API_BOOL},
+                                          END_MEMBERS};
 
 static const ApiMember k_setting_list[] = {
     {.name = "prefix", .flag = NULL, .kind = API_POS},
@@ -147,10 +140,9 @@ static const ApiMember k_setting_list[] = {
     {.name = "cursor", .flag = "--cursor", .kind = API_STR},
     END_MEMBERS};
 
-static const ApiMember k_setting_explain[] = {
-    {.name = "key", .flag = NULL, .kind = API_POS},
-    {.name = "all", .flag = "--all", .kind = API_BOOL},
-    END_MEMBERS};
+static const ApiMember k_setting_explain[] = {{.name = "key", .flag = NULL, .kind = API_POS},
+                                              {.name = "all", .flag = "--all", .kind = API_BOOL},
+                                              END_MEMBERS};
 
 static const ApiMember k_setting_history[] = {
     {.name = "key", .flag = NULL, .kind = API_POS},
@@ -205,10 +197,15 @@ static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_
 /* One row per line of the spec's Verbs table, in its order; then the requests that have no CLI
    verb. */
 #define ROW(cli_, request_, members_, rights_, rest_, mcp_, plan_, command_, sub_)                 \
-    {                                                                                              \
-        .cli = (cli_), .request = (request_), .members = (members_), .rights = (rights_),          \
-        .rest = (rest_), .mcp = (mcp_), .plan = (plan_), .command = (command_), .sub = (sub_)      \
-    }
+    {.cli = (cli_),                                                                                \
+     .request = (request_),                                                                        \
+     .members = (members_),                                                                        \
+     .rights = (rights_),                                                                          \
+     .rest = (rest_),                                                                              \
+     .mcp = (mcp_),                                                                                \
+     .plan = (plan_),                                                                              \
+     .command = (command_),                                                                        \
+     .sub = (sub_)}
 
 static const ApiRow k_rows[] = {
     ROW("help", NULL, NULL, "none", "-", "-", "main", CLI_CMD_HELP, CLI_SUB_NONE),
@@ -531,7 +528,8 @@ static int take_member(Builder *b, const ApiMember *m, const JsonValue *v)
     default:
         text = m->kind == API_STR || m->kind == API_POS ? string_of(v) : text_of(v);
         if (text == NULL) {
-            return fail_type(b, m->name, m->kind == API_SCALAR ? "a string or a number" : "a string");
+            return fail_type(b, m->name,
+                             m->kind == API_SCALAR ? "a string or a number" : "a string");
         }
         if (m->flag == NULL) {
             return list_push(&b->positionals, text);

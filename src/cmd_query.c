@@ -814,10 +814,8 @@ static bool sort_token_ok(const char *text)
 /* The bins of a list cursor: a bin's name, or the names of several joined by "+" in bin order
    (plan 29: a request may list or search several bins). */
 static const char *const k_bin_tokens[8] = {
-    [1] = "live",         [2] = "expired",
-    [3] = "live+expired", [4] = "deleted",
-    [5] = "live+deleted", [6] = "expired+deleted",
-    [7] = "live+expired+deleted",
+    [1] = "live",         [2] = "expired",         [3] = "live+expired",         [4] = "deleted",
+    [5] = "live+deleted", [6] = "expired+deleted", [7] = "live+expired+deleted",
 };
 
 /* The bit mask of a token, or 0 when it is none of them. */

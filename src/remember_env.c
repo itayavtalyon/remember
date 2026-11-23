@@ -63,8 +63,7 @@ bool engine_env_fill_defaults(EngineEnv *env)
         }
     }
     if (env->pub.plugins_dir == NULL) {
-        if ((size_t)snprintf(path, sizeof(path), "%s/plugins", env->pub.data_dir) >=
-                sizeof(path) ||
+        if ((size_t)snprintf(path, sizeof(path), "%s/plugins", env->pub.data_dir) >= sizeof(path) ||
             !engine_env_put(env, ENGINE_ENV_PLUGINS_DIR, path)) {
             return false;
         }

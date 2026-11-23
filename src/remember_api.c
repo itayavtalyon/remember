@@ -10,8 +10,8 @@
 #include "output.h"
 #include "remember.h"
 #include "remember_app.h"
-#include "util.h"
 #include "remember_env.h"
+#include "util.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -24,7 +24,7 @@ struct RememberHandle {
     EngineEnv env;
     char brain_path[REMEMBER_PATH_MAX];
     atomic_int busy; /* 1 while a call runs */
-    char pad_[4];   /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[4];    /* explicit tail padding (kept -Wpadded-clean) */
 };
 
 const EngineEnv *api_handle_env(const RememberHandle *h)
@@ -58,8 +58,8 @@ enum {
     DEFAULT_BUSY_TIMEOUT_MS = 2000, /* X1-14 A */
     MAX_BUSY_TIMEOUT_MS = 60000,    /* the CLI's --busy-timeout range */
     KNOWN_FLAGS = REMEMBER_FLAG_NO_CREATE,
-    KNOWN_CAPS = REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS |
-                 REMEMBER_CAP_DAEMON
+    KNOWN_CAPS =
+        REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS | REMEMBER_CAP_DAEMON
 };
 
 static bool is_absolute(const char *path)
@@ -214,9 +214,9 @@ static void parse_request(Request *req, const char *json)
     type = jsonread_member(req->root, "type");
     id = jsonread_member(req->root, "request_id");
     data = jsonread_member(req->root, "data");
-    if (req->root->type != JSON_OBJECT || !member_is(jsonread_member(req->root, "format"),
-                                                     "remember-message") ||
-        version == NULL || version->type != JSON_NUMBER || strcmp(version->u.number.bytes, "1") != 0) {
+    if (req->root->type != JSON_OBJECT ||
+        !member_is(jsonread_member(req->root, "format"), "remember-message") || version == NULL ||
+        version->type != JSON_NUMBER || strcmp(version->u.number.bytes, "1") != 0) {
         req->message = "the request is not a remember-message of version 1.";
         return;
     }
@@ -250,7 +250,8 @@ static char *with_request_id(char *reply, const char *request_id)
         return reply;
     }
     fp = open_memstream(&buf, &len);
-    ok = fp != NULL && fwrite(reply, 1U, (size_t)(end + 1 - reply), fp) == (size_t)(end + 1 - reply) &&
+    ok = fp != NULL &&
+         fwrite(reply, 1U, (size_t)(end + 1 - reply), fp) == (size_t)(end + 1 - reply) &&
          fputs(",\"request_id\":", fp) >= 0 && output_json_string(fp, request_id) == 0 &&
          fputs(end + 1, fp) >= 0;
     if (fp != NULL) {
@@ -415,8 +416,9 @@ static char *call_needs_approval(const RememberHandle *h, Replier r, const ApiRo
                         name);
     fix = fmt_alloc("Run 'remember %s %s' in your own terminal.", row->cli, name);
     if (message != NULL && fix != NULL) {
-        reply = reject(r, r.req->type, hook ? DIAG_HOOK_APPROVAL_REQUIRED : DIAG_PLUGIN_APPROVAL_REQUIRED,
-                       message, fix);
+        reply = reject(r, r.req->type,
+                       hook ? DIAG_HOOK_APPROVAL_REQUIRED : DIAG_PLUGIN_APPROVAL_REQUIRED, message,
+                       fix);
         *r.rc = REMEMBER_CONFIRM;
     }
     free(message);
@@ -516,7 +518,8 @@ static char *dispatch_request(RememberHandle *h, Replier r)
         return reject_unbuilt(r);
     }
     if (atomic_exchange(&h->busy, 1) != 0) {
-        return reject(r, row->request, DIAG_HANDLE_BUSY, "this handle is already running another call.",
+        return reject(r, row->request, DIAG_HANDLE_BUSY,
+                      "this handle is already running another call.",
                       diag_code_fix(DIAG_HANDLE_BUSY));
     }
     reply = api_row_is_built(row) ? call_row(h, r, row) : call_stub(h, r, row);
@@ -532,8 +535,9 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
     Replier r = {.req = &req, .rc = &rc};
 
     parse_request(&req, request_json);
-    reply = req.message != NULL ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
-                                : dispatch_request(h, r);
+    reply = req.message != NULL
+                ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
+                : dispatch_request(h, r);
     jsonread_free(req.root);
     if (rc_out != NULL) {
         *rc_out = rc;

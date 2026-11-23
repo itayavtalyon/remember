@@ -315,8 +315,8 @@ static void report_sub(Report *r, CliSub sub)
     report_add(r, "subcommand has no plan main row", both);
 }
 
-/* The requests that have no CLI verb: the section's rows, `| `type` | members | plan | why |`, against
-   the table rows that have no cli (X1-10 B, plugin.warm). */
+/* The requests that have no CLI verb: the section's rows, `| `type` | members | plan | why |`,
+   against the table rows that have no cli (X1-10 B, plugin.warm). */
 static void check_requests_section(const char *spec, Seen *seen, Report *r)
 {
     static const char k_title[] = "\n## Requests without a CLI verb\n";
@@ -378,7 +378,8 @@ static void check_unseen_table_rows(const Seen *seen, Report *r)
 
     for (i = 0; i < n; i++) {
         if (!seen->table[i]) {
-            report_add(r, "table row has no spec row", rows[i].cli != NULL ? rows[i].cli : rows[i].request);
+            report_add(r, "table row has no spec row",
+                       rows[i].cli != NULL ? rows[i].cli : rows[i].request);
         }
     }
 }
@@ -529,7 +530,8 @@ TEST(api_table_rows_print_when_asked)
         char members[VT_CELL_MAX];
 
         format_members(&rows[i], members);
-        (void)printf("%s|%s|%s\n", rows[i].cli != NULL ? rows[i].cli : "", rows[i].request != NULL ? rows[i].request : "-",
+        (void)printf("%s|%s|%s\n", rows[i].cli != NULL ? rows[i].cli : "",
+                     rows[i].request != NULL ? rows[i].request : "-",
                      rows[i].request != NULL ? members : "-");
     }
 }
@@ -734,8 +736,13 @@ TEST(cli_verbs_columns_must_match_the_table)
     char *rest = given_row_edit("list", "`GET /v1/memories` |", "`GET /v1/memorys` |");
     char *mcp = given_row_edit("list", "`remember_list` |", "`remember_lst` |");
     char *plan = given_row_edit("dispatch", "| 35 |", "| 36 |");
-    char *dash = given_row_edit("dispatch", "read-write | - | - | 35 | New top-level verb, approved in `decision:2026-11-18-dispatch-user-facing`. It drains the outbox of one brain, which no noun owns. | - | - |",
-                                "read-write | - | - | 35 | New top-level verb, approved in `decision:2026-11-18-dispatch-user-facing`. It drains the outbox of one brain, which no noun owns. | `dispatch` | `a` |");
+    char *dash = given_row_edit("dispatch",
+                                "read-write | - | - | 35 | New top-level verb, approved in "
+                                "`decision:2026-11-18-dispatch-user-facing`. It drains the outbox "
+                                "of one brain, which no noun owns. | - | - |",
+                                "read-write | - | - | 35 | New top-level verb, approved in "
+                                "`decision:2026-11-18-dispatch-user-facing`. It drains the outbox "
+                                "of one brain, which no noun owns. | `dispatch` | `a` |");
 
     assert_mismatch(request, 1, "request type differs from the table: get\n");
     assert_mismatch(members, 1, "members differ from the table: get\n");
@@ -772,8 +779,10 @@ TEST(cli_verbs_request_section_must_match_the_table)
                            "| `plugin.warm` | `plugin`, `wait_ms` | 37 |");
     char *name = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |",
                            "| `plugin.warmup` | `plugin`, `wait_ms` | 36 |");
-    char *cells = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |", "| `plugin.warm` | 36 |");
-    char *section = spec_edit(given_spec(), "\n## Requests without a CLI verb\n", "\n## Requests\n");
+    char *cells = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |",
+                            "| `plugin.warm` | 36 |");
+    char *section =
+        spec_edit(given_spec(), "\n## Requests without a CLI verb\n", "\n## Requests\n");
 
     assert_mismatch(members, 1, "members differ from the table: `plugin.warm`\n");
     assert_mismatch(plan, 1, "plan differs from the table: `plugin.warm`\n");
@@ -791,11 +800,23 @@ TEST(cli_verbs_request_section_must_match_the_table)
 /* A row that is on main dispatches to the verb its words name; a planned row dispatches to none. */
 TEST(cli_verbs_table_row_must_dispatch_to_its_own_verb)
 {
-    ApiRow good = {.cli = "conflict accept", .request = "conflict.accept", .members = NULL,
-                   .rights = "read-write", .rest = "-", .mcp = "-", .plan = "main",
-                   .command = CLI_CMD_CONFLICT, .sub = CLI_SUB_CONFLICT_ACCEPT};
-    ApiRow planned = {.cli = "dispatch", .request = NULL, .members = NULL, .rights = "read-write",
-                      .rest = "-", .mcp = "-", .plan = "35", .command = CLI_CMD_NONE,
+    ApiRow good = {.cli = "conflict accept",
+                   .request = "conflict.accept",
+                   .members = NULL,
+                   .rights = "read-write",
+                   .rest = "-",
+                   .mcp = "-",
+                   .plan = "main",
+                   .command = CLI_CMD_CONFLICT,
+                   .sub = CLI_SUB_CONFLICT_ACCEPT};
+    ApiRow planned = {.cli = "dispatch",
+                      .request = NULL,
+                      .members = NULL,
+                      .rights = "read-write",
+                      .rest = "-",
+                      .mcp = "-",
+                      .plan = "35",
+                      .command = CLI_CMD_NONE,
                       .sub = CLI_SUB_NONE};
     ApiRow built_but_planned = planned;
     ApiRow main_but_unbuilt = good;
@@ -853,10 +874,12 @@ TEST(api_table_matches_cli_verbs_and_specs_api_surface)
    the catalog verbs. Purge, a settings write and every plugin verb have neither. */
 TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface)
 {
-    static const char *const k_surfaced[] = {
-        "add",  "get",         "list",        "search",       "update",         "delete",
-        "link", "unlink",      "related",     "tags",         "conflicts",      "conflict accept",
-        "settings get", "settings list", "settings explain", "archive", "unarchive", "rekey"};
+    static const char *const k_surfaced[] = {"add",          "get",           "list",
+                                             "search",       "update",        "delete",
+                                             "link",         "unlink",        "related",
+                                             "tags",         "conflicts",     "conflict accept",
+                                             "settings get", "settings list", "settings explain",
+                                             "archive",      "unarchive",     "rekey"};
     size_t n = 0;
     const ApiRow *rows = api_rows(&n);
     size_t i = 0;
@@ -878,11 +901,12 @@ TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface)
     ASSERT_EQ_INT(surfaced, sizeof(k_surfaced) / sizeof(k_surfaced[0]));
     for (i = 0; i < n; i++) {
         bool write = rows[i].cli != NULL && (strcmp(rows[i].cli, "purge") == 0 ||
-                                              strncmp(rows[i].cli, "plugin ", 7) == 0 ||
-                                              strcmp(rows[i].cli, "settings set") == 0 ||
-                                              strcmp(rows[i].cli, "settings reset") == 0 ||
-                                              strcmp(rows[i].cli, "settings import") == 0);
-        bool plugin_request = rows[i].request != NULL && strncmp(rows[i].request, "plugin.", 7) == 0;
+                                             strncmp(rows[i].cli, "plugin ", 7) == 0 ||
+                                             strcmp(rows[i].cli, "settings set") == 0 ||
+                                             strcmp(rows[i].cli, "settings reset") == 0 ||
+                                             strcmp(rows[i].cli, "settings import") == 0);
+        bool plugin_request =
+            rows[i].request != NULL && strncmp(rows[i].request, "plugin.", 7) == 0;
 
         if (write || plugin_request) {
             ASSERT_STREQ(rows[i].rest, "-");

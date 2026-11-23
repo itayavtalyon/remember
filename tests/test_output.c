@@ -367,11 +367,12 @@ TEST(output_search_envelope_writes_empty_facets)
     FILE *f = given_stream();
 
     ASSERT_EQ_INT(output_search_data(f, &q, &res, NULL, 0, NOW), 0);
-    assert_written(f, "{\"count\":0,\"total\":0,\"archived_hidden\":0,\"keys\":{\"total\":0,\"items\":["
-                      "]},\"tags\":{\"total\":0,\"items\":[]},\"entries\":[]"
-                      ",\"query\":{\"original\":{\"text\":\"boo\",\"tags\":[],\"bins\":[\"live\"],"
-                      "\"time_range\":{\"field\":\"updated_at\",\"after\":null,\"before\":null}}},"
-                      "\"ranked_by\":\"bm25\",\"filters\":[]}");
+    assert_written(
+        f, "{\"count\":0,\"total\":0,\"archived_hidden\":0,\"keys\":{\"total\":0,\"items\":["
+           "]},\"tags\":{\"total\":0,\"items\":[]},\"entries\":[]"
+           ",\"query\":{\"original\":{\"text\":\"boo\",\"tags\":[],\"bins\":[\"live\"],"
+           "\"time_range\":{\"field\":\"updated_at\",\"after\":null,\"before\":null}}},"
+           "\"ranked_by\":\"bm25\",\"filters\":[]}");
 }
 
 /* query.original carries the text, the tag filter, the one bin, and the
@@ -461,13 +462,14 @@ TEST(output_search_envelope_escapes_every_facet_field)
     res.keys.count = 1;
     res.tags.count = 1;
     ASSERT_EQ_INT(output_search_data(f, &q, &res, NULL, 0, NOW), 0);
-    assert_written(f, "{\"count\":0,\"total\":0,\"archived_hidden\":0,\"keys\":{\"total\":5,\"items\":["
-                      "{\"key\":\"k\\u001b\",\"id\":\"s\\n\",\"label\":\"l\\\"\\u001b[31m\","
-                      "\"updated_at\":\"u\\t\"}]},\"tags\":{\"total\":4,\"items\":[{\"tag\":\"t"
-                      "\\u0001\",\"count\":1}]},\"entries\":[]"
-                      ",\"query\":{\"original\":{\"text\":\"boo\",\"tags\":[],\"bins\":[\"live\"],"
-                      "\"time_range\":{\"field\":\"updated_at\",\"after\":null,\"before\":null}}},"
-                      "\"ranked_by\":\"bm25\",\"filters\":[]}");
+    assert_written(
+        f, "{\"count\":0,\"total\":0,\"archived_hidden\":0,\"keys\":{\"total\":5,\"items\":["
+           "{\"key\":\"k\\u001b\",\"id\":\"s\\n\",\"label\":\"l\\\"\\u001b[31m\","
+           "\"updated_at\":\"u\\t\"}]},\"tags\":{\"total\":4,\"items\":[{\"tag\":\"t"
+           "\\u0001\",\"count\":1}]},\"entries\":[]"
+           ",\"query\":{\"original\":{\"text\":\"boo\",\"tags\":[],\"bins\":[\"live\"],"
+           "\"time_range\":{\"field\":\"updated_at\",\"after\":null,\"before\":null}}},"
+           "\"ranked_by\":\"bm25\",\"filters\":[]}");
 }
 
 TEST(output_search_envelope_rejects_missing_arguments)

@@ -59,7 +59,7 @@ struct Store {
     char min_reader[STORE_VERSION_TEXT_MAX + 1];
     bool replace_invalid_sidecar; /* device new only: invalid counts as missing */
     /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[9]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[9];                   /* explicit tail padding (kept -Wpadded-clean) */
     int (*commit_check)(void *ctx); /* StoreOpenOpts.commit_check */
     void *commit_ctx;
 };
@@ -5522,9 +5522,10 @@ static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
             " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
             *nbinds + 1);
     } else if (mask == (live | deleted)) {
-        n = snprintf(sql + *pos, sql_cap - *pos,
-                     " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
-                     *nbinds + 1);
+        n = snprintf(
+            sql + *pos, sql_cap - *pos,
+            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
+            *nbinds + 1);
     } else if (mask == (expired | deleted)) {
         n = snprintf(sql + *pos, sql_cap - *pos,
                      " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)", *nbinds + 1);
@@ -11913,8 +11914,8 @@ static StoreStatus accept_resolve_authored(Store *s, const SnapshotFields *local
     if (*keep == STORE_KEEP_NOT_AUTHORED && !one) {
         *keep = STORE_KEEP_INCOMING;
     } else {
-        *keep = (flags[0] == (*keep == STORE_KEEP_AUTHORED)) ? STORE_KEEP_LOCAL
-                                                              : STORE_KEEP_INCOMING;
+        *keep =
+            (flags[0] == (*keep == STORE_KEEP_AUTHORED)) ? STORE_KEEP_LOCAL : STORE_KEEP_INCOMING;
     }
     return STORE_OK;
 }
@@ -12513,8 +12514,7 @@ store_fail:
     return SETTING_ERR_STORE;
 }
 
-static int open_user_write(Store *brain, const char *path, sqlite3 **out, char *err,
-                           size_t errlen)
+static int open_user_write(Store *brain, const char *path, sqlite3 **out, char *err, size_t errlen)
 {
     int rc = 0;
 
