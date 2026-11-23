@@ -9,6 +9,7 @@
 #include "export_format.h"
 #include "normalize.h"
 #include "output.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "sync_credential.h"

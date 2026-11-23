@@ -11,6 +11,7 @@
 #include "exit_codes.h"
 #include "output.h"
 #include "plugin_settings.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "sweep.h"

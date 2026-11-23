@@ -54,7 +54,8 @@ static void given_fixture(Fixture *f)
     n = strlen(dir) + sizeof("/xdg/remember");
     f->data_dir = (char *)malloc(n);
     f->xdg = (char *)malloc(n);
-    ASSERT_TRUE(f->data_dir != NULL && f->xdg != NULL);
+    ASSERT_TRUE(f->data_dir != NULL);
+    ASSERT_TRUE(f->xdg != NULL);
     (void)snprintf(f->xdg, n, "%s/xdg", dir);
     (void)snprintf(f->data_dir, n, "%s/xdg/remember", dir);
     free(dir);

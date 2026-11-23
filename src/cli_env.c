@@ -1,10 +1,11 @@
 #include "cli_env.h"
 
+#include "remember.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 /* Empty counts as unset. Single-threaded CLI; getenv has no portable thread-safe variant in
    C11/POSIX. */

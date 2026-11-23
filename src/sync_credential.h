@@ -1,7 +1,7 @@
 #ifndef REMEMBER_SYNC_CREDENTIAL_H
 #define REMEMBER_SYNC_CREDENTIAL_H
 
-#include "remember_env.h"
+#include "remember.h"
 #include "store.h"
 
 #include <stddef.h>

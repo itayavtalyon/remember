@@ -2,10 +2,10 @@
 #define REMEMBER_APPIO_H
 
 #include "cli.h"
+#include "remember.h"
 #include "remember_env.h"
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 

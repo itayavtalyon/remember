@@ -12,7 +12,6 @@
 #include "remember.h"
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #ifndef REMEMBER_PATH_MAX
 #define REMEMBER_PATH_MAX 4096
