@@ -1,6 +1,7 @@
 #ifndef REMEMBER_APP_H
 #define REMEMBER_APP_H
 
+#include "appio.h"
 #include "cli.h"
 #include "diag.h"
 
@@ -53,6 +54,14 @@ int app_run_parsed(const CliArgs *args, FILE *out, FILE *err);
  * Heap, or NULL when out of memory.
  */
 char *app_failure_reply(const char *noun_verb, DiagCode code, const char *message, const char *fix);
+
+/*
+ * Engine-private: the envelope of a handle call that answers without running a command (the
+ * plugin.warm request): {format, version, type "<noun_verb>.result", data, warnings} and a
+ * newline. data is the JSON text of the data object. call (may be NULL) names the request's
+ * unknown members, one warning each. Heap, or NULL when out of memory.
+ */
+char *app_data_reply(const char *noun_verb, const char *data, const AppCall *call);
 
 /*
  * Engine-private: open the brain at path without creating it, the way a --no-create command

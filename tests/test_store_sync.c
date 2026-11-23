@@ -1148,6 +1148,39 @@ TEST(store_sync_id_is_canonical_matches_v7)
     ASSERT_EQ_INT(store_sync_id_is_canonical(NULL), 0);
 }
 
+/* Plan 29, X1-12 C: a version came from this device when this device's counter in it is higher
+   than in at least one other version, so the device wrote something that version lacks. */
+TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in)
+{
+    static const unsigned long long k_one_wins[] = {5ULL, 3ULL};
+    static const unsigned long long k_other_wins[] = {3ULL, 5ULL};
+    static const unsigned long long k_equal[] = {4ULL, 4ULL};
+    static const unsigned long long k_none[] = {0ULL, 0ULL};
+    static const unsigned long long k_two_of_three[] = {5ULL, 5ULL, 3ULL};
+    static const unsigned long long k_one_of_three[] = {5ULL, 3ULL, 3ULL};
+    static const unsigned long long k_last_of_three[] = {3ULL, 3ULL, 7ULL};
+    static const unsigned long long k_alone[] = {9ULL};
+    bool is_local[3];
+
+    store_versions_from_device(k_one_wins, 2U, is_local);
+    ASSERT_TRUE(is_local[0] && !is_local[1]);
+    store_versions_from_device(k_other_wins, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && is_local[1]);
+    store_versions_from_device(k_equal, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1]);
+    store_versions_from_device(k_none, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1]);
+    store_versions_from_device(k_two_of_three, 3U, is_local);
+    ASSERT_TRUE(is_local[0] && is_local[1] && !is_local[2]);
+    store_versions_from_device(k_one_of_three, 3U, is_local);
+    ASSERT_TRUE(is_local[0] && !is_local[1] && !is_local[2]);
+    store_versions_from_device(k_last_of_three, 3U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1] && is_local[2]);
+    /* One version has no other to be compared with. */
+    store_versions_from_device(k_alone, 1U, is_local);
+    ASSERT_TRUE(!is_local[0]);
+}
+
 void register_store_sync_tests(void)
 {
     RUN_TEST(store_open_creates_v6_sidecar_and_device);
@@ -1177,6 +1210,7 @@ void register_store_sync_tests(void)
 #ifdef REMEMBER_TEST_HOOKS
     RUN_TEST(store_sidecar_rename_failure_leaves_no_file);
 #endif
+    RUN_TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,android-cloexec-fopen)

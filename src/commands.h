@@ -23,6 +23,9 @@ int cmd_rekey(Store *s, bool json, int rest_argc, const char **rest_argv);
 int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv);
 int cmd_conflicts(Store *s, bool json, int rest_argc, const char **rest_argv);
 int cmd_conflict(Store *s, bool json, int rest_argc, const char **rest_argv);
+/* The invalid_argument failure of a keep by authorship that found no one version from this device:
+   conflict_id and the versions, with the failure's detail listing each. Returns the exit code. */
+int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersions *versions);
 int cmd_device(Store *s, bool json, int rest_argc, const char **rest_argv);
 int cmd_repair(Store *s, bool json, int rest_argc, const char **rest_argv);
 /* Exactly `device new`: its open replaces an invalid sidecar (Itay 2026-10-13). */

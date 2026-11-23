@@ -33,7 +33,7 @@
         {.name = "sort", .flag = "--sort", .kind = API_STR},                                       \
         {.name = "since", .flag = "--since", .kind = API_STR},                                     \
         {.name = "until", .flag = "--until", .kind = API_STR},                                     \
-        {.name = "limit", .flag = "--limit", .kind = API_NUM}
+        {.name = "limit", .flag = "--limit", .kind = API_SCALAR}
 
 static const ApiMember k_add[] = {{.name = "body", .flag = NULL, .kind = API_POS},
                                   {.name = "key", .flag = "--key", .kind = API_STR},
@@ -55,7 +55,7 @@ static const ApiMember k_list[] = {FILTER_MEMBERS,
 static const ApiMember k_search[] = {{.name = "query", .flag = NULL, .kind = API_POS},
                                      FILTER_MEMBERS,
                                      {.name = "facet_limit", .flag = "--facet-limit",
-                                      .kind = API_NUM},
+                                      .kind = API_SCALAR},
                                      {.name = "bin", .flag = NULL, .kind = API_BINN},
                                      END_MEMBERS};
 
@@ -91,9 +91,9 @@ static const ApiMember k_rekey[] = {
     END_MEMBERS};
 
 #define LINK_MEMBERS                                                                               \
-    {.name = "from", .flag = "--from", .kind = API_STR},                                           \
+    {.name = "from", .flag = "--from", .kind = API_SCALAR},                                           \
         {.name = "from_key", .flag = "--from-key", .kind = API_STR},                               \
-        {.name = "to", .flag = "--to", .kind = API_STR},                                           \
+        {.name = "to", .flag = "--to", .kind = API_SCALAR},                                           \
         {.name = "to_key", .flag = "--to-key", .kind = API_STR},                                   \
         {.name = "kind", .flag = "--kind", .kind = API_STR},                                       \
         {.name = "deleted", .flag = "--deleted", .kind = API_BOOL}, AUTHOR_MEMBERS, END_MEMBERS
@@ -127,7 +127,7 @@ static const ApiMember k_export[] = {
     END_MEMBERS};
 
 static const ApiMember k_conflict_accept[] = {
-    {.name = "id", .flag = "--id", .kind = API_NUM},
+    {.name = "id", .flag = "--id", .kind = API_SCALAR},
     {.name = "keep", .flag = "--keep", .kind = API_STR},
     {.name = "hooks", .flag = NULL, .kind = API_HOOKS},
     END_MEMBERS};
@@ -143,7 +143,7 @@ static const ApiMember k_setting_list[] = {
     {.name = "scope", .flag = "--scope", .kind = API_STR},
     {.name = "namespace", .flag = "--namespace", .kind = API_STR},
     {.name = "changed", .flag = "--changed", .kind = API_BOOL},
-    {.name = "limit", .flag = "--limit", .kind = API_NUM},
+    {.name = "limit", .flag = "--limit", .kind = API_SCALAR},
     {.name = "cursor", .flag = "--cursor", .kind = API_STR},
     END_MEMBERS};
 
@@ -155,7 +155,7 @@ static const ApiMember k_setting_explain[] = {
 static const ApiMember k_setting_history[] = {
     {.name = "key", .flag = NULL, .kind = API_POS},
     {.name = "scope", .flag = "--scope", .kind = API_STR},
-    {.name = "limit", .flag = "--limit", .kind = API_NUM},
+    {.name = "limit", .flag = "--limit", .kind = API_SCALAR},
     {.name = "cursor", .flag = "--cursor", .kind = API_STR},
     END_MEMBERS};
 
@@ -185,8 +185,12 @@ static const ApiMember k_setting_import[] = {
 static const ApiMember k_brain_sweep[] = {{.name = "all", .flag = "--all", .kind = API_BOOL},
                                           END_MEMBERS};
 
+static const ApiMember k_enable[] = {{.name = "name", .flag = NULL, .kind = API_POS},
+                                     {.name = "scope", .flag = "--scope", .kind = API_STR},
+                                     END_MEMBERS};
+
 static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_POS},
-                                   {.name = "wait_ms", .flag = "--wait-ms", .kind = API_NUM},
+                                   {.name = "wait_ms", .flag = "--wait-ms", .kind = API_SCALAR},
                                    END_MEMBERS};
 
 /* One row per line of the spec's Verbs table, in its order; then the requests that have no CLI
@@ -273,7 +277,7 @@ static const ApiRow k_rows[] = {
     ROW("plugin show", "plugin.show", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
     ROW("plugin status", "plugin.status", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
-    ROW("plugin enable", "plugin.enable", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
+    ROW("plugin enable", "plugin.enable", k_enable, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
     ROW("plugin disable", "plugin.disable", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
@@ -512,13 +516,13 @@ static int take_member(Builder *b, const ApiMember *m, const JsonValue *v)
         }
         return push_owned(b, fmt_alloc("--text=%s", text));
     case API_ID:
-    case API_NUM:
+    case API_SCALAR:
     case API_POS:
     case API_STR:
     default:
         text = m->kind == API_STR || m->kind == API_POS ? string_of(v) : text_of(v);
         if (text == NULL) {
-            return fail_type(b, m->name, m->kind == API_NUM ? "a number" : "a string");
+            return fail_type(b, m->name, m->kind == API_SCALAR ? "a string or a number" : "a string");
         }
         if (m->flag == NULL) {
             return list_push(&b->positionals, text);

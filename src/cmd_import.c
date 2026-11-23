@@ -504,6 +504,75 @@ static int conflict_accept_emit(bool json, const Entry *entries, size_t count, c
     return REMEMBER_OK;
 }
 
+/* The detail of the failure: {"versions":[{id, key, updated_at, updated_by, version_vector,
+   local}, ...]}, the stored local snapshot first. Heap, or NULL when out of memory. */
+static char *versions_detail_json(const StoreConflictVersions *v)
+{
+    char *buf = NULL;
+    size_t len = 0U;
+    FILE *fp = open_memstream(&buf, &len);
+    size_t i = 0;
+    bool ok = fp != NULL && fputs("{\"versions\":[", fp) >= 0;
+
+    for (i = 0; ok && i < v->count; i++) {
+        const StoreConflictVersion *item = &v->items[i];
+
+        ok = (i == 0U || fputc(',', fp) != EOF) && fputs("{\"id\":", fp) >= 0 &&
+             output_json_string(fp, item->id) == 0 && fputs(",\"key\":", fp) >= 0 &&
+             (item->key == NULL ? fputs("null", fp) >= 0 : output_json_string(fp, item->key) == 0) &&
+             fputs(",\"updated_at\":", fp) >= 0 && output_json_string(fp, item->updated_at) == 0 &&
+             fprintf(fp, ",\"updated_by\":%s,\"version_vector\":%s,\"local\":%s}", item->updated_by,
+                     item->version_vector, item->local ? "true" : "false") >= 0;
+    }
+    ok = ok && fputs("]}", fp) >= 0;
+    if (fp != NULL) {
+        ok = fclose(fp) == 0 && ok;
+    }
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+/* cppcheck-suppress staticFunction ; public API (commands.h); used by tests */
+int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersions *versions)
+{
+    /* Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
+    static const char k_fix[] =
+        "Keep \"incoming\" or \"both\" instead, or look at the versions in detail and decide.";
+    char *detail = versions_detail_json(versions);
+    char *message = fmt_alloc("remember can't tell which version of conflict %lld came from this "
+                              "device.",
+                              conflict_id);
+    int rc = REMEMBER_ERR;
+
+    if (detail == NULL || message == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+    } else {
+        (void)diag_error_detail_json(DIAG_INVALID_ARGUMENT,
+                                     (DiagSplit){.message = message, .fix = k_fix}, detail);
+    }
+    free(detail);
+    free(message);
+    return rc;
+}
+
+/* keep local by authorship found no one version from this device: say which versions there are. */
+static int report_author_unclear(Store *s, long long conflict_id)
+{
+    StoreConflictVersions versions;
+    StoreStatus st = store_conflict_versions(s, conflict_id, &versions);
+    int rc = REMEMBER_ERR;
+
+    if (st != STORE_OK) {
+        return store_status_to_exit(s, st);
+    }
+    rc = cmd_conflict_report_unclear(conflict_id, &versions);
+    store_conflict_versions_free(&versions);
+    return rc;
+}
+
 int cmd_conflict(Store *s, bool json, int rest_argc, const char **rest_argv)
 {
     long long conflict_id = 0;
@@ -528,7 +597,15 @@ int cmd_conflict(Store *s, bool json, int rest_argc, const char **rest_argv)
         err_msg(DIAG_INTERNAL, "internal error");
         return REMEMBER_ERR;
     }
+    if (app_call() != NULL && app_call()->keep_by_authorship) {
+        keep = keep == STORE_KEEP_LOCAL      ? STORE_KEEP_AUTHORED
+               : keep == STORE_KEEP_INCOMING ? STORE_KEEP_NOT_AUTHORED
+                                             : keep;
+    }
     st = store_conflict_accept(s, conflict_id, keep, now, &entries, &count);
+    if (st == STORE_ERR_AUTHOR_UNCLEAR) {
+        return report_author_unclear(s, conflict_id);
+    }
     if (st != STORE_OK) {
         return store_status_to_exit(s, st);
     }

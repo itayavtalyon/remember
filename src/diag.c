@@ -287,6 +287,7 @@ typedef struct {
     const char *fix;               /* NULL: catalog or usage fix. Else this sentence. */
     const DiagDetailField *fields; /* JSON detail members; NULL when none */
     size_t nfields;
+    const char *detail_json; /* instead of fields: the whole detail object, as JSON text */
     DiagCode error_code; /* errors only: picks fix and retryable */
     bool json_fix_only;  /* the plain line is the message alone; the fix is for JSON */
     bool plain_stop;     /* the plain line ends the message with a full stop when it has none */
@@ -415,6 +416,10 @@ static int write_json_notice(Notice notice, const char *message)
         return -1;
     }
     if (write_json_detail_fields(fp, notice.fields, notice.nfields) != 0) {
+        return -1;
+    }
+    if (notice.detail_json != NULL &&
+        (fputs(",\"detail\":", fp) < 0 || fputs(notice.detail_json, fp) < 0)) {
         return -1;
     }
     return fputc('}', fp) == EOF ? -1 : 0;
@@ -610,6 +615,24 @@ int diag_error_detail(DiagCode code, const char *message, const char *fix,
         .fix = fix,
         .fields = fields,
         .nfields = nfields,
+        .error_code = code,
+    });
+}
+
+int diag_error_detail_json(DiagCode code, DiagSplit split, const char *detail_json)
+{
+    const char *name = diag_code_name(code);
+
+    if (name == NULL || detail_json == NULL) {
+        return -1;
+    }
+    return write_notice((Notice){
+        .json_kind = "error",
+        .plain_prefix = "",
+        .code = name,
+        .message = split.message,
+        .fix = split.fix,
+        .detail_json = detail_json,
         .error_code = code,
     });
 }

@@ -1086,6 +1086,9 @@ static int run(const CliArgs *args)
    cannot tell the command. */
 static const char *reply_noun_verb(const CliArgs *args)
 {
+    if (app_call() != NULL && app_call()->reply_type != NULL) {
+        return app_call()->reply_type;
+    }
     switch (args->command) {
     case CLI_CMD_ADD:
         return "memory.add";
@@ -1195,6 +1198,27 @@ static int write_envelope(FILE *out, const char *noun_verb, bool failed, const c
     return 0;
 }
 
+/* X1-7 B: a member of a request that no CLI option has is one warning, and the call goes on.
+   Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
+static void warn_unknown_members(const AppCall *call)
+{
+    static const char k_fix[] =
+        "Check the member name, or update remember if the member is newer than this build.";
+    size_t i = 0;
+
+    for (i = 0; call != NULL && i < call->nunknown; i++) {
+        const char *name = call->unknown[i];
+        DiagDetailField field = {.name = "field", .value = name};
+        char *line = fmt_alloc("the request has a member remember doesn't know: \"%s\".", name);
+
+        if (line != NULL) {
+            (void)diag_warning_split_detail(DIAG_WARN_UNKNOWN_FIELD,
+                                            (DiagSplit){.message = line, .fix = k_fix}, &field, 1U);
+        }
+        free(line);
+    }
+}
+
 /* A failure envelope for a call that never became a command: report() writes the one error, then
    the envelope around it. NULL when out of memory. */
 static char *failure_envelope(const char *noun_verb, void (*report)(const void *), const void *ctx)
@@ -1244,6 +1268,33 @@ char *app_failure_reply(const char *noun_verb, DiagCode code, const char *messag
     return failure_envelope(noun_verb, report_plain_failure, &f);
 }
 
+/* The envelope of a handle call that answers without a command: data is the JSON text of the
+   data object, and the call's own warnings (unknown members) go in. NULL when out of memory. */
+/* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
+ * handle API */
+char *app_data_reply(const char *noun_verb, const char *data, const AppCall *call)
+{
+    char *buf = NULL;
+    size_t len = 0U;
+    FILE *fp = open_memstream(&buf, &len);
+    bool ok = fp != NULL && diag_json_begin(NULL) == 0;
+
+    diag_warnings_reset();
+    if (ok) {
+        warn_unknown_members(call);
+        ok = write_envelope(fp, noun_verb, false, data, strlen(data), false, NULL) == 0;
+    }
+    diag_json_end();
+    if (fp != NULL) {
+        ok = fclose(fp) == 0 && ok;
+    }
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
 typedef struct {
     const char *path;
     const StoreError *detail;
@@ -1275,27 +1326,6 @@ int app_probe_brain(const char *path, int busy_timeout_ms, char **failure)
     }
     *failure = failure_envelope("brain.open", report_open_failure_ctx, &f);
     return 1;
-}
-
-/* X1-7 B: a member of a request that no CLI option has is one warning, and the call goes on.
-   Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
-static void warn_unknown_members(const AppCall *call)
-{
-    static const char k_fix[] =
-        "Check the member name, or update remember if the member is newer than this build.";
-    size_t i = 0;
-
-    for (i = 0; call != NULL && i < call->nunknown; i++) {
-        const char *name = call->unknown[i];
-        DiagDetailField field = {.name = "field", .value = name};
-        char *line = fmt_alloc("the request has a member remember doesn't know: \"%s\".", name);
-
-        if (line != NULL) {
-            (void)diag_warning_split_detail(DIAG_WARN_UNKNOWN_FIELD,
-                                            (DiagSplit){.message = line, .fix = k_fix}, &field, 1U);
-        }
-        free(line);
-    }
 }
 
 /* --json: the command writes its data object into a buffer and diag buffers

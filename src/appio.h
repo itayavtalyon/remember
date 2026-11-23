@@ -47,6 +47,9 @@ const EngineEnv *app_env(void);
  * pipeline reads it). Thread-local like the env. NULL: a CLI run, which has none of it.
  */
 typedef struct AppCall {
+    /* The reply type's <noun>.<verb> when the call is not the verb its CLI command names (a
+       plugin.enable request runs a settings set); NULL: the CLI's own. */
+    const char *reply_type;
     /* Members the request carried that no CLI option has: each is one unknown_field warning
        (X1-7 B). */
     const char *const *unknown;
@@ -61,7 +64,10 @@ typedef struct AppCall {
     unsigned bin_mask;
     /* Set when progress asked to cancel. */
     bool cancelled;
-    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
+    /* conflict accept: local and incoming mean the version this device authored and the other
+       (X1-12 C), not the stored labels. */
+    bool keep_by_authorship;
+    char pad_[2]; /* explicit tail padding (kept -Wpadded-clean) */
 } AppCall;
 
 void app_set_call(AppCall *call);

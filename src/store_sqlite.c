@@ -3150,6 +3150,8 @@ const char *store_status_message(StoreStatus st)
         return k_newer_database;
     case STORE_ERR_UNIQUE_TAKEN:
         return "cannot free unique key or body hash without inventing a key";
+    case STORE_ERR_AUTHOR_UNCLEAR:
+        return "no version of the conflict, or more than one, came from this device";
     case STORE_ERR_STALE:
         return "memory changed since it was read";
     case STORE_ERR_BAD_VV:
@@ -11834,6 +11836,74 @@ static StoreStatus accept_keep_both(sqlite3 *db, const char *device_id, const ch
     return accept_out_two(db, local_id, new_id, out_entries, out_count, serr);
 }
 
+void store_versions_from_device(const unsigned long long *counters, size_t n, bool *out_local)
+{
+    size_t i = 0;
+    size_t j = 0;
+
+    for (i = 0; i < n; i++) {
+        out_local[i] = false;
+        for (j = 0; j < n; j++) {
+            out_local[i] = out_local[i] || (j != i && counters[i] > counters[j]);
+        }
+    }
+}
+
+/* This device's counter in a snapshot's version vector. */
+static StoreStatus snapshot_counter(Store *s, const SnapshotFields *snap, unsigned long long *out)
+{
+    VvPair *pairs = NULL;
+    size_t n = 0U;
+    StoreStatus st = vv_parse_pairs(s->db, snap->version_vector, &pairs, &n, &s->last);
+
+    if (st == STORE_OK) {
+        *out = vv_clock_of(pairs, n, s->device_id);
+        vv_pairs_free(pairs, n);
+    }
+    return st;
+}
+
+/* Which of the two snapshots came from this device. 0 and 1 are the stored local and incoming
+   snapshots; flags[i] is its answer. */
+static StoreStatus snapshot_authors(Store *s, const SnapshotFields *local,
+                                    const SnapshotFields *incoming, bool flags[2])
+{
+    unsigned long long counters[2] = {0ULL, 0ULL};
+    StoreStatus st = snapshot_counter(s, local, &counters[0]);
+
+    if (st == STORE_OK) {
+        st = snapshot_counter(s, incoming, &counters[1]);
+    }
+    if (st == STORE_OK) {
+        store_versions_from_device(counters, 2U, flags);
+    }
+    return st;
+}
+
+/* Turn a keep by authorship into the keep of the stored labels: the version this device wrote
+   is the one with the higher counter, whichever snapshot holds it. */
+static StoreStatus accept_resolve_authored(Store *s, const SnapshotFields *local,
+                                           const SnapshotFields *incoming, StoreConflictKeep *keep)
+{
+    bool flags[2] = {false, false};
+    StoreStatus st = snapshot_authors(s, local, incoming, flags);
+    bool one = flags[0] != flags[1];
+
+    if (st != STORE_OK) {
+        return st;
+    }
+    if (*keep == STORE_KEEP_AUTHORED && !one) {
+        return STORE_ERR_AUTHOR_UNCLEAR;
+    }
+    if (*keep == STORE_KEEP_NOT_AUTHORED && !one) {
+        *keep = STORE_KEEP_INCOMING;
+    } else {
+        *keep = (flags[0] == (*keep == STORE_KEEP_AUTHORED)) ? STORE_KEEP_LOCAL
+                                                              : STORE_KEEP_INCOMING;
+    }
+    return STORE_OK;
+}
+
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 StoreStatus store_conflict_accept(Store *s, long long conflict_id, StoreConflictKeep keep,
                                   const char *now, Entry **out_entries, size_t *out_count)
@@ -11874,6 +11944,12 @@ StoreStatus store_conflict_accept(Store *s, long long conflict_id, StoreConflict
         goto fail;
     }
 
+    if (keep == STORE_KEEP_AUTHORED || keep == STORE_KEEP_NOT_AUTHORED) {
+        st = accept_resolve_authored(s, &local, &incoming, &keep);
+        if (st != STORE_OK) {
+            goto fail;
+        }
+    }
     if (keep == STORE_KEEP_LOCAL) {
         st = accept_keep_local(s->db, s->device_id, now, &local, &incoming, out_entries, out_count,
                                &s->last);
@@ -11920,6 +11996,82 @@ fail:
     snapshot_fields_free(&local);
     snapshot_fields_free(&incoming);
     rollback_quiet(s->db);
+    return st;
+}
+
+void store_conflict_versions_free(StoreConflictVersions *v)
+{
+    size_t i = 0;
+
+    for (i = 0; v != NULL && i < v->count; i++) {
+        free(v->items[i].id);
+        free(v->items[i].key);
+        free(v->items[i].updated_at);
+        free(v->items[i].updated_by);
+        free(v->items[i].version_vector);
+    }
+    if (v != NULL) {
+        free(v->items);
+        memset(v, 0, sizeof(*v));
+    }
+}
+
+/* One version from a snapshot: copies of what the failure lists. false when out of memory. */
+static bool conflict_version_fill(StoreConflictVersion *v, const SnapshotFields *snap, bool local)
+{
+    v->id = dup_str(snap->sync_id);
+    v->key = snap->key != NULL ? dup_str(snap->key) : NULL;
+    v->updated_at = dup_str(snap->updated_at);
+    v->updated_by = dup_str(snap->updated_by);
+    v->version_vector = dup_str(snap->version_vector);
+    v->local = local;
+    return v->id != NULL && (snap->key == NULL || v->key != NULL) && v->updated_at != NULL &&
+           v->updated_by != NULL && v->version_vector != NULL;
+}
+
+StoreStatus store_conflict_versions(Store *s, long long conflict_id, StoreConflictVersions *out)
+{
+    char *sync_id = NULL;
+    char *local_json = NULL;
+    char *incoming_json = NULL;
+    StoreConflictReason reason = STORE_CONFLICT_CONCURRENT_VV;
+    SnapshotFields snaps[2];
+    bool flags[2] = {false, false};
+    StoreStatus st = STORE_OK;
+
+    if (s == NULL || s->db == NULL || s->device_id == NULL || out == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    memset(out, 0, sizeof(*out));
+    memset(snaps, 0, sizeof(snaps));
+    st = accept_load_conflict(s->db, conflict_id, &sync_id, &local_json, &incoming_json, &reason,
+                              &s->last);
+    if (st == STORE_OK) {
+        st = snapshot_parse(s->db, local_json, &snaps[0], &s->last);
+    }
+    if (st == STORE_OK) {
+        st = snapshot_parse(s->db, incoming_json, &snaps[1], &s->last);
+    }
+    if (st == STORE_OK) {
+        st = snapshot_authors(s, &snaps[0], &snaps[1], flags);
+    }
+    if (st == STORE_OK) {
+        out->items = (StoreConflictVersion *)calloc(2U, sizeof(*out->items));
+        out->count = 2U;
+        st = out->items != NULL && conflict_version_fill(&out->items[0], &snaps[0], flags[0]) &&
+                     conflict_version_fill(&out->items[1], &snaps[1], flags[1])
+                 ? STORE_OK
+                 : STORE_ERR_OOM;
+        out->local = (size_t)flags[0] + (size_t)flags[1];
+    }
+    if (st != STORE_OK) {
+        store_conflict_versions_free(out);
+    }
+    free(sync_id);
+    free(local_json);
+    free(incoming_json);
+    snapshot_fields_free(&snaps[0]);
+    snapshot_fields_free(&snaps[1]);
     return st;
 }
 

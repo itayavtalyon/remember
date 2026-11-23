@@ -9,6 +9,7 @@
 #include "output.h"
 #include "remember.h"
 #include "remember_app.h"
+#include "util.h"
 #include "remember_env.h"
 
 #include <stdatomic.h>
@@ -276,7 +277,8 @@ static char *reject(Replier r, const char *noun_verb, DiagCode code, const char 
 }
 
 /* The call the engine runs for row: the CLI's own pipeline over a hand-built CliArgs. */
-static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiBuild *build)
+static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiBuild *build,
+                     const char *reply_type)
 {
     CliArgs args;
     AppCall call;
@@ -299,6 +301,8 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     args.globals.busy_timeout_ms = (int)h->env.pub.busy_timeout_ms;
     args.globals.busy_timeout_set = true;
     args.globals.no_create = (h->env.pub.flags & REMEMBER_FLAG_NO_CREATE) != 0U;
+    call.reply_type = reply_type;
+    call.keep_by_authorship = row->command == CLI_CMD_CONFLICT;
     call.unknown = build->unknown;
     call.nunknown = build->nunknown;
     call.bin_mask = build->bin_mask;
@@ -326,42 +330,175 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     return with_request_id(reply, r.req->request_id);
 }
 
+/* A failure of the request's own members: the build's message, or out of memory. */
+static char *reject_build(Replier r, const char *noun_verb, ApiBuild *build)
+{
+    char *reply = build->error != NULL
+                      ? reject(r, noun_verb, DIAG_INVALID_ARGUMENT, build->error, build->fix)
+                      : NULL;
+
+    free(build->error);
+    return reply;
+}
+
 /* Run the request of a built row. */
 static char *call_row(RememberHandle *h, Replier r, const ApiRow *row)
 {
-    static const char k_fix[] = "Check the member against the request type's member list.";
     ApiBuild build;
     char *reply = NULL;
 
     if (api_build(row, r.req->data, &build) != 0) {
-        reply = build.error != NULL
-                    ? reject(r, row->request, DIAG_INVALID_ARGUMENT, build.error, build.fix)
-                    : NULL;
-        free(build.error);
-        (void)k_fix;
-        return reply;
+        return reject_build(r, row->request, &build);
     }
-    reply = run_row(h, r, row, &build);
+    reply = run_row(h, r, row, &build, NULL);
     api_build_free(&build);
     return reply;
+}
+
+/* ---- the plugin rows plans 33 to 36 build ---------------------------------------------------
+   decision:2026-11-22-plan29-stop-and-ask: the rows exist now, and each does only what its
+   plan's text already says. */
+
+static const char *string_member(const JsonValue *data, const char *name)
+{
+    const JsonValue *v = jsonread_member(data, name);
+
+    return v != NULL && v->type == JSON_STRING ? v->u.string.bytes : NULL;
+}
+
+/* The unknown_request_type failure of a row nobody has built. */
+static char *reject_unbuilt(Replier r)
+{
+    char *message = fmt_alloc("remember doesn't know the request type \"%s\".", r.req->type);
+    char *reply = message != NULL ? reject(r, "unknown", DIAG_UNKNOWN_REQUEST_TYPE, message,
+                                           diag_code_fix(DIAG_UNKNOWN_REQUEST_TYPE))
+                                  : NULL;
+
+    free(message);
+    return reply;
+}
+
+/* plugin.add, plugin.trust and plugin.hook need the host's confirm callback (X1-8 A). With none
+   the call exits 5, C-15, and records nothing (plan 33 writes the trust file). With one it would
+   ask: plans 33 and 34 build that, so here the type is not built yet and the callback is not
+   called. */
+static char *call_needs_approval(const RememberHandle *h, Replier r, const ApiRow *row)
+{
+    bool hook = strcmp(r.req->type, "plugin.hook") == 0;
+    const char *name = string_member(r.req->data, "name");
+    char *message = NULL;
+    char *fix = NULL;
+    char *reply = NULL;
+
+    if (h->env.pub.confirm != NULL) {
+        return reject_unbuilt(r);
+    }
+    if (name == NULL) {
+        name = string_member(r.req->data, "dir");
+    }
+    name = name != NULL ? name : "";
+    message = fmt_alloc("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
+                        "Nothing was installed.",
+                        name);
+    fix = fmt_alloc("Run 'remember %s %s' in your own terminal.", row->cli, name);
+    if (message != NULL && fix != NULL) {
+        reply = reject(r, r.req->type, hook ? DIAG_HOOK_APPROVAL_REQUIRED : DIAG_PLUGIN_APPROVAL_REQUIRED,
+                       message, fix);
+        *r.rc = REMEMBER_CONFIRM;
+    }
+    free(message);
+    free(fix);
+    return reply;
+}
+
+/* plugin.enable is `settings set plugin.NAME.enabled true`: it asks nothing
+   (decision:2026-11-20-plugin-enable-asks-nothing). The trust check is plan 33's. */
+static char *call_plugin_enable(RememberHandle *h, Replier r, const ApiRow *row)
+{
+    ApiBuild build;
+    ApiBuild set;
+    const ApiRow *set_row = api_row_for_request("setting.set");
+    const char *name = string_member(r.req->data, "name");
+    const char *scope = string_member(r.req->data, "scope");
+    char *key = NULL;
+    const char *argv[5] = {"set", NULL, "true", "--scope", NULL};
+    char *reply = NULL;
+
+    if (api_build(row, r.req->data, &build) != 0) {
+        return reject_build(r, row->request, &build);
+    }
+    if (name == NULL) {
+        build.error = fmt_alloc("the member \"name\" is missing.");
+        build.fix = "Check the member against the request type's member list.";
+        api_build_free(&build);
+        return reject_build(r, row->request, &build);
+    }
+    key = fmt_alloc("plugin.%s.enabled", name);
+    argv[1] = key;
+    argv[4] = scope;
+    memset(&set, 0, sizeof(set));
+    set.argv = argv;
+    set.argc = scope != NULL ? 5U : 3U;
+    set.unknown = build.unknown;
+    set.nunknown = build.nunknown;
+    reply = key != NULL ? run_row(h, r, set_row, &set, "plugin.enable") : NULL;
+    free(key);
+    api_build_free(&build);
+    return reply;
+}
+
+/* plugin.warm (X1-10 B): the row exists and answers with nothing running. Plan 36 starts the
+   plugin processes, and then wait_ms has something to wait for. */
+static char *call_plugin_warm(Replier r, const ApiRow *row)
+{
+    ApiBuild build;
+    const JsonValue *wait = jsonread_member(r.req->data, "wait_ms");
+    unsigned long long ms = 0ULL;
+    AppCall call;
+    char *reply = NULL;
+
+    if (api_build(row, r.req->data, &build) != 0) {
+        return reject_build(r, row->request, &build);
+    }
+    if (wait != NULL && wait->type != JSON_NULL &&
+        (wait->type != JSON_NUMBER || util_parse_nonneg(wait->u.number.bytes, &ms) != 0)) {
+        build.error = fmt_alloc("the member \"wait_ms\" must be a whole number of milliseconds.");
+        build.fix = "Check the member against the request type's member list.";
+        api_build_free(&build);
+        return reject_build(r, row->request, &build);
+    }
+    memset(&call, 0, sizeof(call));
+    call.unknown = build.unknown;
+    call.nunknown = build.nunknown;
+    reply = app_data_reply("plugin.warm", "{\"started\":[],\"running\":[],\"skipped\":[]}", &call);
+    api_build_free(&build);
+    *r.rc = REMEMBER_OK;
+    return with_request_id(reply, r.req->request_id);
+}
+
+static char *call_stub(RememberHandle *h, Replier r, const ApiRow *row)
+{
+    if (strcmp(row->request, "plugin.add") == 0 || strcmp(row->request, "plugin.trust") == 0 ||
+        strcmp(row->request, "plugin.hook") == 0) {
+        return call_needs_approval(h, r, row);
+    }
+    if (strcmp(row->request, "plugin.enable") == 0) {
+        return call_plugin_enable(h, r, row);
+    }
+    if (strcmp(row->request, "plugin.warm") == 0) {
+        return call_plugin_warm(r, row);
+    }
+    return reject_unbuilt(r);
 }
 
 static char *dispatch_request(RememberHandle *h, Replier r)
 {
     const ApiRow *row = api_row_for_request(r.req->type);
-    char *message = NULL;
-    char *reply = NULL;
 
-    if (row == NULL || !api_row_is_built(row)) {
-        message = fmt_alloc("remember doesn't know the request type \"%s\".", r.req->type);
-        reply = message != NULL
-                    ? reject(r, "unknown", DIAG_UNKNOWN_REQUEST_TYPE, message,
-                             diag_code_fix(DIAG_UNKNOWN_REQUEST_TYPE))
-                    : NULL;
-        free(message);
-        return reply;
+    if (row == NULL) {
+        return reject_unbuilt(r);
     }
-    return call_row(h, r, row);
+    return api_row_is_built(row) ? call_row(h, r, row) : call_stub(h, r, row);
 }
 
 char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)

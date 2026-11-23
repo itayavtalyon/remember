@@ -1,13 +1,20 @@
+#include "appio.h"
+#include "commands.h"
 #include "harness.h"
+#include "normalize.h"
 #include "register.h"
 #include "remember.h"
 #include "remember_api.h"
 #include "test.h"
 
+#include <sqlite3.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Plan 29 (specs/LIBRARY-API.md). Decisions: decision:library-handle-api,
    decision:remember-env, decision:2026-11-11-handle-api-shape,
@@ -475,6 +482,1138 @@ TEST(list_takes_several_bins_and_search_takes_several_bins)
     fixture_free(&f);
 }
 
+/* A request whose reply must be this invalid_argument failure. */
+static void assert_invalid(RememberHandle *h, const char *request, const char *type,
+                           const char *message, const char *fix)
+{
+    char *reply = call(h, request);
+    char want[640];
+
+    (void)snprintf(want, sizeof(want),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s.result\",\"error\":"
+                   "{\"code\":\"invalid_argument\",\"message\":\"%s\",\"fix\":\"%s\",\"retryable\":"
+                   "false}}\n",
+                   type, message, fix);
+    ASSERT_STREQ(reply, want);
+    free(reply);
+}
+
+TEST(get_update_delete_rekey_with_zero_or_two_bins_fail_invalid_argument)
+{
+    static const char *const k_types[] = {"memory.get", "memory.update", "memory.delete",
+                                          "memory.rekey", "tag.list"};
+    static const char k_one[] = "the member \\\"bin\\\" must hold exactly one bin.";
+    static const char k_not_bin[] = "the member \\\"bin\\\" holds a value that is not a bin.";
+    static const char k_fix[] = "Use live, expired or deleted, once each.";
+    Fixture f;
+    RememberHandle *h = NULL;
+    char request[512];
+    char *reply = NULL;
+    size_t i = 0;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    free(call(h, REQ("memory.add", "{\"body\":\"one\",\"key\":\"k\"}")));
+    for (i = 0; i < sizeof(k_types) / sizeof(k_types[0]); i++) {
+        const char *type = k_types[i];
+        const char *const data[] = {"{\"key\":\"k\",\"text\":\"x\",\"to_key\":\"j\",\"bin\":[]}",
+                                    "{\"key\":\"k\",\"text\":\"x\",\"to_key\":\"j\",\"bin\":[\"live\","
+                                    "\"expired\"]}",
+                                    "{\"key\":\"k\",\"text\":\"x\",\"to_key\":\"j\",\"bin\":[\"live\","
+                                    "\"live\"]}"};
+        size_t d = 0;
+
+        for (d = 0; d < sizeof(data) / sizeof(data[0]); d++) {
+            (void)snprintf(request, sizeof(request),
+                           "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":%s}",
+                           type, data[d]);
+            assert_invalid(h, request, type, k_one, k_fix);
+        }
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{\"key\":"
+                       "\"k\",\"bin\":[\"archived\"]}}",
+                       type);
+        assert_invalid(h, request, type, k_not_bin, k_fix);
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{\"key\":"
+                       "\"k\",\"bin\":[7]}}",
+                       type);
+        assert_invalid(h, request, type, k_not_bin, k_fix);
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{\"key\":"
+                       "\"k\",\"bin\":\"live\"}}",
+                       type);
+        assert_invalid(h, request, type, "the member \\\"bin\\\" must be an array of bins.",
+                       "Check the member against the request type's member list.");
+    }
+    /* list and search take one or more, never none. */
+    assert_invalid(h, REQ("memory.list", "{\"bin\":[]}"), "memory.list",
+                   "the member \\\"bin\\\" must hold one or more bins.", k_fix);
+    assert_invalid(h, REQ("memory.search", "{\"query\":\"one\",\"bin\":[]}"), "memory.search",
+                   "the member \\\"bin\\\" must hold one or more bins.", k_fix);
+    /* Nothing above wrote: the memory is where it was. */
+    reply = call(h, REQ("memory.get", "{\"key\":\"k\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"one\"");
+    ASSERT_STR_CONTAINS(reply, "\"bin\":\"live\"");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(purge_has_no_bin_member)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    free(call(h, REQ("memory.add", "{\"body\":\"one\",\"key\":\"k\"}")));
+    /* A live memory is the wrong bin (exit 3), and the bin member is one no option has. */
+    reply = call(h, REQ("memory.purge", "{\"key\":\"k\",\"bin\":[\"deleted\"]}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"wrong_bin\"");
+    ASSERT_STR_CONTAINS(reply, "\"warnings\":[{\"code\":\"unknown_field\"");
+    ASSERT_STR_CONTAINS(reply, "\"detail\":{\"field\":\"bin\"}");
+    free(reply);
+    free(call(h, REQ("memory.delete", "{\"key\":\"k\"}")));
+    reply = call(h, REQ("memory.purge", "{\"key\":\"k\"}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.purge."
+                             "result\",\"data\":{\"action\":\"purged\"");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(search_reply_has_archived_hidden_zero_when_there_is_no_archive)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    static const char *const k_bins[] = {"[\"live\"]", "[\"live\",\"expired\",\"deleted\"]",
+                                         "[\"deleted\"]"};
+    size_t i = 0;
+    char request[256];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_three_bins(h, &f);
+    for (i = 0; i < sizeof(k_bins) / sizeof(k_bins[0]); i++) {
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.search\","
+                       "\"data\":{\"query\":\"alpha\",\"bin\":%s}}",
+                       k_bins[i]);
+        reply = call(h, request);
+        ASSERT_STR_CONTAINS(reply, ",\"archived_hidden\":0,\"keys\":");
+        free(reply);
+    }
+    reply = call(h, REQ("memory.search", "{\"query\":\"nothing at all\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"count\":0,\"total\":0,\"archived_hidden\":0,");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(write_with_as_and_actor_records_author)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    char *row = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    reply = call(h, REQ("memory.add", "{\"body\":\"by a bot\",\"key\":\"a\",\"as\":\"agent\",\"actor\":"
+                                      "\"bot-1\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"created_by\":{\"kind\":\"agent\",\"id\":\"bot-1\"},\"updated_by\":"
+                               "{\"kind\":\"agent\",\"id\":\"bot-1\"}");
+    free(reply);
+    free(call(h, REQ("memory.add", "{\"body\":\"other\",\"key\":\"b\"}")));
+    /* update, rekey, link and delete each record the author on the memory they change. */
+    free(call(h, REQ("memory.update", "{\"key\":\"b\",\"text\":\"other 2\",\"as\":\"tool\",\"actor\":\"t1\"}")));
+    row = harness_sqlite_query_line(f.brain, "SELECT updated_by FROM entries WHERE key = 'b';");
+    ASSERT_STREQ(row != NULL ? row : "", "{\"kind\":\"tool\",\"id\":\"t1\"}");
+    free(row);
+    free(call(h, REQ("memory.rekey", "{\"key\":\"b\",\"to_key\":\"c\",\"as\":\"agent\",\"actor\":\"r1\"}")));
+    row = harness_sqlite_query_line(f.brain, "SELECT updated_by FROM entries WHERE key = 'c';");
+    ASSERT_STREQ(row != NULL ? row : "", "{\"kind\":\"agent\",\"id\":\"r1\"}");
+    free(row);
+    free(call(h, REQ("memory.link", "{\"from_key\":\"a\",\"to_key\":\"c\",\"as\":\"agent\",\"actor\":\"l1\"}")));
+    row = harness_sqlite_query_line(f.brain, "SELECT updated_by FROM entries WHERE key = 'c';");
+    ASSERT_STREQ(row != NULL ? row : "", "{\"kind\":\"agent\",\"id\":\"l1\"}");
+    free(row);
+    free(call(h, REQ("memory.delete", "{\"key\":\"c\",\"as\":\"share\",\"actor\":\"d1\"}")));
+    row = harness_sqlite_query_line(f.brain, "SELECT updated_by FROM entries WHERE key = 'c';");
+    ASSERT_STREQ(row != NULL ? row : "", "{\"kind\":\"share\",\"id\":\"d1\"}");
+    free(row);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(write_without_them_is_human_no_id)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    reply = call(h, REQ("memory.add", "{\"body\":\"by a person\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"created_by\":{\"kind\":\"human\",\"id\":null},\"updated_by\":"
+                               "{\"kind\":\"human\",\"id\":null}");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* ---- one request per verb, the CLI's own bytes ---------------------------------------------- */
+
+/* Make the CLI of this test read the fixture's data dir. */
+static void use_data_dir(const Fixture *f)
+{
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+    ASSERT_EQ_INT(setenv("XDG_DATA_HOME", f->xdg, 1), 0);
+}
+
+/* The CLI, quiet: the fixture's brain gets this command. */
+static void run_cli(const Fixture *f, const char *const *args, size_t n)
+{
+    CmdResult r;
+
+    use_data_dir(f);
+    r = run_remember(f->brain, args, n, NULL);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+}
+
+#define CLI(f, ...)                                                                                \
+    run_cli((f), (const char *const[]){__VA_ARGS__},                                               \
+            sizeof((const char *const[]){__VA_ARGS__}) / sizeof(const char *))
+
+/* Three memories (alpha, beta, gamma) and one link; the same on both sides of a parity run. */
+static void given_seeded_brain(const Fixture *f)
+{
+    CLI(f, "add", "--key", "alpha", "--tag", "t1", "--tag", "t2", "alpha body");
+    CLI(f, "add", "--key", "beta", "beta body");
+    CLI(f, "add", "--key", "gamma", "gamma body");
+    CLI(f, "link", "--from-key", "alpha", "--to-key", "beta");
+}
+
+/* text with every `from` replaced by `to` (heap). */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the text, then from -> to
+static char *replace_all(const char *text, const char *from, const char *to)
+{
+    size_t cap = strlen(text) * (strlen(to) + 1U) + 1U;
+    char *out = (char *)malloc(cap);
+    char *w = out;
+    const char *at = NULL;
+
+    ASSERT_TRUE(out != NULL);
+    while ((at = strstr(text, from)) != NULL) {
+        w += snprintf(w, cap - (size_t)(w - out), "%.*s%s", (int)(at - text), text, to);
+        text = at + strlen(from);
+    }
+    (void)snprintf(w, cap - (size_t)(w - out), "%s", text);
+    return out;
+}
+
+static bool is_hex(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+}
+
+/* A UUID (8-4-4-4-12 hex) starts at p. */
+static bool uuid_at(const char *p)
+{
+    static const char k_shape[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+    size_t i = 0;
+
+    for (i = 0; k_shape[i] != '\0'; i++) {
+        if (p[i] == '\0' || (k_shape[i] == '-' ? p[i] != '-' : !is_hex(p[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A canonical timestamp (YYYY-MM-DDTHH:MM:SS.mmmZ) starts at p. */
+static bool time_at(const char *p)
+{
+    static const char k_shape[] = "dddd-dd-ddTdd:dd:dd.dddZ";
+    size_t i = 0;
+
+    for (i = 0; k_shape[i] != '\0'; i++) {
+        char want = k_shape[i];
+
+        if (p[i] == '\0' ||
+            (want == 'd' ? (p[i] < '0' || p[i] > '9') : p[i] != want)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A reply with each id, timestamp and paging cursor masked, and the fixture's folder named <DIR>: two
+   brains that did the same work differ in nothing else. */
+static char *normalized(const char *reply, const Fixture *f)
+{
+    char *dir = dir_of_path(f->brain);
+    char *no_dir = replace_all(reply, dir, "<DIR>");
+    char *out = (char *)malloc(strlen(no_dir) + 1U);
+    const char *r = no_dir;
+    char *w = out;
+
+    ASSERT_TRUE(out != NULL);
+    while (*r != '\0') {
+        if (strncmp(r, "\"next_cursor\":\"", 15) == 0) {
+            const char *end = strchr(r + 15, '"');
+
+            w += snprintf(w, 32, "\"next_cursor\":\"<CURSOR>");
+            r = end;
+        } else if (uuid_at(r)) {
+            w += snprintf(w, 6, "<ID>");
+            r += 36;
+        } else if (time_at(r)) {
+            w += snprintf(w, 6, "<AT>");
+            r += 24;
+        } else {
+            *w++ = *r++;
+        }
+    }
+    *w = '\0';
+    free(dir);
+    free(no_dir);
+    return out;
+}
+
+typedef struct {
+    const char *type;
+    const char *data;           /* the request's data; %D is the fixture's folder */
+    const char *const *cli;     /* the same call as CLI args after --json; ends with NULL */
+} Parity;
+
+#define ARGS(...) ((const char *const[]){__VA_ARGS__, NULL})
+
+static const Parity k_parity[] = {
+    {"memory.add",
+     "{\"body\":\"-\",\"key\":\"delta\",\"tags\":[\"x\",\"y\"],\"ttl\":\"7d\",\"as\":\"agent\","
+     "\"actor\":\"bot\",\"hooks\":false}",
+     ARGS("add", "--key", "delta", "--tag", "x", "--tag", "y", "--ttl", "7d", "--as", "agent",
+          "--actor", "bot", "--no-hooks", "--", "-")},
+    {"memory.add", "{\"body\":\"until\",\"expires\":\"2999-01-01\",\"hooks\":true}",
+     ARGS("add", "--expires", "2999-01-01", "--hooks", "until")},
+    {"memory.get", "{\"id\":1}", ARGS("get", "1")},
+    {"memory.get", "{\"key\":\"alpha\",\"bin\":[\"live\"]}", ARGS("get", "--key", "alpha")},
+    {"memory.get", "{\"id\":\"alpha-is-no-id\"}", ARGS("get", "alpha-is-no-id")},
+    {"memory.list",
+     "{\"tags\":[\"t1\"],\"created_by\":\"human\",\"updated_by\":\"human\",\"key\":\"alpha\","
+     "\"sort\":\"created\",\"since\":\"2020-01-01\",\"until\":\"2999-01-01\",\"limit\":5}",
+     ARGS("list", "--tag", "t1", "--created-by", "human", "--updated-by", "human", "--key",
+          "alpha", "--sort", "created", "--since", "2020-01-01", "--until", "2999-01-01",
+          "--limit", "5")},
+    {"memory.list", "{\"limit\":1}", ARGS("list", "--limit", "1")},
+    {"memory.search",
+     "{\"query\":\"alpha\",\"tags\":[\"t1\"],\"created_by\":\"human\",\"updated_by\":\"human\","
+     "\"key\":\"alpha\",\"sort\":\"updated\",\"since\":\"2020-01-01\",\"until\":\"2999-01-01\","
+     "\"limit\":5,\"facet_limit\":3}",
+     ARGS("search", "--tag", "t1", "--created-by", "human", "--updated-by", "human", "--key",
+          "alpha", "--sort", "updated", "--since", "2020-01-01", "--until", "2999-01-01",
+          "--limit", "5", "--facet-limit", "3", "--", "alpha")},
+    {"memory.search", "{\"query\":\"-minus\"}", ARGS("search", "--", "-minus")},
+    {"memory.update",
+     "{\"key\":\"beta\",\"text\":\"-\",\"tags\":[\"z\"],\"ttl\":\"1d\",\"as\":\"agent\","
+     "\"actor\":\"a\",\"hooks\":true}",
+     ARGS("update", "--key", "beta", "--text=-", "--tag", "z", "--ttl", "1d", "--as", "agent",
+          "--actor", "a", "--hooks")},
+    {"memory.update",
+     "{\"id\":1,\"clear_tags\":true,\"expires\":\"2999-01-01\",\"if_version_vector\":\"nope\"}",
+     ARGS("update", "1", "--clear-tags", "--expires", "2999-01-01", "--if-version-vector",
+          "nope")},
+    {"memory.update", "{\"id\":2,\"clear_expires\":true,\"undelete\":false}",
+     ARGS("update", "2", "--clear-expires")},
+    {"memory.delete", "{\"key\":\"beta\",\"bin\":[\"live\"],\"as\":\"tool\",\"actor\":\"t\"}",
+     ARGS("delete", "--key", "beta", "--as", "tool", "--actor", "t")},
+    {"memory.delete", "{\"id\":3,\"hooks\":false}", ARGS("delete", "3", "--no-hooks")},
+    {"memory.purge", "{\"key\":\"gamma\",\"hooks\":false}",
+     ARGS("purge", "--key", "gamma", "--no-hooks")},
+    {"memory.rekey",
+     "{\"key\":\"alpha\",\"to_key\":\"omega\",\"as\":\"agent\",\"actor\":\"r\",\"hooks\":false}",
+     ARGS("rekey", "--key", "alpha", "--to-key", "omega", "--as", "agent", "--actor", "r",
+          "--no-hooks")},
+    {"memory.rekey", "{\"id\":2,\"clear_key\":true}", ARGS("rekey", "2", "--clear-key")},
+    {"memory.link",
+     "{\"from_key\":\"beta\",\"to\":3,\"kind\":\"cites\",\"deleted\":true,\"as\":\"agent\","
+     "\"actor\":\"x\"}",
+     ARGS("link", "--from-key", "beta", "--to", "3", "--kind", "cites", "--deleted", "--as",
+          "agent", "--actor", "x")},
+    {"memory.link", "{\"from\":\"2\",\"to_key\":\"gamma\"}",
+     ARGS("link", "--from", "2", "--to-key", "gamma")},
+    {"memory.unlink", "{\"from_key\":\"alpha\",\"to_key\":\"beta\",\"kind\":\"related\"}",
+     ARGS("unlink", "--from-key", "alpha", "--to-key", "beta", "--kind", "related")},
+    {"memory.related",
+     "{\"key\":\"alpha\",\"kind\":\"related\",\"outgoing\":true,\"deleted\":true}",
+     ARGS("related", "--key", "alpha", "--kind", "related", "--outgoing", "--deleted")},
+    {"memory.related", "{\"id\":2,\"incoming\":true}", ARGS("related", "2", "--incoming")},
+    {"tag.list", "{\"bin\":[\"live\"]}", ARGS("tags")},
+    {"tag.list", "{}", ARGS("tags")},
+    {"memory.import", "{\"from_json\":\"%D/in.json\",\"hooks\":false}",
+     ARGS("import", "--from-json", "%D/in.json", "--no-hooks")},
+    {"memory.import", "{\"from_db\":\"%D/test.db\"}", ARGS("import", "--from-db", "%D/test.db")},
+    {"memory.export",
+     "{\"format\":\"json\",\"out\":\"%D/out.json\",\"include_expired\":true,\"include_trash\":true,"
+     "\"exclude_archived\":true,\"force\":true}",
+     ARGS("export", "--format", "json", "--out", "%D/out.json", "--include-expired",
+          "--include-trash", "--exclude-archived", "--force")},
+    {"conflict.list", "{}", ARGS("conflicts")},
+    {"conflict.accept", "{\"id\":1,\"keep\":\"incoming\",\"hooks\":false}",
+     ARGS("conflict", "accept", "--id", "1", "--keep", "incoming", "--no-hooks")},
+    {"setting.get", "{\"key\":\"remember.search.max_results\",\"scope\":\"user\",\"value\":true}",
+     ARGS("settings", "get", "remember.search.max_results", "--scope", "user", "--value")},
+    {"setting.list",
+     "{\"prefix\":\"remember.search\",\"scope\":\"user\",\"changed\":true,\"limit\":2}",
+     ARGS("settings", "list", "remember.search", "--scope", "user", "--changed", "--limit", "2")},
+    {"setting.list", "{\"namespace\":\"remember.search\",\"cursor\":\"AAAA\"}",
+     ARGS("settings", "list", "--namespace", "remember.search", "--cursor", "AAAA")},
+    {"setting.explain", "{\"key\":\"remember.search.max_results\"}",
+     ARGS("settings", "explain", "remember.search.max_results")},
+    {"setting.explain", "{\"all\":true}", ARGS("settings", "explain", "--all")},
+    {"setting.history", "{\"key\":\"remember.search.max_results\",\"scope\":\"brain\",\"limit\":3}",
+     ARGS("settings", "history", "remember.search.max_results", "--scope", "brain", "--limit",
+          "3")},
+    {"setting.set",
+     "{\"key\":\"remember.search.max_results\",\"value\":7,\"scope\":\"brain\",\"as\":\"agent\","
+     "\"actor\":\"a\",\"hooks\":false}",
+     ARGS("settings", "set", "remember.search.max_results", "7", "--scope", "brain", "--as",
+          "agent", "--actor", "a", "--no-hooks")},
+    {"setting.set", "{\"key\":\"remember.search.max_results\",\"clear\":true}",
+     ARGS("settings", "set", "remember.search.max_results", "--clear")},
+    {"setting.reset", "{\"key\":\"remember.search.max_results\",\"scope\":\"user\"}",
+     ARGS("settings", "reset", "remember.search.max_results", "--scope", "user")},
+    {"setting.reset",
+     "{\"namespace\":\"remember.search\",\"yes\":true,\"scope\":\"user\",\"as\":\"human\"}",
+     ARGS("settings", "reset", "--namespace", "remember.search", "--scope", "user", "--yes",
+          "--as", "human")},
+    {"setting.import", "{\"file\":\"%D/settings.json\",\"dry_run\":true,\"scope\":\"brain\"}",
+     ARGS("settings", "import", "%D/settings.json", "--dry-run", "--scope", "brain")},
+    {"device.get", "{}", ARGS("device")},
+    {"device.new", "{}", ARGS("device", "new")},
+    {"repair.search_index", "{}", ARGS("repair", "search-index")},
+    {"brain.new_id", "{}", ARGS("brain", "new-id")},
+    {"brain.list", "{}", ARGS("brain", "list")},
+    {"brain.prune", "{}", ARGS("brain", "prune")},
+    {"brain.sweep", "{}", ARGS("brain", "sweep")},
+    {"brain.sweep", "{\"all\":true}", ARGS("brain", "sweep", "--all")},
+};
+
+/* The files some cases read: this brain's own export and settings document. */
+static void given_input_files(const Fixture *f)
+{
+    char *dir = dir_of_path(f->brain);
+    char path[512];
+    CmdResult r;
+
+    (void)snprintf(path, sizeof(path), "%s/in.json", dir);
+    CLI(f, "export", "--format", "json", "--out", path);
+    use_data_dir(f);
+    r = run_remember(f->brain, (const char *const[]){"--json", "settings", "export"}, 3, NULL);
+    (void)snprintf(path, sizeof(path), "%s/settings.json", dir);
+    harness_write_file(path, r.out);
+    cmd_result_free(&r);
+    free(dir);
+}
+
+/* The same call through remember_call on one brain and through the CLI on its twin. */
+static void assert_parity(const Parity *p)
+{
+    Fixture a;
+    Fixture b;
+    RememberHandle *h = NULL;
+    char request[2048];
+    char *dir_a = NULL;
+    char *dir_b = NULL;
+    char *data = NULL;
+    char *reply = NULL;
+    char *cli = NULL;
+    char *want = NULL;
+    char *got = NULL;
+    const char *full[24];
+    size_t n = 0;
+    CmdResult r;
+
+    given_fixture(&a);
+    given_fixture(&b);
+    given_seeded_brain(&a);
+    given_seeded_brain(&b);
+    given_input_files(&a);
+    given_input_files(&b);
+    dir_a = dir_of_path(a.brain);
+    dir_b = dir_of_path(b.brain);
+    data = replace_all(p->data, "%D", dir_a);
+    (void)snprintf(request, sizeof(request),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":%s}",
+                   p->type, data);
+    h = given_handle(&a);
+    reply = call(h, request);
+    remember_close(h);
+    full[n++] = "--json";
+    for (; p->cli[n - 1U] != NULL; n++) {
+        full[n] = p->cli[n - 1U];
+    }
+    {
+        char *expanded[24];
+        size_t i = 0;
+
+        for (i = 0; i + 1U < n; i++) {
+            expanded[i] = replace_all(full[i + 1U], "%D", dir_b);
+            full[i + 1U] = expanded[i];
+        }
+        use_data_dir(&b);
+        r = run_remember(b.brain, full, n, NULL);
+        for (i = 0; i + 1U < n; i++) {
+            free(expanded[i]);
+        }
+    }
+    cli = strdup(r.out);
+    want = normalized(cli, &b);
+    got = normalized(reply, &a);
+    ASSERT_STREQ(got, want);
+    ASSERT_TRUE(strlen(want) > 0U);
+    cmd_result_free(&r);
+    free(want);
+    free(got);
+    free(cli);
+    free(reply);
+    free(data);
+    free(dir_a);
+    free(dir_b);
+    fixture_free(&a);
+    fixture_free(&b);
+}
+
+TEST(members_are_cli_long_names_with_underscores)
+{
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(k_parity) / sizeof(k_parity[0]); i++) {
+        assert_parity(&k_parity[i]);
+    }
+}
+
+TEST(yes_member_only_on_requests_whose_cli_has_yes)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    int rc = 0;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    free(call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}")));
+    /* The bulk reset asks first: without yes it is exit 5, and nothing changed. */
+    reply = api_call_rc(h, REQ("setting.reset", "{\"namespace\":\"remember.search\",\"scope\":\"user\"}"), &rc);
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"confirmation_required\"");
+    ASSERT_EQ_INT(rc, 5);
+    free(reply);
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "9");
+    free(reply);
+    reply = api_call_rc(h, REQ("setting.reset", "{\"namespace\":\"remember.search\",\"scope\":\"user\",\"yes\":true}"), &rc);
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"setting.reset.result\",\"data\":");
+    ASSERT_EQ_INT(rc, 0);
+    free(reply);
+    /* A request whose CLI verb has no --yes does not take one: it is a member no option has. */
+    reply = call(h, REQ("memory.add", "{\"body\":\"x\",\"yes\":true}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add.result\",\"data\":");
+    ASSERT_STR_CONTAINS(reply, "\"detail\":{\"field\":\"yes\"}");
+    free(reply);
+    reply = call(h, REQ("memory.delete", "{\"key\":\"nope\",\"yes\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"detail\":{\"field\":\"yes\"}");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* A confirm callback that counts its calls and answers yes. */
+static bool counting_confirm(void *ctx, const char *kind, const char *name, const char *body)
+{
+    (void)kind;
+    (void)name;
+    (void)body;
+    (*(int *)ctx)++;
+    return true;
+}
+
+TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5)
+{
+    static const char *const k_types[] = {"plugin.add", "plugin.trust", "plugin.hook"};
+    static const char *const k_codes[] = {"plugin_approval_required", "plugin_approval_required",
+                                          "hook_approval_required"};
+    static const char *const k_words[] = {"plugin add", "plugin trust", "plugin hook"};
+    Fixture f;
+    RememberHandle *h = NULL;
+    size_t i = 0;
+    char request[256];
+    char want[640];
+    char trust[512];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    (void)snprintf(trust, sizeof(trust), "%s/trust.json", f.data_dir);
+    for (i = 0; i < sizeof(k_types) / sizeof(k_types[0]); i++) {
+        char *reply = NULL;
+        int rc = 0;
+
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{\"name\":"
+                       "\"demo\"}}",
+                       k_types[i]);
+        reply = api_call_rc(h, request, &rc);
+        (void)snprintf(want, sizeof(want),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s.result\",\"error\":"
+                       "{\"code\":\"%s\",\"message\":\"\\\"demo\\\" has to be allowed first, and there's "
+                       "no terminal to ask you in. Nothing was installed.\",\"fix\":\"Run 'remember %s "
+                       "demo' in your own terminal.\",\"retryable\":false}}\n",
+                       k_types[i], k_codes[i], k_words[i]);
+        ASSERT_STREQ(reply, want);
+        ASSERT_EQ_INT(rc, 5);
+        free(reply);
+        ASSERT_TRUE(access(trust, F_OK) != 0);
+    }
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    int asked = 0;
+    char *reply = NULL;
+    int rc = 0;
+    char *error_json = NULL;
+
+    given_fixture(&f);
+    f.env.confirm = counting_confirm;
+    f.env.callback_ctx = &asked;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = api_call_rc(h, REQ("plugin.add", "{\"name\":\"demo\"}"), &rc);
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"unknown_request_type\"");
+    ASSERT_EQ_INT(rc, 1);
+    free(reply);
+    ASSERT_EQ_INT(asked, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(plugin_enable_null_confirm_does_not_ask)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    int rc = 0;
+
+    given_fixture(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    h = given_handle(&f);
+    ASSERT_TRUE(h != NULL);
+    reply = api_call_rc(h, REQ("plugin.enable", "{\"name\":\"hooker\",\"scope\":\"brain\"}"), &rc);
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable.result\",\"data\":{\"setting\":{\"key\":\"plugin.hooker.enabled\"");
+    ASSERT_STR_CONTAINS(reply, "\"value\":true");
+    ASSERT_EQ_INT(rc, 0);
+    free(reply);
+    reply = call(h, REQ("setting.get", "{\"key\":\"plugin.hooker.enabled\",\"scope\":\"brain\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "true");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(plugin_enable_needs_a_name)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    assert_invalid(h, REQ("plugin.enable", "{}"), "plugin.enable",
+                   "the member \\\"name\\\" is missing.", "Check the member against the request type's member list.");
+    assert_invalid(h, REQ("plugin.enable", "{\"name\":7}"), "plugin.enable",
+                   "the member \\\"name\\\" must be a string.", "Check the member against the request type's member list.");
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    reply = call(h, REQ("plugin.warm", "{}"));
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.warm.result\",\"data\":{\"started\":[],\"running\":[],\"skipped\":[]}}\n");
+    free(reply);
+    reply = call(h, REQ("plugin.warm", "{\"plugin\":\"hybrid\",\"wait_ms\":250,\"extra\":1}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.warm.result\",\"data\":{\"started\":[],\"running\":[],\"skipped\":[]},\"warnings\":[{\"code\":\"unknown_field\"");
+    free(reply);
+    assert_invalid(h, REQ("plugin.warm", "{\"wait_ms\":-1}"), "plugin.warm",
+                   "the member \\\"wait_ms\\\" must be a whole number of milliseconds.",
+                   "Check the member against the request type's member list.");
+    assert_invalid(h, REQ("plugin.warm", "{\"wait_ms\":\"soon\"}"), "plugin.warm",
+                   "the member \\\"wait_ms\\\" must be a whole number of milliseconds.",
+                   "Check the member against the request type's member list.");
+    assert_invalid(h, REQ("plugin.warm", "{\"plugin\":[1]}"), "plugin.warm",
+                   "the member \\\"plugin\\\" must be a string.", "Check the member against the request type's member list.");
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(archive_unarchive_sync_rows_answer_unknown_request_type)
+{
+    static const char *const k_types[] = {"memory.archive", "memory.unarchive", "sync.pull",
+                                          "sync.peers",     "daemon.install",   "plugin.list",
+                                          "plugin.reindex", "plugin.test",      "plugin.rerun",
+                                          "dispatch",       "help",             "version",
+                                          "settings.export", "daemon",          "device.set"};
+    Fixture f;
+    RememberHandle *h = NULL;
+    size_t i = 0;
+    char request[256];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    for (i = 0; i < sizeof(k_types) / sizeof(k_types[0]); i++) {
+        char *reply = NULL;
+        int rc = 0;
+        char want[512];
+
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{}}", k_types[i]);
+        reply = api_call_rc(h, request, &rc);
+        (void)snprintf(want, sizeof(want),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"unknown.result\",\"error\":"
+                       "{\"code\":\"unknown_request_type\",\"message\":\"remember doesn't know the request type "
+                       "\\\"%s\\\".\",\"fix\":\"Check the request type, or update remember if the type is newer than this build.\","
+                       "\"retryable\":false}}\n",
+                       k_types[i]);
+        ASSERT_STREQ(reply, want);
+        ASSERT_EQ_INT(rc, 1);
+        free(reply);
+    }
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(memory_export_writes_file_and_replies_format_path_count)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    char *dir = NULL;
+    char path[512];
+    char request[600];
+    char *doc = NULL;
+    size_t len = 0;
+    char want[600];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    free(call(h, REQ("memory.add", "{\"body\":\"exported body\",\"key\":\"e\"}")));
+    dir = dir_of_path(f.brain);
+    (void)snprintf(path, sizeof(path), "%s/out.json", dir);
+    (void)snprintf(request, sizeof(request), REQ("memory.export", "{\"format\":\"json\",\"out\":\"%s\"}"), path);
+    reply = call(h, request);
+    (void)snprintf(want, sizeof(want), "\"data\":{\"action\":\"exported\",\"format\":\"json\",\"path\":\"%s\",\"count\":1,", path);
+    ASSERT_STR_CONTAINS(reply, want);
+    ASSERT_STR_NOT_CONTAINS(reply, "exported body");
+    free(reply);
+    doc = harness_read_file(path, &len);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_STR_CONTAINS(doc != NULL ? doc : "", "exported body");
+    free(doc);
+    /* The file is not replaced without force. */
+    reply = call(h, request);
+    ASSERT_STR_CONTAINS(reply, "\"error\":");
+    free(reply);
+    free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(call_malformed_json_is_invalid_argument)
+{
+    static const char k_fix[] = "Send one remember-message of version 1 with a type and a data object.";
+    static const struct {
+        const char *request;
+        const char *message;
+    } k_bad[] = {
+        {"", "the request is not valid JSON."},
+        {"{\"format\":", "the request is not valid JSON."},
+        {"{} {}", "the request is not valid JSON."},
+        {"[1]", "the request is not a remember-message of version 1."},
+        {"{\"version\":1,\"type\":\"tag.list\"}", "the request is not a remember-message of version 1."},
+        {"{\"format\":\"remember-message\",\"type\":\"tag.list\"}",
+         "the request is not a remember-message of version 1."},
+        {"{\"format\":\"remember-message\",\"version\":2,\"type\":\"tag.list\"}",
+         "the request is not a remember-message of version 1."},
+        {"{\"format\":\"other\",\"version\":1,\"type\":\"tag.list\"}",
+         "the request is not a remember-message of version 1."},
+        {"{\"format\":\"remember-message\",\"version\":1}", "the request has no type."},
+        {"{\"format\":\"remember-message\",\"version\":1,\"type\":7}", "the request has no type."},
+        {"{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\",\"request_id\":5}",
+         "the request's request_id must be a string and its data an object."},
+        {"{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\",\"data\":[]}",
+         "the request's request_id must be a string and its data an object."},
+    };
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    size_t i = 0;
+    char want[512];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    for (i = 0; i < sizeof(k_bad) / sizeof(k_bad[0]); i++) {
+        (void)snprintf(want, sizeof(want),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"unknown.result\",\"error\":"
+                       "{\"code\":\"invalid_argument\",\"message\":\"%s\",\"fix\":\"%s\",\"retryable\":false}}\n",
+                       k_bad[i].message, k_fix);
+        reply = call(h, k_bad[i].request);
+        ASSERT_STREQ(reply, want);
+        free(reply);
+    }
+    reply = remember_call(h, NULL);
+    ASSERT_STR_CONTAINS(reply, "\"message\":\"the request is not valid JSON.\"");
+    free(reply);
+    /* A null data member is no data, and the extra members of the message are ignored. */
+    reply = call(h, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\",\"data\":null,\"x\":1}");
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list.result\",\"data\":");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(open_no_create_flag_missing_brain_fails_like_cli_and_default_creates)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *cli = NULL;
+    char *want = NULL;
+    const char *const list[] = {"--no-create", "list"};
+
+    given_fixture(&f);
+    f.env.flags = REMEMBER_FLAG_NO_CREATE;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 1);
+    ASSERT_TRUE(h == NULL);
+    cli = cli_json(&f, list, 2);
+    want = replace_all(cli, "memory.list.result", "brain.open.result");
+    ASSERT_STREQ(error_json != NULL ? error_json : "", want);
+    ASSERT_STR_CONTAINS(want, "\"code\":\"cannot_open\"");
+    ASSERT_TRUE(access(f.brain, F_OK) != 0);
+    remember_free(error_json);
+    free(want);
+    free(cli);
+    /* The default creates the brain on the first write, and not before. */
+    f.env.flags = 0U;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(access(f.brain, F_OK) != 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"first\"}")));
+    ASSERT_EQ_INT(access(f.brain, F_OK), 0);
+    remember_close(h);
+    /* With the flag and a brain there, the open succeeds and every call keeps the flag. */
+    f.env.flags = REMEMBER_FLAG_NO_CREATE;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(error_json == NULL);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* Seconds a call took. */
+static double seconds_of(RememberHandle *h, const char *request, char **reply)
+{
+    struct timespec t0;
+    struct timespec t1;
+
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    *reply = call(h, request);
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    return (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+}
+
+TEST(busy_timeout_ms_zero_means_2000)
+{
+    Fixture f;
+    RememberHandle *wait_default = NULL;
+    RememberHandle *wait_short = NULL;
+    char *error_json = NULL;
+    sqlite3 *lock = NULL;
+    char *reply = NULL;
+    double slow = 0.0;
+    double quick = 0.0;
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &wait_default, &error_json), 0);
+    free(call(wait_default, REQ("memory.add", "{\"body\":\"one\"}")));
+    f.env.busy_timeout_ms = 100U;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &wait_short, &error_json), 0);
+    ASSERT_EQ_INT(api_handle_env(wait_default)->pub.busy_timeout_ms, 2000);
+    ASSERT_EQ_INT(api_handle_env(wait_short)->pub.busy_timeout_ms, 100);
+    ASSERT_EQ_INT(sqlite3_open(f.brain, &lock), SQLITE_OK);
+    ASSERT_EQ_INT(sqlite3_exec(lock, "BEGIN EXCLUSIVE;", NULL, NULL, NULL), SQLITE_OK);
+    quick = seconds_of(wait_short, REQ("memory.add", "{\"body\":\"two\"}"), &reply);
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"busy\"");
+    ASSERT_STR_CONTAINS(reply, "\"retryable\":true");
+    free(reply);
+    slow = seconds_of(wait_default, REQ("memory.add", "{\"body\":\"two\"}"), &reply);
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"busy\"");
+    free(reply);
+    ASSERT_TRUE(quick >= 0.09 && quick < 1.0);
+    ASSERT_TRUE(slow >= 1.9 && slow < 3.9);
+    ASSERT_EQ_INT(sqlite3_exec(lock, "ROLLBACK;", NULL, NULL, NULL), SQLITE_OK);
+    ASSERT_EQ_INT(sqlite3_close(lock), SQLITE_OK);
+    remember_close(wait_default);
+    remember_close(wait_short);
+    fixture_free(&f);
+}
+
+TEST(call_has_no_strict_mode_warnings_stay_in_reply)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    int rc = 99;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+    ASSERT_EQ_INT(setenv("REMEMBER_STRICT", "1", 1), 0);
+    reply = api_call_rc(h, REQ("tag.list", "{\"extra\":true}"), &rc);
+    ASSERT_STR_CONTAINS(reply, "\"warnings\":[{\"code\":\"unknown_field\"");
+    ASSERT_EQ_INT(rc, 0);
+    free(reply);
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+    ASSERT_EQ_INT(unsetenv("REMEMBER_STRICT"), 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* ---- conflicts ---------------------------------------------------------------------------- */
+
+/* The sidecar id of the fixture's brain (heap); the brain has been written. */
+static char *device_of(const Fixture *f)
+{
+    char *side = harness_sidecar_path(f->brain);
+    char *line = harness_read_line(side);
+
+    free(side);
+    ASSERT_TRUE(line != NULL);
+    return line != NULL ? line : strdup("");
+}
+
+/* One conflict (id 1) on key "k": this brain holds "local-body" with the version vector
+   local_vv, and a twin brain "incoming-body" with incoming_vv, imported through the request. %D in a
+   vector is this brain's device id. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the fixture, then the two vectors
+static void given_conflict(const Fixture *f, RememberHandle *h, const char *local_vv,
+                           const char *incoming_vv)
+{
+    char *dir = dir_of_path(f->brain);
+    char *dev = NULL;
+    char *local = NULL;
+    char *incoming = NULL;
+    char foreign[512];
+    char sql[512];
+    char hash[REMEMBER_SHA256_HEX_LEN + 1];
+    char *reply = NULL;
+    char request[640];
+
+    free(call(h, REQ("memory.add", "{\"body\":\"local-body\",\"key\":\"k\"}")));
+    dev = device_of(f);
+    local = replace_all(local_vv, "%D", dev);
+    incoming = replace_all(incoming_vv, "%D", dev);
+    (void)snprintf(foreign, sizeof(foreign), "%s/foreign.db", dir);
+    ASSERT_EQ_INT(harness_copy_file(f->brain, foreign), 0);
+    (void)snprintf(sql, sizeof(sql), "UPDATE entries SET version_vector='%s' WHERE rowid=1;", local);
+    free(harness_sqlite_query_line(f->brain, sql));
+    body_hash_hex("incoming-body", strlen("incoming-body"), hash);
+    (void)snprintf(sql, sizeof(sql),
+                   "UPDATE entries SET version_vector='%s', body='incoming-body', body_hash='%s' "
+                   "WHERE rowid=1;",
+                   incoming, hash);
+    free(harness_sqlite_query_line(foreign, sql));
+    harness_make_v5_source(foreign);
+    (void)snprintf(request, sizeof(request), REQ("memory.import", "{\"from_db\":\"%s\"}"), foreign);
+    reply = call(h, request);
+    ASSERT_STR_CONTAINS(reply, "\"conflicts\":{\"count\":1,");
+    free(reply);
+    free(local);
+    free(incoming);
+    free(dev);
+    free(dir);
+}
+
+/* Hand-edit the open conflict (id 1): this device's counter in each stored snapshot. An import
+   joins the vectors, so the stored incoming snapshot never has more of this device than the
+   local one; a hand-edited brain can. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the fixture, then the two counters
+static void forge_counters(const Fixture *f, int in_local, int in_incoming)
+{
+    char *dev = device_of(f);
+    char sql[640];
+
+    (void)snprintf(sql, sizeof(sql),
+                   "UPDATE conflicts SET local_json = json_set(local_json, '$.version_vector', "
+                   "json('{\"%s\":%d}')), incoming_json = json_set(incoming_json, '$.version_vector', "
+                   "json('{\"%s\":%d}')) WHERE id = 1;",
+                   dev, in_local, dev, in_incoming);
+    free(harness_sqlite_query_line(f->brain, sql));
+    free(dev);
+}
+
+TEST(conflict_accept_keep_local_incoming_both)
+{
+    static const char *const k_keeps[] = {"local", "incoming", "both"};
+    static const char *const k_bodies[] = {"local-body", "incoming-body", "local-body"};
+    size_t i = 0;
+
+    for (i = 0; i < 3U; i++) {
+        Fixture f;
+        RememberHandle *h = NULL;
+        char request[256];
+        char *reply = NULL;
+
+        given_fixture(&f);
+        h = given_handle(&f);
+        given_conflict(&f, h, "{\"%D\":1}", "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1}");
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"conflict.accept\","
+                       "\"data\":{\"id\":1,\"keep\":\"%s\"}}",
+                       k_keeps[i]);
+        reply = call(h, request);
+        ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"conflict.accept."
+                                 "result\",\"data\":{\"action\":\"accepted\"");
+        ASSERT_STR_CONTAINS(reply, k_bodies[i]);
+        free(reply);
+        reply = call(h, REQ("conflict.list", "{}"));
+        ASSERT_STR_CONTAINS(reply, "\"data\":{\"count\":0,");
+        free(reply);
+        remember_close(h);
+        fixture_free(&f);
+    }
+}
+
+/* keep local and keep incoming follow who wrote what, not the stored labels: when the stored
+   incoming snapshot is the one this device wrote more in, "local" is that one. */
+TEST(conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":1}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":1}");
+    forge_counters(&f, 1, 4);
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+    ASSERT_STR_CONTAINS(reply, "incoming-body");
+    ASSERT_STR_NOT_CONTAINS(reply, "local-body");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(conflict_accept_incoming_is_the_version_this_device_did_not_write)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":1}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":1}");
+    forge_counters(&f, 1, 4);
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"incoming\"}"));
+    ASSERT_STR_CONTAINS(reply, "local-body");
+    ASSERT_STR_NOT_CONTAINS(reply, "incoming-body");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+    char *norm = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":2}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":2}");
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+    norm = normalized(reply, &f);
+    ASSERT_STREQ(norm,
+                 "{\"format\":\"remember-message\",\"version\":1,\"type\":\"conflict.accept.result\","
+                 "\"error\":{\"code\":\"invalid_argument\",\"message\":\"remember can't tell which version of "
+                 "conflict 1 came from this device.\",\"fix\":\"Keep \\\"incoming\\\" or \\\"both\\\" instead, or "
+                 "look at the versions in detail and decide.\",\"retryable\":false,\"detail\":{\"versions\":"
+                 "[{\"id\":\"<ID>\",\"key\":\"k\",\"updated_at\":\"<AT>\",\"updated_by\":{\"kind\":\"human\","
+                 "\"id\":null},\"version_vector\":{\"<ID>\":1,\"<ID>\":2,\"<ID>\":1},\"local\":false},"
+                 "{\"id\":\"<ID>\",\"key\":\"k\",\"updated_at\":\"<AT>\",\"updated_by\":{\"kind\":"
+                 "\"import\",\"id\":null},\"version_vector\":{\"<ID>\":1,\"<ID>\":2},\"local\":false}]}}}\n");
+    free(norm);
+    free(reply);
+    /* Nothing changed: the conflict is still open, and both words still work. */
+    reply = call(h, REQ("conflict.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"data\":{\"count\":1,");
+    free(reply);
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"both\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"action\":\"accepted\"");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* Three hand-built versions, two of them from this device: the failure lists all three. A
+   conflict of the v6 schema holds two versions, so this is the one place a count above one is
+   reachable until plan 45 stores more. */
+TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions)
+{
+    StoreConflictVersion items[3];
+    StoreConflictVersions v = {.items = items, .count = 3U, .local = 2U};
+    static char k_ids[3][8] = {"id-a", "id-b", "id-c"};
+    static char k_vv[3][16] = {"{\"d\":5}", "{\"d\":5}", "{\"d\":3}"};
+    static char k_at[] = "2026-11-23T08:00:00.000Z";
+    static char k_by[] = "{\"kind\":\"human\",\"id\":null}";
+    char out_buf[4096];
+    FILE *capture = NULL;
+    size_t i = 0;
+
+    memset(items, 0, sizeof(items));
+    for (i = 0; i < 3U; i++) {
+        items[i].id = k_ids[i];
+        items[i].key = i == 2U ? NULL : k_ids[i];
+        items[i].updated_at = k_at;
+        items[i].updated_by = k_by;
+        items[i].version_vector = k_vv[i];
+        items[i].local = i < 2U;
+    }
+    memset(out_buf, 0, sizeof(out_buf));
+    capture = fmemopen(out_buf, sizeof(out_buf), "w");
+    ASSERT_TRUE(capture != NULL);
+    app_set_streams((AppStreams){.out = NULL, .err = capture});
+    ASSERT_EQ_INT(cmd_conflict_report_unclear(7, &v), 1);
+    app_set_streams((AppStreams){.out = NULL, .err = NULL});
+    ASSERT_EQ_INT(fclose(capture), 0);
+    ASSERT_STREQ(out_buf, "remember: remember can't tell which version of conflict 7 came from this device. "
+                          "Keep \"incoming\" or \"both\" instead, or look at the versions in detail and "
+                          "decide.\n");
+}
+
 void register_library_api_tests(void)
 {
     RUN_TEST(open_null_env_fails_invalid_argument);
@@ -492,4 +1631,27 @@ void register_library_api_tests(void)
     RUN_TEST(call_unknown_member_warns_unknown_field_and_proceeds);
     RUN_TEST(bin_array_spans_live_and_expired_in_one_search);
     RUN_TEST(list_takes_several_bins_and_search_takes_several_bins);
+    RUN_TEST(get_update_delete_rekey_with_zero_or_two_bins_fail_invalid_argument);
+    RUN_TEST(purge_has_no_bin_member);
+    RUN_TEST(search_reply_has_archived_hidden_zero_when_there_is_no_archive);
+    RUN_TEST(write_with_as_and_actor_records_author);
+    RUN_TEST(write_without_them_is_human_no_id);
+    RUN_TEST(members_are_cli_long_names_with_underscores);
+    RUN_TEST(yes_member_only_on_requests_whose_cli_has_yes);
+    RUN_TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5);
+    RUN_TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built);
+    RUN_TEST(plugin_enable_null_confirm_does_not_ask);
+    RUN_TEST(plugin_enable_needs_a_name);
+    RUN_TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists);
+    RUN_TEST(archive_unarchive_sync_rows_answer_unknown_request_type);
+    RUN_TEST(memory_export_writes_file_and_replies_format_path_count);
+    RUN_TEST(call_malformed_json_is_invalid_argument);
+    RUN_TEST(open_no_create_flag_missing_brain_fails_like_cli_and_default_creates);
+    RUN_TEST(busy_timeout_ms_zero_means_2000);
+    RUN_TEST(call_has_no_strict_mode_warnings_stay_in_reply);
+    RUN_TEST(conflict_accept_keep_local_incoming_both);
+    RUN_TEST(conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label);
+    RUN_TEST(conflict_accept_incoming_is_the_version_this_device_did_not_write);
+    RUN_TEST(keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions);
+    RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
 }

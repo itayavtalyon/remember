@@ -135,6 +135,11 @@ typedef struct {
 int diag_error_detail(DiagCode code, const char *message, const char *fix,
                       const DiagDetailField *fields, size_t nfields);
 
+/* diag_error_split with a JSON "detail" that is the given text, one object the caller wrote
+   (a member that is an array, which DiagDetailField cannot hold). Plain: message, a space, fix,
+   and no detail. -1 when code is outside the catalog, detail_json is NULL or the write fails. */
+int diag_error_detail_json(DiagCode code, DiagSplit split, const char *detail_json);
+
 /*
  * Write one SQLite failure (E4.8 text, E4.9 detail). code is one of the eight
  * SQLite codes (busy, read_only, disk_full, cannot_open, not_a_database,

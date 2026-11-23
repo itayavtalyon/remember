@@ -21,7 +21,7 @@ typedef enum {
     API_STR,  /* "flag", value */
     API_POS,  /* a positional (a string) */
     API_ID,   /* a positional that is a string or a number (a memory id) */
-    API_NUM,  /* "flag", a number or a string of digits */
+    API_SCALAR, /* "flag", a string or a number (an id, a limit, a count) */
     API_BOOL, /* "flag" when true */
     API_ARR,  /* "flag", item for each string of an array */
     API_VALUES, /* positionals: a string, or an array of strings */

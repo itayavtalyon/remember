@@ -38,9 +38,11 @@ typedef enum {
     STORE_ERR_UNIQUE_TAKEN,      /* accept cannot free key/hash without inventing a key */
     STORE_ERR_STALE,  /* if_version_vector is not the row's version vector; nothing was written */
     STORE_ERR_BAD_VV, /* if_version_vector is not an object of non-negative integers */
-    STORE_ERR_SCHEMA_TOO_NEW /* the brain is newer than this engine: a higher schema_version or
-                                min_reader_version (plan 27b): the store reads, every write
-                                refuses */
+    STORE_ERR_SCHEMA_TOO_NEW, /* the brain is newer than this engine: a higher schema_version or
+                                 min_reader_version (plan 27b): the store reads, every write
+                                 refuses */
+    STORE_ERR_AUTHOR_UNCLEAR  /* a conflict kept by authorship (STORE_KEEP_AUTHORED): no version, or
+                                 more than one, came from this device; nothing was written */
 } StoreStatus;
 
 /* Locator / list / search / tags bin. LIVE is the zero value (zero-init queries). */
@@ -958,7 +960,44 @@ StoreStatus store_import(Store *dst, const char *src_path, const char *now, cons
 StoreStatus store_import_doc(Store *dst, const ImportDoc *doc, const char *now, const char *origin,
                              StoreImportResult *out);
 
-typedef enum { STORE_KEEP_LOCAL = 0, STORE_KEEP_INCOMING, STORE_KEEP_BOTH } StoreConflictKeep;
+typedef enum {
+    STORE_KEEP_LOCAL = 0,
+    STORE_KEEP_INCOMING,
+    STORE_KEEP_BOTH,
+    /* A request's local and incoming (X1-12 C): the version this device authored, and the other
+       one. They need exactly one version from this device (store_versions_from_device);
+       STORE_KEEP_AUTHORED without it is STORE_ERR_AUTHOR_UNCLEAR, and STORE_KEEP_NOT_AUTHORED
+       without it is STORE_KEEP_INCOMING. */
+    STORE_KEEP_AUTHORED,
+    STORE_KEEP_NOT_AUTHORED
+} StoreConflictKeep;
+
+/* Which of n versions came from this device: counters[i] is this device's counter in version i,
+   and version i came from here when that counter is higher than in at least one other version,
+   so this device wrote something that version lacks (decision:2026-11-22-plan29-stop-and-ask).
+   out_local gets n flags. */
+void store_versions_from_device(const unsigned long long *counters, size_t n, bool *out_local);
+
+/* One version of a conflict, as the failure of a keep-by-authorship lists it. */
+typedef struct {
+    char *id;
+    char *key; /* NULL: keyless */
+    char *updated_at;
+    char *updated_by;     /* actor JSON */
+    char *version_vector; /* JSON object */
+    bool local;
+    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+} StoreConflictVersion;
+
+typedef struct {
+    StoreConflictVersion *items;
+    size_t count;
+    size_t local; /* how many came from this device */
+} StoreConflictVersions;
+
+/* The versions of one conflict, the stored local snapshot first. Missing id is NOT_FOUND. */
+StoreStatus store_conflict_versions(Store *s, long long conflict_id, StoreConflictVersions *out);
+void store_conflict_versions_free(StoreConflictVersions *v);
 
 /*
  * Resolve one conflict. --keep both: remint sync_id on concurrent_vv; on
