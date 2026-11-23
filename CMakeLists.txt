@@ -212,13 +212,14 @@ set_source_files_properties(src/events.c PROPERTIES
 # --- SQLite amalgamation (sole SQLite TU; relaxed warnings) ------------------
 add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
 target_include_directories(sqlite3 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite)
-# Compile options: SQLite recommended set tailored to a single-threaded CLI.
+# Compile options: SQLite recommended set. A handle runs on one thread at a time and two handles
+# never share a connection, so SQLITE_THREADSAFE=2 (multi-thread) is enough (plan 29).
 # See https://www.sqlite.org/compile.html — and docs/engineering-notes.md.
 target_compile_definitions(sqlite3 PUBLIC
     SQLITE_ENABLE_FTS5
     SQLITE_OMIT_LOAD_EXTENSION
     SQLITE_DQS=0
-    SQLITE_THREADSAFE=0
+    SQLITE_THREADSAFE=2 # multi-thread: a connection is never used by two threads (plan 29)
     SQLITE_DEFAULT_MEMSTATUS=0
     SQLITE_LIKE_DOESNT_MATCH_BLOBS
     SQLITE_OMIT_DEPRECATED
@@ -233,6 +234,8 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
     target_compile_definitions(sqlite3 PUBLIC SQLITE_ENABLE_API_ARMOR)
 endif()
 target_compile_options(sqlite3 PRIVATE -w)
+find_package(Threads REQUIRED)
+target_link_libraries(sqlite3 PUBLIC Threads::Threads)
 # FTS5 BM25 calls log(3); on Linux that lives in libm (not linked by default).
 # PUBLIC so every executable that links sqlite3 also gets -lm.
 if(UNIX)

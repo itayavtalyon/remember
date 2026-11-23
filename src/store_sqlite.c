@@ -60,7 +60,17 @@ struct Store {
     bool replace_invalid_sidecar; /* device new only: invalid counts as missing */
     /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
     char pad_[9]; /* explicit tail padding (kept -Wpadded-clean) */
+    int (*commit_check)(void *ctx); /* StoreOpenOpts.commit_check */
+    void *commit_ctx;
 };
+
+/* sqlite3_commit_hook: a non-zero return turns the COMMIT into a rollback. */
+static int commit_hook(void *arg)
+{
+    const Store *s = (const Store *)arg;
+
+    return s->commit_check(s->commit_ctx);
+}
 
 /* Directory mode for the DB parent (rwx for owner only). */
 enum { DB_DIR_MODE = 0700 };
@@ -3010,6 +3020,11 @@ Store *store_open_opts(const char *path, const StoreOpenOpts *opts, char *err, s
         goto cleanup_fail;
     }
 
+    if (opts != NULL && opts->commit_check != NULL) {
+        s->commit_check = opts->commit_check;
+        s->commit_ctx = opts->commit_ctx;
+        (void)sqlite3_commit_hook(db, commit_hook, s);
+    }
     if (err != NULL && errlen > 0U) {
         err[0] = '\0';
     }
@@ -12498,7 +12513,8 @@ store_fail:
     return SETTING_ERR_STORE;
 }
 
-static int open_user_write(const char *path, sqlite3 **out, char *err, size_t errlen)
+static int open_user_write(Store *brain, const char *path, sqlite3 **out, char *err,
+                           size_t errlen)
 {
     int rc = 0;
 
@@ -12522,6 +12538,9 @@ static int open_user_write(const char *path, sqlite3 **out, char *err, size_t er
         (void)sqlite3_close(*out);
         *out = NULL;
         return -1;
+    }
+    if (brain->commit_check != NULL) {
+        (void)sqlite3_commit_hook(*out, commit_hook, brain);
     }
     return 0;
 }
@@ -12687,7 +12706,7 @@ SettingStatus store_setting_set(Store *brain, const char *user_db, const Setting
     }
     out->layer = layer;
     if (layer == SETTING_LAYER_USER) {
-        if (open_user_write(user_db, &udb, err, errlen) != 0 ||
+        if (open_user_write(brain, user_db, &udb, err, errlen) != 0 ||
             begin_user_tx(udb, err, errlen) != SETTING_OK) {
             if (udb != NULL) {
                 (void)sqlite3_close(udb);
@@ -13792,7 +13811,7 @@ static int import_user_db(ImportCtx *ctx)
         if (absent) {
             return 0;
         }
-    } else if (open_user_write(ctx->user_db, &ctx->udb, ctx->err, ctx->errlen) != 0) {
+    } else if (open_user_write(ctx->brain, ctx->user_db, &ctx->udb, ctx->err, ctx->errlen) != 0) {
         return -1;
     }
     if (begin_user_tx(ctx->udb, ctx->err, ctx->errlen) != SETTING_OK) {

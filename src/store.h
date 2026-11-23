@@ -125,6 +125,11 @@ typedef struct {
 enum { STORE_DEFAULT_BUSY_TIMEOUT_MS = 5000 };
 
 typedef struct {
+    /* Asked just before a write transaction of this store commits, and just before a settings
+       write to user.db commits through it: a non-zero answer rolls that transaction back (plan 29,
+       a host cancelling a call). NULL: no question. Not asked during the open itself. */
+    int (*commit_check)(void *ctx);
+    void *commit_ctx;
     int busy_timeout_ms;          /* PRAGMA busy_timeout; used as given when opts != NULL */
     bool no_create;               /* missing file fails instead of creating (E4.11) */
     bool replace_invalid_sidecar; /* `device new` only: an invalid sidecar counts as

@@ -302,6 +302,8 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     args.globals.busy_timeout_set = true;
     args.globals.no_create = (h->env.pub.flags & REMEMBER_FLAG_NO_CREATE) != 0U;
     call.reply_type = reply_type;
+    call.progress = h->env.pub.progress;
+    call.progress_ctx = h->env.pub.callback_ctx;
     call.keep_by_authorship = row->command == CLI_CMD_CONFLICT;
     call.unknown = build->unknown;
     call.nunknown = build->nunknown;
@@ -322,6 +324,12 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
         (void)fclose(err);
     }
     free(err_buf);
+    if (call.cancelled) {
+        /* R29-1: the host cancelled, and the write it cancelled was rolled back whole. */
+        free(out_buf);
+        return reject(r, reply_type != NULL ? reply_type : row->request, DIAG_CANCELLED,
+                      "the call was cancelled before it finished.", diag_code_fix(DIAG_CANCELLED));
+    }
     reply = out_len > 0U ? out_buf : NULL;
     if (reply == NULL) {
         free(out_buf);

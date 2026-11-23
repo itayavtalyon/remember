@@ -1,3 +1,4 @@
+#include "api_table.h"
 #include "cli.h"
 #include "harness.h"
 #include "register.h"
@@ -14,13 +15,19 @@
    subcommand that src/cli.c has; and its Rights equal app_command_class. */
 
 enum {
-    VT_CELLS = 7,         /* columns of the Verbs table */
+    VT_CELLS = 9,         /* columns of the Verbs table */
     VT_CELL_MAX = 512,    /* one cell, unescaped */
     VT_MAX_WORDS = 4,     /* `remember a b c d` */
     VT_REPORT_MAX = 8192, /* every mismatch line of one check */
     VT_COL_COMMAND = 0,
     VT_COL_RIGHTS = 2,
-    VT_COL_PLAN = 5
+    VT_COL_REST = 3,
+    VT_COL_MCP = 4,
+    VT_COL_PLAN = 5,
+    VT_COL_REQUEST = 7,
+    VT_COL_MEMBERS = 8,
+    VT_REQ_CELLS = 4, /* columns of the requests that have no CLI verb */
+    VT_ROWS_MAX = 128
 };
 
 static const char k_header[] = "| CLI command |";
@@ -147,7 +154,99 @@ static const char *engine_rights(CliCommand cmd, int argc, const char *const *ar
 typedef struct {
     bool cmd[CLI_CMD_UNKNOWN + 1];
     bool sub[CLI_SUB_COUNT];
+    bool table[VT_ROWS_MAX]; /* the rows of api_rows() that the spec has */
 } Seen;
+
+/* The members of a table row as the spec's cell writes them: `a`, `b[]` (an array), or none. */
+static void format_members(const ApiRow *row, char out[VT_CELL_MAX])
+{
+    const ApiMember *m = row->members;
+    size_t len = 0;
+
+    out[0] = '\0';
+    for (; m != NULL && m->name != NULL; m++) {
+        bool array = m->kind == API_ARR || m->kind == API_BIN1 || m->kind == API_BINN;
+
+        len += (size_t)snprintf(out + len, VT_CELL_MAX - len, "%s`%s%s`", len > 0 ? ", " : "",
+                                m->name, array ? "[]" : "");
+    }
+    if (len == 0) {
+        (void)snprintf(out, VT_CELL_MAX, "none");
+    }
+}
+
+/* The table row of the command words, or NULL. */
+static const ApiRow *table_row_of(const char *joined, size_t *index)
+{
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        if (rows[i].cli != NULL && strcmp(rows[i].cli, joined) == 0) {
+            *index = i;
+            return &rows[i];
+        }
+    }
+    return NULL;
+}
+
+/* A cell that must equal the table's text. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the cell, then the table's text
+static void check_cell(Report *r, const char *what, const char *cell, const char *want,
+                       const char *name)
+{
+    if (strcmp(cell, want) != 0) {
+        report_add(r, what, name);
+    }
+}
+
+/* A row on main names the CLI verb the table row dispatches to (the command, then the subcommand,
+   as src/cli.c has them); a planned row dispatches to none. */
+static void check_table_verb(const ApiRow *row, const char *joined, Report *r)
+{
+    char want[VT_CELL_MAX];
+    bool main = strcmp(row->plan, "main") == 0;
+
+    if (row->command == CLI_CMD_NONE) {
+        want[0] = '\0';
+    } else if (row->sub == CLI_SUB_NONE) {
+        (void)snprintf(want, sizeof(want), "%s", cli_command_name(row->command));
+    } else {
+        (void)snprintf(want, sizeof(want), "%s %s", cli_command_name(row->command),
+                       cli_subcommand_name(row->sub));
+    }
+    if (main != (row->command != CLI_CMD_NONE) || (main && strcmp(want, joined) != 0)) {
+        report_add(r, "table row dispatches to another verb than its plan says", joined);
+    }
+}
+
+/* The request, surface, plan and member cells of one spec row against the table (X1-2 A). */
+// cppcheck-suppress constParameter ; C11 will not pass char[][N] as const char[][N]
+static void check_table_row(char cells[][VT_CELL_MAX], const char *joined, Seen *seen, Report *r)
+{
+    size_t index = 0;
+    const ApiRow *row = table_row_of(joined, &index);
+    char members[VT_CELL_MAX];
+    char request[VT_CELL_MAX];
+
+    if (row == NULL) {
+        report_add(r, "spec row has no table row", joined);
+        return;
+    }
+    seen->table[index] = true;
+    check_table_verb(row, joined, r);
+    format_members(row, members);
+    (void)snprintf(request, sizeof(request), "%s%s%s", row->request != NULL ? "`" : "",
+                   row->request != NULL ? row->request : "-", row->request != NULL ? "`" : "");
+    check_cell(r, "rights differ from the table", cells[VT_COL_RIGHTS], row->rights, joined);
+    check_cell(r, "REST route differs from the table", cells[VT_COL_REST], row->rest, joined);
+    check_cell(r, "MCP tool differs from the table", cells[VT_COL_MCP], row->mcp, joined);
+    check_cell(r, "plan differs from the table", cells[VT_COL_PLAN], row->plan, joined);
+    check_cell(r, "request type differs from the table", cells[VT_COL_REQUEST], request, joined);
+    check_cell(r, "members differ from the table", cells[VT_COL_MEMBERS],
+               row->request != NULL ? members : "-", joined);
+}
 
 // cppcheck-suppress constParameter ; C11 will not pass char[][N] as const char[][N]
 static void check_row(char cells[][VT_CELL_MAX], const char *line, Seen *seen, Report *r)
@@ -162,6 +261,17 @@ static void check_row(char cells[][VT_CELL_MAX], const char *line, Seen *seen, R
     if (n == 0) {
         report_add(r, "row has no `remember ...` command", line);
         return;
+    }
+    {
+        char joined[VT_CELL_MAX];
+        int w = 0;
+
+        joined[0] = '\0';
+        for (w = 0; w < n; w++) {
+            (void)snprintf(joined + strlen(joined), sizeof(joined) - strlen(joined), "%s%s",
+                           w > 0 ? " " : "", words[w]);
+        }
+        check_table_row(cells, joined, seen, r);
     }
     if (strcmp(rights, "none") != 0 && strcmp(rights, "read") != 0 &&
         strcmp(rights, "read-write") != 0) {
@@ -205,6 +315,74 @@ static void report_sub(Report *r, CliSub sub)
     report_add(r, "subcommand has no plan main row", both);
 }
 
+/* The requests that have no CLI verb: the section's rows, `| `type` | members | plan | why |`, against
+   the table rows that have no cli (X1-10 B, plugin.warm). */
+static void check_requests_section(const char *spec, Seen *seen, Report *r)
+{
+    static const char k_title[] = "\n## Requests without a CLI verb\n";
+    char cells[VT_REQ_CELLS + 1][VT_CELL_MAX];
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    const char *p = strstr(spec, k_title);
+    const char *end = NULL;
+    size_t i = 0;
+
+    if (p == NULL) {
+        report_add(r, "spec has no section", "## Requests without a CLI verb");
+        return;
+    }
+    p += strlen(k_title);
+    end = strstr(p, "\n## ");
+    end = end != NULL ? end : p + strlen(p);
+    while (p < end) {
+        const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t len = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
+
+        if (len > 0 && p[0] == '|' && strncmp(p, "| Request type |", 16) != 0 &&
+            strncmp(p, k_rule, sizeof(k_rule) - 1) != 0) {
+            if (split_cells(p, len, cells, VT_REQ_CELLS + 1) != VT_REQ_CELLS) {
+                report_add(r, "request row does not have 4 cells", cells[0]);
+            } else {
+                char members[VT_CELL_MAX];
+                char request[VT_CELL_MAX];
+                bool found = false;
+
+                for (i = 0; i < n; i++) {
+                    (void)snprintf(request, sizeof(request), "`%s`",
+                                   rows[i].request != NULL ? rows[i].request : "");
+                    if (rows[i].cli == NULL && strcmp(request, cells[0]) == 0) {
+                        found = true;
+                        seen->table[i] = true;
+                        format_members(&rows[i], members);
+                        check_cell(r, "members differ from the table", cells[1], members, cells[0]);
+                        check_cell(r, "plan differs from the table", cells[2], rows[i].plan,
+                                   cells[0]);
+                    }
+                }
+                if (!found) {
+                    report_add(r, "request row has no table row", cells[0]);
+                }
+            }
+        }
+        p += len + 1;
+    }
+}
+
+/* A table row with a CLI verb that the spec's Verbs table lacks, or a request with no CLI verb
+   that its section lacks. */
+static void check_unseen_table_rows(const Seen *seen, Report *r)
+{
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        if (!seen->table[i]) {
+            report_add(r, "table row has no spec row", rows[i].cli != NULL ? rows[i].cli : rows[i].request);
+        }
+    }
+}
+
 /* Every mismatch between src/cli.c and the `## Verbs` table of spec, one line
    each in out; returns their count. */
 static int verb_table_mismatches(const char *spec, char *out, size_t outlen)
@@ -236,7 +414,7 @@ static int verb_table_mismatches(const char *spec, char *out, size_t outlen)
         if (len > 0 && p[0] == '|' && strncmp(p, k_header, sizeof(k_header) - 1) != 0 &&
             strncmp(p, k_rule, sizeof(k_rule) - 1) != 0) {
             if (split_cells(p, len, cells, VT_CELLS + 1) != VT_CELLS) {
-                report_add(&r, "row does not have 7 cells", line);
+                report_add(&r, "row does not have 9 cells", line);
             } else {
                 check_row(cells, line, &seen, &r);
             }
@@ -255,6 +433,8 @@ static int verb_table_mismatches(const char *spec, char *out, size_t outlen)
             report_sub(&r, (CliSub)i);
         }
     }
+    check_requests_section(spec, &seen, &r);
+    check_unseen_table_rows(&seen, &r);
     return r.count;
 }
 
@@ -333,6 +513,27 @@ static void assert_mismatch(const char *spec, int want, const char *needle)
     ASSERT_STR_CONTAINS(out, needle);
 }
 
+/* With REMEMBER_PRINT_API_ROWS set, print each table row as `cli|request|members` (the cells the
+   spec's last two columns hold), to write them into specs/API-SURFACE.md. Otherwise a no-op. */
+TEST(api_table_rows_print_when_asked)
+{
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    size_t i = 0;
+
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+    if (getenv("REMEMBER_PRINT_API_ROWS") == NULL) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        char members[VT_CELL_MAX];
+
+        format_members(&rows[i], members);
+        (void)printf("%s|%s|%s\n", rows[i].cli != NULL ? rows[i].cli : "", rows[i].request != NULL ? rows[i].request : "-",
+                     rows[i].request != NULL ? members : "-");
+    }
+}
+
 TEST(cli_verbs_match_api_surface)
 {
     char out[VT_REPORT_MAX];
@@ -389,7 +590,7 @@ TEST(cli_verbs_dispatch_verb_without_row_fails)
 {
     char *spec = given_row_edit("tags", "`remember tags`", "`remember tagz`");
 
-    assert_mismatch(spec, 2, "dispatch verb has no plan main row: tags\n");
+    assert_mismatch(spec, 4, "dispatch verb has no plan main row: tags\n");
     free(spec);
 }
 
@@ -400,11 +601,11 @@ TEST(cli_verbs_main_row_without_dispatch_verb_fails)
     char *sub = given_row_edit("settings history", "`remember settings history`",
                                "`remember settings histories`");
 
-    assert_mismatch(verb, 1, "plan main row names a verb the dispatch table lacks: sync\n");
-    assert_mismatch(sub, 2,
+    assert_mismatch(verb, 2, "plan main row names a verb the dispatch table lacks: sync\n");
+    assert_mismatch(sub, 4,
                     "plan main row names a subcommand the CLI lacks: `remember settings "
                     "histories`\n");
-    assert_mismatch(sub, 2, "subcommand has no plan main row: settings history\n");
+    assert_mismatch(sub, 4, "subcommand has no plan main row: settings history\n");
     free(verb);
     free(sub);
 }
@@ -416,8 +617,8 @@ TEST(cli_verbs_subcommand_without_row_fails)
     char *conflict = given_row_edit("conflict accept", "`remember conflict accept`",
                                     "`remember conflict resolve`");
 
-    assert_mismatch(device, 1, "subcommand has no plan main row: device new\n");
-    assert_mismatch(conflict, 2, "subcommand has no plan main row: conflict accept\n");
+    assert_mismatch(device, 2, "subcommand has no plan main row: device new\n");
+    assert_mismatch(conflict, 4, "subcommand has no plan main row: conflict accept\n");
     free(device);
     free(conflict);
 }
@@ -434,12 +635,12 @@ TEST(cli_verbs_rights_must_match_the_engine)
     char *bad = given_row_edit("version", "| none | none |", "| none | write |");
     char *planned = given_row_edit("dispatch", "| read-write |", "| write |");
 
-    assert_mismatch(get, 1, "rights differ from the engine: `remember get`\n");
-    assert_mismatch(purge, 1, "rights differ from the engine: `remember purge`\n");
-    assert_mismatch(brain, 1, "rights differ from the engine: `remember brain list`\n");
-    assert_mismatch(set, 1, "rights differ from the engine: `remember settings set`\n");
-    assert_mismatch(bad, 2, "rights is not none, read or read-write: `remember version`\n");
-    assert_mismatch(planned, 1, "rights is not none, read or read-write: `remember dispatch`\n");
+    assert_mismatch(get, 2, "rights differ from the engine: `remember get`\n");
+    assert_mismatch(purge, 2, "rights differ from the engine: `remember purge`\n");
+    assert_mismatch(brain, 2, "rights differ from the engine: `remember brain list`\n");
+    assert_mismatch(set, 2, "rights differ from the engine: `remember settings set`\n");
+    assert_mismatch(bad, 3, "rights is not none, read or read-write: `remember version`\n");
+    assert_mismatch(planned, 2, "rights is not none, read or read-write: `remember dispatch`\n");
     free(get);
     free(purge);
     free(brain);
@@ -469,17 +670,17 @@ TEST(cli_verbs_malformed_rows_fail)
     char *three = given_row_edit("brain list", "`remember brain list`", "`remember brain list x`");
     char *nosection = spec_edit(given_spec(), "\n## Verbs\n", "\n## Verbz\n");
 
-    assert_mismatch(cells, 2, "row does not have 7 cells");
-    assert_mismatch(pipe, 2, "row does not have 7 cells");
-    assert_mismatch(span, 2, "row has no `remember ...` command");
-    assert_mismatch(word, 2, "row has no `remember ...` command");
-    assert_mismatch(cap, 2, "row has no `remember ...` command");
-    assert_mismatch(spaces, 2, "row has no `remember ...` command");
-    assert_mismatch(open, 2, "row has no `remember ...` command");
-    assert_mismatch(inner, 2, "row has no `remember ...` command");
-    assert_mismatch(five, 2, "row has no `remember ...` command");
-    assert_mismatch(loose, 2, "line names a verb but is not a table row");
-    assert_mismatch(three, 2, "plan main row has more than one subcommand");
+    assert_mismatch(cells, 3, "row does not have 9 cells");
+    assert_mismatch(pipe, 3, "row does not have 9 cells");
+    assert_mismatch(span, 3, "row has no `remember ...` command");
+    assert_mismatch(word, 3, "row has no `remember ...` command");
+    assert_mismatch(cap, 3, "row has no `remember ...` command");
+    assert_mismatch(spaces, 3, "row has no `remember ...` command");
+    assert_mismatch(open, 3, "row has no `remember ...` command");
+    assert_mismatch(inner, 3, "row has no `remember ...` command");
+    assert_mismatch(five, 3, "row has no `remember ...` command");
+    assert_mismatch(loose, 3, "line names a verb but is not a table row");
+    assert_mismatch(three, 4, "plan main row has more than one subcommand");
     assert_mismatch(nosection, 1, "spec has no section: ## Verbs");
     ASSERT_EQ_INT(verb_table_mismatches(NULL, out, sizeof(out)), 1);
     free(cells);
@@ -520,12 +721,179 @@ TEST(cli_verbs_planned_subcommand_does_not_cover_its_noun)
     spec = row_edit(spec, "brain list", "| main |", "| 26 |");
     spec = row_edit(spec, "brain prune", "| main |", "| 26 |");
     spec = row_edit(spec, "brain sweep", "| main |", "| 32 |");
-    assert_mismatch(spec, BRAIN_ROWS + 1, "dispatch verb has no plan main row: brain\n");
+    assert_mismatch(spec, 2 * BRAIN_ROWS + 1, "dispatch verb has no plan main row: brain\n");
     free(spec);
+}
+
+/* A spec cell that no longer says what the table says: the request type, the members, the REST
+   route, the MCP tool and the plan each fail on their own (X1-2 A). */
+TEST(cli_verbs_columns_must_match_the_table)
+{
+    char *request = given_row_edit("get", "| `memory.get` |", "| `memory.gett` |");
+    char *members = given_row_edit("get", "`id`, `key`, `bin[]` |", "`id`, `key` |");
+    char *rest = given_row_edit("list", "`GET /v1/memories` |", "`GET /v1/memorys` |");
+    char *mcp = given_row_edit("list", "`remember_list` |", "`remember_lst` |");
+    char *plan = given_row_edit("dispatch", "| 35 |", "| 36 |");
+    char *dash = given_row_edit("dispatch", "read-write | - | - | 35 | New top-level verb, approved in `decision:2026-11-18-dispatch-user-facing`. It drains the outbox of one brain, which no noun owns. | - | - |",
+                                "read-write | - | - | 35 | New top-level verb, approved in `decision:2026-11-18-dispatch-user-facing`. It drains the outbox of one brain, which no noun owns. | `dispatch` | `a` |");
+
+    assert_mismatch(request, 1, "request type differs from the table: get\n");
+    assert_mismatch(members, 1, "members differ from the table: get\n");
+    assert_mismatch(rest, 1, "REST route differs from the table: list\n");
+    assert_mismatch(mcp, 1, "MCP tool differs from the table: list\n");
+    assert_mismatch(plan, 1, "plan differs from the table: dispatch\n");
+    /* A verb the table gives no request must not have one in the spec, nor members. */
+    assert_mismatch(dash, 2, "request type differs from the table: dispatch\n");
+    assert_mismatch(dash, 2, "members differ from the table: dispatch\n");
+    free(request);
+    free(members);
+    free(rest);
+    free(mcp);
+    free(plan);
+    free(dash);
+}
+
+/* A spec row for a verb the table lacks. */
+TEST(cli_verbs_spec_row_without_a_table_row_fails)
+{
+    char *spec = given_row_edit("related", "`remember related`", "`remember relatedd`");
+
+    assert_mismatch(spec, 4, "spec row has no table row: relatedd\n");
+    assert_mismatch(spec, 4, "table row has no spec row: related\n");
+    free(spec);
+}
+
+/* The requests that have no CLI verb live in their own section. */
+TEST(cli_verbs_request_section_must_match_the_table)
+{
+    char *members = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |",
+                              "| `plugin.warm` | `plugin` | 36 |");
+    char *plan = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |",
+                           "| `plugin.warm` | `plugin`, `wait_ms` | 37 |");
+    char *name = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |",
+                           "| `plugin.warmup` | `plugin`, `wait_ms` | 36 |");
+    char *cells = spec_edit(given_spec(), "| `plugin.warm` | `plugin`, `wait_ms` | 36 |", "| `plugin.warm` | 36 |");
+    char *section = spec_edit(given_spec(), "\n## Requests without a CLI verb\n", "\n## Requests\n");
+
+    assert_mismatch(members, 1, "members differ from the table: `plugin.warm`\n");
+    assert_mismatch(plan, 1, "plan differs from the table: `plugin.warm`\n");
+    assert_mismatch(name, 2, "request row has no table row: `plugin.warmup`\n");
+    assert_mismatch(name, 2, "table row has no spec row: plugin.warm\n");
+    assert_mismatch(cells, 2, "request row does not have 4 cells: `plugin.warm`\n");
+    assert_mismatch(section, 2, "spec has no section: ## Requests without a CLI verb\n");
+    free(members);
+    free(plan);
+    free(name);
+    free(cells);
+    free(section);
+}
+
+/* A row that is on main dispatches to the verb its words name; a planned row dispatches to none. */
+TEST(cli_verbs_table_row_must_dispatch_to_its_own_verb)
+{
+    ApiRow good = {.cli = "conflict accept", .request = "conflict.accept", .members = NULL,
+                   .rights = "read-write", .rest = "-", .mcp = "-", .plan = "main",
+                   .command = CLI_CMD_CONFLICT, .sub = CLI_SUB_CONFLICT_ACCEPT};
+    ApiRow planned = {.cli = "dispatch", .request = NULL, .members = NULL, .rights = "read-write",
+                      .rest = "-", .mcp = "-", .plan = "35", .command = CLI_CMD_NONE,
+                      .sub = CLI_SUB_NONE};
+    ApiRow built_but_planned = planned;
+    ApiRow main_but_unbuilt = good;
+    ApiRow wrong_verb = good;
+    ApiRow wrong_sub = good;
+    ApiRow no_sub = good;
+    char out[VT_REPORT_MAX];
+    Report r = {.buf = out, .cap = sizeof(out), .len = 0, .count = 0, .pad_ = {0}};
+
+    out[0] = '\0';
+    built_but_planned.command = CLI_CMD_TAGS;
+    main_but_unbuilt.command = CLI_CMD_NONE;
+    wrong_verb.command = CLI_CMD_TAGS;
+    wrong_verb.sub = CLI_SUB_NONE;
+    wrong_sub.sub = CLI_SUB_SETTINGS_GET;
+    no_sub.sub = CLI_SUB_NONE;
+    check_table_verb(&good, "conflict accept", &r);
+    check_table_verb(&planned, "dispatch", &r);
+    ASSERT_EQ_INT(r.count, 0);
+    check_table_verb(&built_but_planned, "dispatch", &r);
+    ASSERT_EQ_INT(r.count, 1);
+    check_table_verb(&main_but_unbuilt, "conflict accept", &r);
+    ASSERT_EQ_INT(r.count, 2);
+    check_table_verb(&wrong_verb, "conflict accept", &r);
+    ASSERT_EQ_INT(r.count, 3);
+    check_table_verb(&wrong_sub, "conflict accept", &r);
+    ASSERT_EQ_INT(r.count, 4);
+    check_table_verb(&no_sub, "conflict accept", &r);
+    ASSERT_EQ_INT(r.count, 5);
+    ASSERT_STR_CONTAINS(out, "table row dispatches to another verb than its plan says: dispatch\n");
+}
+
+TEST(api_table_matches_cli_verbs_and_specs_api_surface)
+{
+    char out[VT_REPORT_MAX];
+    char *spec = given_spec();
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    size_t i = 0;
+
+    ASSERT_EQ_INT(verb_table_mismatches(spec, out, sizeof(out)), 0);
+    ASSERT_STREQ(out, "");
+    /* One row per request type, and a request finds its own row. */
+    for (i = 0; i < n; i++) {
+        if (rows[i].request != NULL) {
+            ASSERT_TRUE(api_row_for_request(rows[i].request) == &rows[i]);
+        }
+        ASSERT_EQ_INT(api_row_is_built(&rows[i]), strcmp(rows[i].plan, "main") == 0);
+    }
+    ASSERT_TRUE(api_row_for_request("memory.zap") == NULL);
+    free(spec);
+}
+
+/* X1-4 A as amended by decision:2026-11-18-surfaces-catalog-plus-rekey: REST and MCP carry only
+   the catalog verbs. Purge, a settings write and every plugin verb have neither. */
+TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface)
+{
+    static const char *const k_surfaced[] = {
+        "add",  "get",         "list",        "search",       "update",         "delete",
+        "link", "unlink",      "related",     "tags",         "conflicts",      "conflict accept",
+        "settings get", "settings list", "settings explain", "archive", "unarchive", "rekey"};
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    size_t i = 0;
+    size_t j = 0;
+    size_t surfaced = 0;
+
+    for (i = 0; i < n; i++) {
+        bool has = strcmp(rows[i].rest, "-") != 0 || strcmp(rows[i].mcp, "-") != 0;
+        bool listed = false;
+
+        for (j = 0; rows[i].cli != NULL && j < sizeof(k_surfaced) / sizeof(k_surfaced[0]); j++) {
+            listed = listed || strcmp(rows[i].cli, k_surfaced[j]) == 0;
+        }
+        ASSERT_EQ_INT(has, listed);
+        /* A route and a tool come together. */
+        ASSERT_EQ_INT(strcmp(rows[i].rest, "-") != 0, strcmp(rows[i].mcp, "-") != 0);
+        surfaced += has ? 1U : 0U;
+    }
+    ASSERT_EQ_INT(surfaced, sizeof(k_surfaced) / sizeof(k_surfaced[0]));
+    for (i = 0; i < n; i++) {
+        bool write = rows[i].cli != NULL && (strcmp(rows[i].cli, "purge") == 0 ||
+                                              strncmp(rows[i].cli, "plugin ", 7) == 0 ||
+                                              strcmp(rows[i].cli, "settings set") == 0 ||
+                                              strcmp(rows[i].cli, "settings reset") == 0 ||
+                                              strcmp(rows[i].cli, "settings import") == 0);
+        bool plugin_request = rows[i].request != NULL && strncmp(rows[i].request, "plugin.", 7) == 0;
+
+        if (write || plugin_request) {
+            ASSERT_STREQ(rows[i].rest, "-");
+            ASSERT_STREQ(rows[i].mcp, "-");
+        }
+    }
 }
 
 void register_cli_tests(void)
 {
+    RUN_TEST(api_table_rows_print_when_asked);
     RUN_TEST(cli_verbs_match_api_surface);
     RUN_TEST(cli_subcommand_table_lookup);
     RUN_TEST(cli_brain_class_follows_the_subcommand);
@@ -536,4 +904,10 @@ void register_cli_tests(void)
     RUN_TEST(cli_verbs_malformed_rows_fail);
     RUN_TEST(cli_verbs_rows_outside_the_verbs_section_are_ignored);
     RUN_TEST(cli_verbs_planned_subcommand_does_not_cover_its_noun);
+    RUN_TEST(cli_verbs_columns_must_match_the_table);
+    RUN_TEST(cli_verbs_spec_row_without_a_table_row_fails);
+    RUN_TEST(cli_verbs_request_section_must_match_the_table);
+    RUN_TEST(cli_verbs_table_row_must_dispatch_to_its_own_verb);
+    RUN_TEST(api_table_matches_cli_verbs_and_specs_api_surface);
+    RUN_TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface);
 }

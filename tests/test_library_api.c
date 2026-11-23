@@ -1,15 +1,20 @@
 #include "appio.h"
+#include "cli_env.h"
 #include "commands.h"
 #include "harness.h"
 #include "normalize.h"
 #include "register.h"
 #include "remember.h"
 #include "remember_api.h"
+#include "util.h"
 #include "test.h"
 
+#include <pthread.h>
 #include <sqlite3.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1614,6 +1619,483 @@ TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_version
                           "decide.\n");
 }
 
+/* ---- progress and cancel -------------------------------------------------------------------- */
+
+typedef struct {
+    int calls;
+    int cancel_at; /* the call that answers non-zero, from 1; 0: never */
+    uint64_t last_done;
+    uint64_t last_total;
+    char last_phase[16];
+} ProgressLog;
+
+static int progress_log(void *ctx, const char *phase, uint64_t done, uint64_t total)
+{
+    ProgressLog *log = (ProgressLog *)ctx;
+
+    log->calls++;
+    log->last_done = done;
+    log->last_total = total;
+    (void)snprintf(log->last_phase, sizeof(log->last_phase), "%s", phase);
+    return log->cancel_at != 0 && log->calls >= log->cancel_at ? 1 : 0;
+}
+
+TEST(call_progress_cancel_rolls_back)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    char *error_json = NULL;
+    char *reply = NULL;
+    char *count = NULL;
+    int rc = 0;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    /* A write whose commit the host cancels: the reply says so, and the brain holds nothing. */
+    reply = api_call_rc(h, REQ("memory.add", "{\"body\":\"never kept\",\"key\":\"k\"}"), &rc);
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add.result\",\"error\":"
+                        "{\"code\":\"cancelled\",\"message\":\"the call was cancelled before it finished.\","
+                        "\"fix\":\"Call again if you still want it to run.\",\"retryable\":false}}\n");
+    ASSERT_EQ_INT(rc, 1);
+    free(reply);
+    ASSERT_STREQ(log.last_phase, "commit");
+    ASSERT_EQ_INT(log.last_done, 1);
+    ASSERT_EQ_INT(log.last_total, 0);
+    count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM entries;");
+    ASSERT_STREQ(count != NULL ? count : "", "0");
+    free(count);
+    /* The next call is a new call: the host lets it commit. */
+    log.cancel_at = 0;
+    reply = call(h, REQ("memory.add", "{\"body\":\"kept\",\"key\":\"k\"}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add.result\",\"data\":");
+    free(reply);
+    count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM entries;");
+    ASSERT_STREQ(count != NULL ? count : "", "1");
+    free(count);
+    ASSERT_TRUE(log.calls > 1);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    log.cancel_at = 0;
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":20");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* ---- threads --------------------------------------------------------------------------------- */
+
+/* A call that waits inside its commit check until the test lets it go, so the test knows the
+   call is running. */
+typedef struct {
+    atomic_int entered;
+    atomic_int release;
+} Gate;
+
+static int progress_wait_on_gate(void *ctx, const char *phase, uint64_t done, uint64_t total)
+{
+    Gate *gate = (Gate *)ctx;
+    struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
+    int spins = 0;
+
+    (void)phase;
+    (void)done;
+    (void)total;
+    atomic_store(&gate->entered, 1);
+    while (atomic_load(&gate->release) == 0 && spins++ < 10000) {
+        (void)nanosleep(&nap, NULL);
+    }
+    return 0;
+}
+
+typedef struct {
+    RememberHandle *h;
+    const char *request;
+    char *reply;
+} CallJob;
+
+static void *call_in_thread(void *arg)
+{
+    CallJob *job = (CallJob *)arg;
+
+    job->reply = remember_call(job->h, job->request);
+    return NULL;
+}
+
+TEST(call_same_handle_two_threads_handle_busy)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    Gate gate;
+    char *error_json = NULL;
+    CallJob job;
+    pthread_t thread;
+    char *reply = NULL;
+    int rc = 0;
+    struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
+    int spins = 0;
+
+    atomic_init(&gate.entered, 0);
+    atomic_init(&gate.release, 0);
+    given_fixture(&f);
+    f.env.progress = progress_wait_on_gate;
+    f.env.callback_ctx = &gate;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    job.h = h;
+    job.request = REQ("memory.add", "{\"body\":\"slow one\"}");
+    job.reply = NULL;
+    ASSERT_EQ_INT(pthread_create(&thread, NULL, call_in_thread, &job), 0);
+    while (atomic_load(&gate.entered) == 0 && spins++ < 10000) {
+        (void)nanosleep(&nap, NULL);
+    }
+    ASSERT_EQ_INT(atomic_load(&gate.entered), 1);
+    /* The handle is in a call: another thread's call is refused, at once, and runs nothing. */
+    reply = api_call_rc(h, REQ("memory.add", "{\"body\":\"second\"}"), &rc);
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"unknown.result\",\"error\":"
+                        "{\"code\":\"handle_busy\",\"message\":\"this handle is already running another call.\","
+                        "\"fix\":\"Wait for that call to finish, or open a second handle.\",\"retryable\":true}}\n");
+    ASSERT_EQ_INT(rc, 1);
+    free(reply);
+    atomic_store(&gate.release, 1);
+    ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
+    ASSERT_STR_PREFIX(job.reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add.result\",\"data\":");
+    free(job.reply);
+    /* The call that was running ended, so the handle takes the next one. */
+    reply = call(h, REQ("memory.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"count\":1,\"total\":1,");
+    ASSERT_STR_CONTAINS(reply, "slow one");
+    ASSERT_STR_NOT_CONTAINS(reply, "second");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+enum { THREAD_WRITES = 25 };
+
+typedef struct {
+    RememberHandle *h;
+    const char *tag;
+    int ok;
+    int failed;
+} WriteJob;
+
+static void *write_in_thread(void *arg)
+{
+    WriteJob *job = (WriteJob *)arg;
+    int i = 0;
+
+    for (i = 0; i < THREAD_WRITES; i++) {
+        char request[256];
+        char *reply = NULL;
+
+        (void)snprintf(request, sizeof(request),
+                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add\",\"data\":"
+                       "{\"body\":\"%s write %d\",\"tags\":[\"%s\"]}}",
+                       job->tag, i, job->tag);
+        reply = remember_call(job->h, request);
+        if (reply != NULL && strstr(reply, "\"data\":{\"action\":\"created\"") != NULL) {
+            job->ok++;
+        } else {
+            job->failed++;
+        }
+        remember_free(reply);
+    }
+    return NULL;
+}
+
+TEST(two_handles_two_threads_both_succeed)
+{
+    Fixture f;
+    RememberHandle *a = NULL;
+    RememberHandle *b = NULL;
+    char *error_json = NULL;
+    WriteJob job_a = {.tag = "ta"};
+    WriteJob job_b = {.tag = "tb"};
+    pthread_t thread_a;
+    pthread_t thread_b;
+    char *count = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &a, &error_json), 0);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &b, &error_json), 0);
+    /* The brain and its data dir exist before the threads race to make them. */
+    free(call(a, REQ("memory.add", "{\"body\":\"seed\"}")));
+    job_a.h = a;
+    job_b.h = b;
+    ASSERT_EQ_INT(pthread_create(&thread_a, NULL, write_in_thread, &job_a), 0);
+    ASSERT_EQ_INT(pthread_create(&thread_b, NULL, write_in_thread, &job_b), 0);
+    ASSERT_EQ_INT(pthread_join(thread_a, NULL), 0);
+    ASSERT_EQ_INT(pthread_join(thread_b, NULL), 0);
+    ASSERT_EQ_INT(job_a.ok, THREAD_WRITES);
+    ASSERT_EQ_INT(job_b.ok, THREAD_WRITES);
+    ASSERT_EQ_INT(job_a.failed + job_b.failed, 0);
+    count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM entries;");
+    ASSERT_STREQ(count != NULL ? count : "", "51");
+    free(count);
+    reply = call(a, REQ("tag.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, "{\"name\":\"ta\",\"count\":25}");
+    ASSERT_STR_CONTAINS(reply, "{\"name\":\"tb\",\"count\":25}");
+    free(reply);
+    remember_close(a);
+    remember_close(b);
+    fixture_free(&f);
+}
+
+/* ---- callbacks and the process environment -------------------------------------------------- */
+
+static bool answer_yes(void *ctx, const char *kind, const char *name, const char *body)
+{
+    char *seen = (char *)ctx;
+
+    (void)snprintf(seen, 64, "%s|%s|%s", kind, name, body);
+    return true;
+}
+
+TEST(null_confirm_is_never_yes)
+{
+    RememberEnv env;
+    char seen[64] = "";
+
+    memset(&env, 0, sizeof(env));
+    /* No env, and an env with no callback, are no. */
+    ASSERT_FALSE(env_confirm(NULL, "plugin", "demo", "body"));
+    ASSERT_FALSE(env_confirm(&env, "plugin", "demo", "body"));
+    /* A callback that says yes is yes, and gets the host's context and the three words. */
+    env.confirm = answer_yes;
+    env.callback_ctx = seen;
+    ASSERT_TRUE(env_confirm(&env, "plugin", "demo", "body"));
+    ASSERT_STREQ(seen, "plugin|demo|body");
+}
+
+static void count_dispatch(void *ctx, const char *brain_path)
+{
+    (void)brain_path;
+    (*(int *)ctx)++;
+}
+
+TEST(dispatch_never_called)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    int dispatched = 0;
+
+    given_fixture(&f);
+    f.env.dispatch = count_dispatch;
+    f.env.callback_ctx = &dispatched;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"a write\"}")));
+    free(call(h, REQ("memory.delete", "{\"id\":1}")));
+    free(call(h, REQ("brain.sweep", "{}")));
+    ASSERT_EQ_INT(dispatched, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* Set a variable for the test, or unset it with NULL. */
+static void put_env(const char *name, const char *value)
+{
+    // NOLINTBEGIN(concurrency-mt-unsafe) single-threaded test process
+    if (value == NULL) {
+        ASSERT_EQ_INT(unsetenv(name), 0);
+    } else {
+        ASSERT_EQ_INT(setenv(name, value, 1), 0);
+    }
+    // NOLINTEND(concurrency-mt-unsafe)
+}
+
+/* The variables the engine's paths come from, saved and put back around a test that clears them. */
+static const char *const k_path_vars[] = {"HOME",          "XDG_DATA_HOME",   "XDG_RUNTIME_DIR",
+                                          "REMEMBER_DB",   "REMEMBER_USER_DB", "XDG_CONFIG_HOME"};
+enum { PATH_VARS = 6 };
+
+typedef struct {
+    char *value[PATH_VARS];
+} SavedVars;
+
+static SavedVars save_path_vars(void)
+{
+    SavedVars saved = {.value = {NULL}};
+    size_t i = 0;
+
+    for (i = 0; i < PATH_VARS; i++) {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+        const char *v = getenv(k_path_vars[i]);
+
+        saved.value[i] = v != NULL ? strdup(v) : NULL;
+    }
+    return saved;
+}
+
+static void restore_path_vars(SavedVars *saved)
+{
+    size_t i = 0;
+
+    for (i = 0; i < PATH_VARS; i++) {
+        put_env(k_path_vars[i], saved->value[i]);
+        free(saved->value[i]);
+    }
+}
+
+static void clear_path_vars(void)
+{
+    size_t i = 0;
+
+    for (i = 0; i < PATH_VARS; i++) {
+        put_env(k_path_vars[i], NULL);
+    }
+}
+
+TEST(engine_reads_no_home)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *reply = NULL;
+    SavedVars saved = save_path_vars();
+    char userdb[512];
+
+    given_fixture(&f);
+    clear_path_vars();
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"no home\",\"key\":\"nh\"}")));
+    reply = call(h, REQ("memory.get", "{\"key\":\"nh\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"no home\"");
+    free(reply);
+    /* Settings reach user.db, brains.json and the plugins dir through the env alone. */
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":9");
+    free(reply);
+    (void)snprintf(userdb, sizeof(userdb), "%s/user.db", f.data_dir);
+    ASSERT_EQ_INT(access(userdb, F_OK), 0);
+    reply = call(h, REQ("brain.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, f.brain);
+    free(reply);
+    remember_close(h);
+    restore_path_vars(&saved);
+    fixture_free(&f);
+}
+
+/* A variable of the CLI's environment: its name, and its value or NULL. */
+typedef struct {
+    const char *name;
+    const char *value;
+} Var;
+
+static void given_process(const Var *vars, size_t n)
+{
+    size_t i = 0;
+
+    clear_path_vars();
+    for (i = 0; i < n; i++) {
+        put_env(vars[i].name, vars[i].value);
+    }
+}
+
+TEST(cli_env_xdg_data_home)
+{
+    const Var vars[] = {{"HOME", "/home/me"}, {"XDG_DATA_HOME", "/data"}, {"XDG_RUNTIME_DIR", "/run/me"},
+                        {"REMEMBER_DB", "/dbs/x.db"}};
+    EngineEnv env;
+    char err[64];
+    SavedVars saved = save_path_vars();
+
+    given_process(vars, sizeof(vars) / sizeof(vars[0]));
+    ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), 0);
+    ASSERT_STREQ(env.pub.data_dir, "/data/remember");
+    ASSERT_STREQ(env.pub.user_db_path, "/data/remember/user.db");
+    ASSERT_STREQ(env.pub.plugins_dir, "/data/remember/plugins");
+    ASSERT_STREQ(env.pub.runtime_dir, "/run/me");
+    ASSERT_STREQ(env.home_dir, "/home/me");
+    ASSERT_STREQ(env.remember_db_env, "/dbs/x.db");
+    ASSERT_EQ_INT(env.pub.struct_size, sizeof(RememberEnv));
+    /* An empty XDG_DATA_HOME counts as unset, and REMEMBER_USER_DB moves user.db only. */
+    {
+        const Var empty[] = {{"HOME", "/home/me"}, {"XDG_DATA_HOME", ""}, {"REMEMBER_USER_DB", "/u/user.db"}};
+
+        given_process(empty, sizeof(empty) / sizeof(empty[0]));
+        ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), 0);
+        ASSERT_STREQ(env.pub.data_dir, "/home/me/.remember");
+        ASSERT_STREQ(env.pub.user_db_path, "/u/user.db");
+        ASSERT_STREQ(env.pub.plugins_dir, "/home/me/.remember/plugins");
+        ASSERT_TRUE(env.pub.runtime_dir == NULL);
+        ASSERT_TRUE(env.remember_db_env == NULL);
+    }
+    restore_path_vars(&saved);
+}
+
+TEST(cli_env_home_default)
+{
+    const Var vars[] = {{"HOME", "/home/me"}};
+    const Var none[] = {{"HOME", ""}};
+    EngineEnv env;
+    char err[64];
+    char path[128];
+    SavedVars saved = save_path_vars();
+
+    given_process(vars, 1U);
+    ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), 0);
+    ASSERT_STREQ(env.pub.data_dir, "/home/me/.remember");
+    ASSERT_STREQ(env.pub.user_db_path, "/home/me/.remember/user.db");
+    /* With neither HOME nor XDG_DATA_HOME there is no data dir, and the resolvers say why. */
+    given_process(none, 1U);
+    ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), 0);
+    ASSERT_TRUE(env.pub.data_dir == NULL && env.pub.user_db_path == NULL && env.home_dir == NULL);
+    ASSERT_EQ_INT(util_resolve_data_dir(&env, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "HOME is not set");
+    ASSERT_EQ_INT(util_resolve_user_db_path(&env, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "HOME is not set");
+    ASSERT_EQ_INT(util_resolve_db_path(&env, NULL, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "HOME is not set; pass --db PATH");
+    restore_path_vars(&saved);
+}
+
+TEST(cli_env_too_long_path_is_named_by_the_resolvers)
+{
+    static char huge[5000];
+    Var vars[] = {{"HOME", huge}};
+    EngineEnv env;
+    char err[64];
+    char path[128];
+    SavedVars saved = save_path_vars();
+
+    memset(huge, 'h', sizeof(huge) - 1U);
+    huge[0] = '/';
+    huge[sizeof(huge) - 1U] = '\0';
+    given_process(vars, 1U);
+    ASSERT_EQ_INT(cli_env_from_process(&env, err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path is too long");
+    ASSERT_EQ_INT(util_resolve_data_dir(&env, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path is too long");
+    ASSERT_EQ_INT(util_resolve_db_path(&env, NULL, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path is too long");
+    /* No env at all: nothing to resolve from. */
+    ASSERT_EQ_INT(util_resolve_data_dir(NULL, path, sizeof(path), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "HOME is not set");
+    restore_path_vars(&saved);
+}
+
 void register_library_api_tests(void)
 {
     RUN_TEST(open_null_env_fails_invalid_argument);
@@ -1654,4 +2136,14 @@ void register_library_api_tests(void)
     RUN_TEST(conflict_accept_incoming_is_the_version_this_device_did_not_write);
     RUN_TEST(keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions);
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
+    RUN_TEST(call_progress_cancel_rolls_back);
+    RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
+    RUN_TEST(call_same_handle_two_threads_handle_busy);
+    RUN_TEST(two_handles_two_threads_both_succeed);
+    RUN_TEST(null_confirm_is_never_yes);
+    RUN_TEST(dispatch_never_called);
+    RUN_TEST(engine_reads_no_home);
+    RUN_TEST(cli_env_xdg_data_home);
+    RUN_TEST(cli_env_home_default);
+    RUN_TEST(cli_env_too_long_path_is_named_by_the_resolvers);
 }

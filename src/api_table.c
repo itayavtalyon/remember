@@ -185,6 +185,15 @@ static const ApiMember k_setting_import[] = {
 static const ApiMember k_brain_sweep[] = {{.name = "all", .flag = "--all", .kind = API_BOOL},
                                           END_MEMBERS};
 
+/* What the approval stub of plan 29 reads; plans 33 and 34 give these requests the rest of their
+   options. */
+static const ApiMember k_plugin_add[] = {{.name = "dir", .flag = NULL, .kind = API_POS},
+                                         {.name = "dev", .flag = "--dev", .kind = API_BOOL},
+                                         END_MEMBERS};
+
+static const ApiMember k_plugin_named[] = {{.name = "name", .flag = NULL, .kind = API_POS},
+                                           END_MEMBERS};
+
 static const ApiMember k_enable[] = {{.name = "name", .flag = NULL, .kind = API_POS},
                                      {.name = "scope", .flag = "--scope", .kind = API_STR},
                                      END_MEMBERS};
@@ -269,9 +278,9 @@ static const ApiRow k_rows[] = {
     ROW("brain sweep", "brain.sweep", k_brain_sweep, "read-write", "-", "-", "main", CLI_CMD_BRAIN,
         CLI_SUB_BRAIN_SWEEP),
     ROW("dispatch", NULL, NULL, "read-write", "-", "-", "35", CLI_CMD_NONE, CLI_SUB_NONE),
-    ROW("plugin add", "plugin.add", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
+    ROW("plugin add", "plugin.add", k_plugin_add, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
-    ROW("plugin hook", "plugin.hook", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
+    ROW("plugin hook", "plugin.hook", k_plugin_named, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
     ROW("plugin list", "plugin.list", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
     ROW("plugin show", "plugin.show", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
@@ -281,7 +290,7 @@ static const ApiRow k_rows[] = {
         CLI_SUB_NONE),
     ROW("plugin disable", "plugin.disable", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
-    ROW("plugin trust", "plugin.trust", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
+    ROW("plugin trust", "plugin.trust", k_plugin_named, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),
     ROW("plugin remove", "plugin.remove", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
         CLI_SUB_NONE),

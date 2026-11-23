@@ -533,6 +533,19 @@ static void report_open_failure(const char *path, const StoreError *detail, cons
     }
 }
 
+/* The host's progress callback, asked before each write commits (plan 29): a non-zero answer
+   cancels, and every later commit of the call is refused too. */
+static int call_commit_check(void *ctx)
+{
+    AppCall *call = (AppCall *)ctx;
+
+    if (!call->cancelled) {
+        call->commits++;
+        call->cancelled = call->progress(call->progress_ctx, "commit", call->commits, 0U) != 0;
+    }
+    return call->cancelled ? 1 : 0;
+}
+
 /* Resolve path, optional sync-path warning, then open. Store stays path-pure. */
 static Store *open_store(const CliArgs *args, int *out_rc)
 {
@@ -561,6 +574,10 @@ static Store *open_store(const CliArgs *args, int *out_rc)
             NULL, 0U);
     }
     opts.no_create = args->globals.no_create;
+    if (app_call() != NULL && app_call()->progress != NULL) {
+        opts.commit_check = call_commit_check;
+        opts.commit_ctx = app_call();
+    }
     /* Repair and export never create a brain (decision:plan16-repair-no-create,
        decision:plan22-export-no-create). */
     if (args->command == CLI_CMD_REPAIR || args->command == CLI_CMD_EXPORT) {
