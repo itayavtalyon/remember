@@ -7,6 +7,7 @@
 #include "brain_note.h"
 #include "exit_codes.h"
 #include "import_read.h"
+#include "normalize.h"
 #include "output.h"
 #include "settings.h"
 #include "store.h"
@@ -569,12 +570,24 @@ int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersio
     /* Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
     static const char k_fix[] =
         "Keep \"incoming\" or \"both\" instead, or look at the versions in detail and decide.";
-    char *detail = versions_detail_json(versions);
-    char *message = fmt_alloc("remember can't tell which version of conflict %lld came from this "
-                              "device.",
-                              conflict_id);
-    int rc = REMEMBER_ERR;
+    char *detail = NULL;
+    char *message = NULL;
+    size_t i = 0;
 
+    /* updated_by and version_vector are written raw, so only the canonical compact forms pass,
+       as for an entry (decision:plan18c-validate-peer-fields): a hand-edited conflict row could
+       hold any JSON there. */
+    for (i = 0; i < versions->count; i++) {
+        if (!actor_json_is_canonical(versions->items[i].updated_by) ||
+            !vv_json_is_canonical(versions->items[i].version_vector)) {
+            err_msg(DIAG_INTERNAL, "failed to write output");
+            return REMEMBER_ERR;
+        }
+    }
+    detail = versions_detail_json(versions);
+    message = fmt_alloc("remember can't tell which version of conflict %lld came from this "
+                        "device.",
+                        conflict_id);
     if (detail == NULL || message == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
     } else {
@@ -583,7 +596,7 @@ int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersio
     }
     free(detail);
     free(message);
-    return rc;
+    return REMEMBER_ERR;
 }
 
 /* keep local by authorship found no one version from this device: say which versions there are. */

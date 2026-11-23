@@ -270,6 +270,40 @@ void diag_warnings_reset(void);
 /* Warnings written since the reset, plain and JSON. */
 size_t diag_warning_count(void);
 
+/* --json state for one remember_run, between diag_json_begin and diag_json_end.
+   Deliberately mutable; one call at a time (see diag_json_begin). */
+typedef struct {
+    FILE *warnings; /* comma-joined warning objects */
+    char *warnings_buf;
+    size_t warnings_len;
+    size_t nwarnings;
+    FILE *error; /* the first error object */
+    char *error_buf;
+    size_t error_len;
+    const char *command; /* names the usage fix; NULL before a command is known */
+    bool on;
+    bool has_error;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[6]; /* explicit tail padding (kept -Wpadded-clean) */
+} JsonNotices;
+
+/* All of this thread's diagnostics: the JSON buffers, the warning count and the unknown-field set.
+   diag_state_save moves them here and leaves the thread clean; diag_state_restore ends whatever
+   ran since and puts them back. A call a host callback makes on the thread of a running call runs
+   between the two (remember_api.c), so the running call keeps its own. */
+typedef struct {
+    JsonNotices json;
+    char **unknown_paths;
+    size_t unknown_npaths;
+    size_t warning_count;
+    bool unknown_stdin;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+} DiagSaved;
+
+void diag_state_save(DiagSaved *saved);
+void diag_state_restore(const DiagSaved *saved);
+
 /*
  * --json for one remember_run: from diag_json_begin to diag_json_end, errors
  * and warnings are buffered for the stdout envelope, and nothing goes to the

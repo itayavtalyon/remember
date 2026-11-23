@@ -194,3 +194,47 @@ Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the 
 **Gate runs.** `scripts/lint-all.sh` (llvm@22): LINT OK on 3fd7310. `./scripts/ci-linux.sh --ubuntu=24.04`: OK on 3fd7310 (clang-tidy 18, IWYU, scan-build, cppcheck 2.13, gcc -fanalyzer, ctest 9 of 9, LeakSanitizer). The Linux runs before it found real things macOS cannot: format 18 and cppcheck 2.13 findings, IWYU include moves (`remember.h` in `appio.h`, `sync_credential.h`, `cli_env.c`), and clang-tidy 18 analyzer paths in the test fixture (asserts do not stop a test, so the fixture now zero-initialises and returns early). Mac ctest and coverage on the head are in `.claude/REVIEW_REQUEST`.
 
 ## Review Notes
+
+Second opinion (Opus, 2026-11-23), on the coder's 03712fd. Every finding below has a test in `tests/test_library_api.c` (or the `api_boundaries` fixture) that was red before its fix.
+
+Auto-fixes:
+1. Critical, re-entrancy. A host callback (`progress`, `confirm`, `dispatch`, `token`) runs on the calling thread. A `remember_call` from it, on another handle, reset the thread-local streams, JSON buffers, call and env under the outer call: the outer reply came back `"data":}` and its data went to the host's stdout. `remember_open` and `remember_call` now save the engine's per-call state (`engine_save`: `app_state_save`, `diag_state_save`, the processes flag) and put it back after (`engine_restore`). `run_row` no longer saves the processes flag itself. Tests: `a_call_from_a_progress_callback_on_another_handle_leaves_both_replies_whole`, `a_call_from_a_progress_callback_on_its_own_handle_is_handle_busy_and_the_outer_call_ends` (the outer call keeps its `unknown_field` warning), `an_open_from_a_progress_callback_leaves_the_outer_reply_whole`.
+2. Critical, a process global. `g_import_origin` (`src/store_sqlite.c`) was a plain `static`: two handles importing on two threads could tag each other's conflicts. Now `_Thread_local`. `scripts/check-api-boundaries.sh` rule 4 fails on any mutable `static` (file or function scope) in `src/` that is not `_Thread_local`, test-only `REMEMBER_TEST_*` blocks and `src/test_*.c` aside; it flagged only this line on 03712fd. The fixture injects eight violations (an int, a pointer to const, a `char **` set to NULL, a function-scope static, one under `#ifdef REMEMBER_PROCESSES`, one in the `#else` of a test block, two whose names start with `const`) and four that must pass (`_Thread_local`, a `const char *const` table, a test block, a static function).
+3. `check_env` read `user_db_path`, `runtime_dir` and `plugins_dir` before it checked `struct_size`, so an older host's short struct was read past its end: `open_reads_nothing_past_a_short_struct_size` puts an 8-byte env against a `PROT_NONE` page (it crashed).
+4. `remember_open(..., NULL)` crashed on a failure: `open_takes_a_null_error_json`. NULL is now allowed (header and spec).
+5. Keep-local on an unclear conflict wrote a hand-edited `updated_by` or `version_vector` raw into the failure detail (member injection). The versions are checked canonical first and fail `internal`, as the entry writer does (`decision:plan18c-validate-peer-fields`): `keep_local_unclear_failure_never_writes_a_hand_edited_updated_by_raw`, `..._version_vector_raw`. The unit fixture's vector key `d` became a real device id.
+6. The duplicate-member check was O(n²) (50000 members, 11.6 s). `name_twice` sorts a copy and compares neighbours: `a_request_with_many_members_is_checked_in_n_log_n` (100000 members under 10 s).
+7. Docs: the header and `specs/LIBRARY-API.md` say `out` is required, `error_json` may be NULL, nothing past `struct_size` is read, nested calls (another handle works, the same one is `handle_busy`), and never close a handle mid-call. The spec's "`REMEMBER_HOOK_DEPTH` stays a CLI read" was false: the hook-loop guard reads six `REMEMBER_*` variables on handle writes too, now listed. Engineering notes: the new gate rule, and new per-call state joins `AppSaved` or `DiagSaved`.
+
+Dropped after a run: a settings import with two scopes cannot cancel half-way (the CLI refuses two scopes; `memory.import` writes brain settings only; every swept call commits once).
+
+Mutants (one clause each, build checked, `--only library_api`):
+- `remember_call` restore dropped: killed by `a_call_from_a_progress_callback_on_another_handle_leaves_both_replies_whole` and `capability_processes_decides_whether_a_matching_write_makes_an_outbox_row`.
+- `remember_open` restore dropped: killed by `an_open_from_a_progress_callback_leaves_the_outer_reply_whole`.
+- the processes flag not restored: killed by `capability_processes_decides_whether_a_matching_write_makes_an_outbox_row`.
+- `diag_state_restore` dropped: killed by `..._on_its_own_handle_is_handle_busy_and_the_outer_call_ends` (the outer warning is lost).
+- `app_state_restore` dropped: killed by `..._on_another_handle_leaves_both_replies_whole`.
+- the actor check dropped: killed by `keep_local_unclear_failure_never_writes_a_hand_edited_updated_by_raw`.
+- the vector check dropped: survived a first test whose vector did not parse (it failed earlier, for another reason); the test now edits a vector that parses (a space after each colon) and kills it.
+- `name_twice` from index 2, never set, and `n < 3`: each killed by `call_member_types_are_checked_and_null_is_absent`.
+- Rule 4 of the boundary check (`tests/test_api_boundaries.sh`): no `_Thread_local` skip, no const-tail skip, no function skip and no test-block skip each fail on this tree; `#else` kept as a test block and "file scope only" each let a fixture case through. "`const` anywhere in the text" survived the first fixture; two cases with a name that starts with `const` (`constant_n`, `*constp`) now kill it and its pointer twin.
+
+Grills (sent to Itay through the orchestrator, `plan-29-review-grills.md`): G1 relative file paths in request members resolve against the host's cwd (`decision:open-2026-11-23-plan29-relative-path-members`, copy `decision:open-2026-11-23-plan29-relative-path-member-copy` for Story Weaver); G2 carried from the coder, expired memories are purgeable though the answer says only the Trash.
+
+(S) Simplicity:
+1. Done: `run_row`'s own save and restore of the processes flag went (about 5 lines); `api_call_rc` restores it with the rest.
+2. Done: `named_before` (a nested loop per member) became `name_twice`, one sort per request.
+3. Declined: `call_stub`'s `strcmp` chain as a table saves about 3 lines, and plans 33 to 36 replace the stubs.
+4. Declined: one `EngineSaved` struct instead of `AppSaved` and `DiagSaved` would export appio's and diag's statics to `remember_api.c`.
+
+(A) Adversarial: struct_size order (fixed), NULL out-params (fixed for `error_json`; `out` documented required), nested and same-handle calls from each callback (fixed), close during a call (documented: undefined, like `fclose` on a stream in use), HOME and process globals (rule 4; the hook-loop variables documented), cwd (G1), 100000 members (fixed), hand-edited conflict rows (fixed), cancel at commit (each swept request commits once). TSan as the coder ran it was not rerun; the new tests are single-threaded.
+
+Grades:
+- Coder (Sonnet): 7/10. Strengths: a large, clean surface built to the decisions; byte parity with the CLI over 48 requests; a real boundary gate with its own fixture; 28 mutants with named kills; honest "surfaced, not fixed" list. Misses: the callback re-entrancy hole (two Criticals came from "per-call state is thread-local" being proved for threads only, not for one thread re-entered); one process global left after claiming all were thread-local; the struct_size read order; a pairwise check on hostile input.
+- Previous reviewer (coder's in-session deep review): 6/10. It ran TSan and the parity table but never called the API from its own callbacks, never put the env at a page edge, and took "every piece of per-call state is `_Thread_local`" from the notes without a grep for `static`.
+
+Pointers (folded into `standard:coding`, old body at `history:standard:coding:2026-11-23-29review`):
+- PROBES 4: a callback handed to a host can call back in; call each entry point from each callback, on the same object and another.
+- PROBES 1: NULL for every pointer the header lets be NULL.
+- TRUST BOUNDARIES 4: a size field that bounds a struct is checked before any field past the smallest size; guard-page test. Thousands of distinct elements, not only one repeated.
+- Covered, dropped: the raw-writer injection (TRUST BOUNDARIES 2), the global (now a gate rule).

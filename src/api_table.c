@@ -5,6 +5,7 @@
 #include "jsonread.h"
 #include "store.h"
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -571,32 +572,60 @@ static const ApiMember *find_row_member(const ApiRow *row, const char *name)
     return NULL;
 }
 
-/* A member of data that an earlier member already named. */
-static bool named_before(const JsonValue *data, size_t index)
+/* qsort over member names. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) qsort passes the two slots
+static int cmp_name(const void *left, const void *right)
 {
-    size_t earlier = 0;
+    return strcmp(*(const char *const *)left, *(const char *const *)right);
+}
 
-    for (; earlier < index; earlier++) {
-        if (strcmp(data->u.object.members[earlier].key, data->u.object.members[index].key) == 0) {
-            return true;
+/* Sets *twice to a name that two members of data share, or NULL. -1 when out of memory. Sorted, so
+   a request of N members costs N log N compares, not N^2 (plan 29 review: 100000 members took most
+   of a minute). */
+static int name_twice(const JsonValue *data, const char **twice)
+{
+    size_t n = data != NULL ? data->u.object.n : 0U;
+    const char **names = NULL;
+    size_t i = 0;
+
+    *twice = NULL;
+    if (n < 2U) {
+        return 0;
+    }
+    names = (const char **)malloc(n * sizeof(*names));
+    if (names == NULL) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        names[i] = data->u.object.members[i].key;
+    }
+    qsort((void *)names, n, sizeof(*names), cmp_name);
+    for (i = 1; i < n && *twice == NULL; i++) {
+        if (strcmp(names[i - 1U], names[i]) == 0) {
+            *twice = names[i];
         }
     }
-    return false;
+    free((void *)names);
+    return 0;
 }
 
 /* Each member of data, in the request's order. A member twice, or one no option has. */
 static int take_members(Builder *b, const ApiRow *row, const JsonValue *data)
 {
+    const char *twice = NULL;
     size_t i = 0;
 
+    if (name_twice(data, &twice) != 0) {
+        return -1;
+    }
+    if (twice != NULL) {
+        return fail(b, k_fix_member, fmt_alloc("the member \"%s\" is there twice.", twice));
+    }
     for (i = 0; data != NULL && i < data->u.object.n; i++) {
         const char *name = data->u.object.members[i].key;
         const JsonValue *v = data->u.object.members[i].value;
         const ApiMember *m = find_row_member(row, name);
 
-        if (named_before(data, i)) {
-            return fail(b, k_fix_member, fmt_alloc("the member \"%s\" is there twice.", name));
-        }
         if (m == NULL) {
             if (list_push(&b->unknown, name) != 0) {
                 return -1;

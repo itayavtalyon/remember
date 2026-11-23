@@ -9965,8 +9965,8 @@ static StoreStatus conflicts_select(sqlite3 *db, const char *ids_json, StoreConf
                                     size_t *out_count, StoreError *serr);
 
 /* Borrowed for the duration of store_import / store_import_doc (conflicts.origin). */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) one import at a time
-static const char *g_import_origin;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) one per thread
+static _Thread_local const char *g_import_origin;
 
 enum { IMPORT_SOURCE_V6 = 6 }; /* the first source schema with entries.id and actors */
 

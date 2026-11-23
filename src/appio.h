@@ -83,6 +83,29 @@ typedef struct {
     char pad_[2]; /* explicit tail padding (kept -Wpadded-clean) */
 } AppPresentation;
 
+/* All of this thread's pipeline state (the streams, the env, the call, the list page, the document
+   flag, the presentation). app_state_save moves it here and leaves the thread's defaults;
+   app_state_restore frees what ran since and puts it back. A call a host callback makes on the
+   thread of a running call runs between the two (remember_api.c), so the running call keeps its
+   own. */
+typedef struct {
+    FILE *out;
+    FILE *err;
+    const EngineEnv *env;
+    AppCall *call;
+    char *next_cursor;
+    long long progress_last_ms;
+    AppPresentation mode;
+    bool page_active;
+    bool document;
+    bool progress_seen;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[5]; /* explicit tail padding (kept -Wpadded-clean) */
+} AppSaved;
+
+void app_state_save(AppSaved *saved);
+void app_state_restore(const AppSaved *saved);
+
 /* Store the mode and restart the progress clock. */
 void app_set_presentation(AppPresentation presentation);
 

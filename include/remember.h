@@ -64,15 +64,19 @@ typedef struct RememberEnv {
 #endif
 
 /* Open a handle on the brain at brain_path. Returns 0 and sets *out, or returns 1, sets *out to
-   NULL and sets *error_json to a remember-message failure (free it with remember_free). */
+   NULL and sets *error_json to a remember-message failure (free it with remember_free). out must
+   not be NULL; error_json may be NULL when the caller does not want the failure. Nothing past
+   env->struct_size is read. */
 int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle **out,
                   char **error_json);
 
-/* Run one request (a remember-message, version 1). Returns the reply (free it with
-   remember_free); never NULL except when out of memory. */
+/* Run one request (a remember-message, version 1) on an open handle. Returns the reply (free
+   it with remember_free); never NULL except when out of memory. A callback may call
+   remember_call on another handle; on its own handle it gets handle_busy. */
 char *remember_call(RememberHandle *h, const char *request_json);
 
-/* Close the handle. NULL is allowed. */
+/* Close the handle. NULL is allowed. Never close a handle while a call on it is running, from
+   another thread or from one of its own callbacks. */
 void remember_close(RememberHandle *h);
 
 /* Free a string that remember_open or remember_call returned. NULL is allowed. */

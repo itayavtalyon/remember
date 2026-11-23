@@ -280,3 +280,40 @@ int app_prompt_line(FILE *in, const char *prompt, char *buf, size_t cap)
     buf[length - 1U] = '\0';
     return 0;
 }
+
+void app_state_save(AppSaved *saved)
+{
+    *saved = (AppSaved){.out = g_out,
+                        .err = g_err,
+                        .env = g_env,
+                        .call = g_call,
+                        .next_cursor = g_list_page.next_cursor,
+                        .progress_last_ms = g_state.progress_last_ms,
+                        .mode = g_state.mode,
+                        .page_active = g_list_page.active,
+                        .document = g_document,
+                        .progress_seen = g_state.progress_seen,
+                        .pad_ = {0}};
+    g_out = NULL;
+    g_err = NULL;
+    g_env = NULL;
+    g_call = NULL;
+    g_list_page = (ListPage){0};
+    g_document = false;
+    memset(&g_state, 0, sizeof(g_state));
+}
+
+void app_state_restore(const AppSaved *saved)
+{
+    app_clear_list_page();
+    g_out = saved->out;
+    g_err = saved->err;
+    g_env = saved->env;
+    g_call = saved->call;
+    g_list_page.next_cursor = saved->next_cursor;
+    g_list_page.active = saved->page_active;
+    g_document = saved->document;
+    g_state.mode = saved->mode;
+    g_state.progress_last_ms = saved->progress_last_ms;
+    g_state.progress_seen = saved->progress_seen;
+}

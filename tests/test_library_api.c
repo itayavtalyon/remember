@@ -1,9 +1,11 @@
 #include "appio.h"
 #include "cli_env.h"
 #include "commands.h"
+#include "commands_common.h"
 #include "diag.h"
 #include "events.h"
 #include "harness.h"
+#include "jsonread.h"
 #include "normalize.h"
 #include "register.h"
 #include "remember.h"
@@ -21,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1750,8 +1753,8 @@ TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_version
     static char id_a[] = "id-a";
     static char id_b[] = "id-b";
     static char id_c[] = "id-c";
-    static char vv_five[] = "{\"d\":5}";
-    static char vv_three[] = "{\"d\":3}";
+    static char vv_five[] = "{\"01a209bc-3b12-7ef3-930b-762605d88746\":5}";
+    static char vv_three[] = "{\"01a209bc-3b12-7ef3-930b-762605d88746\":3}";
     static char at[] = "2026-11-23T08:00:00.000Z";
     static char by[] = "{\"kind\":\"human\",\"id\":null}";
     StoreConflictVersion items[3] = {
@@ -1801,18 +1804,21 @@ TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_version
         ASSERT_EQ_INT(fclose(capture), 0);
     }
     diag_json_end();
-    ASSERT_STREQ(json,
-                 "\"error\":{\"code\":\"invalid_argument\",\"message\":\"remember can't tell "
-                 "which version of conflict 7 came from this device.\",\"fix\":\"Keep "
-                 "\\\"incoming\\\" or \\\"both\\\" instead, or look at the versions in detail "
-                 "and decide.\",\"retryable\":false,\"detail\":{\"versions\":[{\"id\":\"id-a\","
-                 "\"key\":\"id-a\",\"updated_at\":\"2026-11-23T08:00:00.000Z\",\"updated_by\":"
-                 "{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"d\":5},\"local\":true},"
-                 "{\"id\":\"id-b\",\"key\":\"id-b\",\"updated_at\":\"2026-11-23T08:00:00.000Z\","
-                 "\"updated_by\":{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"d\":5},"
-                 "\"local\":true},{\"id\":\"id-c\",\"key\":null,\"updated_at\":"
-                 "\"2026-11-23T08:00:00.000Z\",\"updated_by\":{\"kind\":\"human\",\"id\":null},"
-                 "\"version_vector\":{\"d\":3},\"local\":false}]}}");
+    ASSERT_STREQ(
+        json,
+        "\"error\":{\"code\":\"invalid_argument\",\"message\":\"remember can't tell "
+        "which version of conflict 7 came from this device.\",\"fix\":\"Keep "
+        "\\\"incoming\\\" or \\\"both\\\" instead, or look at the versions in detail "
+        "and decide.\",\"retryable\":false,\"detail\":{\"versions\":[{\"id\":\"id-a\","
+        "\"key\":\"id-a\",\"updated_at\":\"2026-11-23T08:00:00.000Z\",\"updated_by\":"
+        "{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"01a209bc-3b12-7ef3-930b-"
+        "762605d88746\":5},\"local\":true},"
+        "{\"id\":\"id-b\",\"key\":\"id-b\",\"updated_at\":\"2026-11-23T08:00:00.000Z\","
+        "\"updated_by\":{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"01a209bc-3b12-7ef3-"
+        "930b-762605d88746\":5},"
+        "\"local\":true},{\"id\":\"id-c\",\"key\":null,\"updated_at\":"
+        "\"2026-11-23T08:00:00.000Z\",\"updated_by\":{\"kind\":\"human\",\"id\":null},"
+        "\"version_vector\":{\"01a209bc-3b12-7ef3-930b-762605d88746\":3},\"local\":false}]}}");
 }
 
 /* ---- progress and cancel -------------------------------------------------------------------- */
@@ -2604,6 +2610,255 @@ TEST(call_member_types_are_checked_and_null_is_absent)
     fixture_free(&f);
 }
 
+/* ---- plan 29 second-opinion review: each exploit below failed before its fix -------------------
+ */
+
+/* A host callback that makes a call of its own, on the thread of the call that called it. */
+typedef struct {
+    RememberHandle *other;
+    const char *request;
+    char *reply;
+    RememberEnv env;
+} NestedCall;
+
+static int progress_calls_again(void *ctx, const char *phase, uint64_t done, uint64_t total)
+{
+    NestedCall *nested = (NestedCall *)ctx;
+
+    (void)phase;
+    (void)done;
+    (void)total;
+    if (nested->reply == NULL) {
+        nested->reply = remember_call(nested->other, nested->request);
+    }
+    return 0;
+}
+
+/* The outer reply was `"data":}` and its data went to the host's stdout: the inner call reset the
+   thread's streams and JSON buffers under the outer one. */
+TEST(a_call_from_a_progress_callback_on_another_handle_leaves_both_replies_whole)
+{
+    Fixture outer;
+    Fixture inner;
+    NestedCall nested = {.request = REQ("memory.add", "{\"body\":\"inner-body\"}")};
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&inner);
+    nested.other = given_handle(&inner);
+    given_fixture(&outer);
+    outer.env.progress = progress_calls_again;
+    outer.env.callback_ctx = &nested;
+    h = given_handle(&outer);
+    reply = call(h, REQ("memory.add", "{\"body\":\"outer-body\"}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add."
+                             "result\",\"data\":{\"action\":\"created\"");
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"outer-body\"");
+    ASSERT_STR_PREFIX(nested.reply != NULL ? nested.reply : "",
+                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add."
+                      "result\",\"data\":{\"action\":\"created\"");
+    ASSERT_STR_CONTAINS(nested.reply != NULL ? nested.reply : "", "\"body\":\"inner-body\"");
+    free(reply);
+    remember_free(nested.reply);
+    remember_close(h);
+    remember_close(nested.other);
+    fixture_free(&outer);
+    fixture_free(&inner);
+}
+
+static int progress_opens_again(void *ctx, const char *phase, uint64_t done, uint64_t total)
+{
+    NestedCall *nested = (NestedCall *)ctx;
+    RememberHandle *other = NULL;
+
+    (void)phase;
+    (void)done;
+    (void)total;
+    if (nested->reply == NULL &&
+        remember_open(&nested->env, "relative.db", &other, &nested->reply) == 0) {
+        remember_close(other);
+    }
+    return 0;
+}
+
+/* A failed open from a callback built its failure in the thread's buffers under the outer call. */
+TEST(an_open_from_a_progress_callback_leaves_the_outer_reply_whole)
+{
+    Fixture f;
+    NestedCall nested = {.request = NULL};
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    nested.env = f.env;
+    f.env.progress = progress_opens_again;
+    f.env.callback_ctx = &nested;
+    h = given_handle(&f);
+    reply = call(h, REQ("memory.add", "{\"body\":\"outer-body\",\"zz\":1}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add."
+                             "result\",\"data\":{\"action\":\"created\"");
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"outer-body\"");
+    ASSERT_STR_CONTAINS(reply, "\"warnings\":[{\"code\":\"unknown_field\"");
+    ASSERT_STR_PREFIX(nested.reply != NULL ? nested.reply : "",
+                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"brain.open."
+                      "result\",\"error\":{\"code\":\"invalid_argument\"");
+    free(reply);
+    remember_free(nested.reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(a_call_from_a_progress_callback_on_its_own_handle_is_handle_busy_and_the_outer_call_ends)
+{
+    Fixture f;
+    NestedCall nested = {.request = REQ("tag.list", "{}")};
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_calls_again;
+    f.env.callback_ctx = &nested;
+    h = given_handle(&f);
+    nested.other = h;
+    /* The outer call's warning is in the thread's JSON buffers when the inner call runs. */
+    reply = call(h, REQ("memory.add", "{\"body\":\"outer-body\",\"zz\":1}"));
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add."
+                             "result\",\"data\":{\"action\":\"created\"");
+    ASSERT_STR_CONTAINS(reply, "\"warnings\":[{\"code\":\"unknown_field\"");
+    ASSERT_STREQ(nested.reply != NULL ? nested.reply : "",
+                 "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list.result\","
+                 "\"error\":{\"code\":\"handle_busy\",\"message\":\"this handle is already running "
+                 "another call.\",\"fix\":\"Wait for that call to finish, or open a second "
+                 "handle.\",\"retryable\":true}}\n");
+    free(reply);
+    remember_free(nested.reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* A host built against a header whose env is 8 bytes long: open read data_dir and the other
+   pointers before it looked at struct_size. The 8 bytes end at a page nobody may read. */
+TEST(open_reads_nothing_past_a_short_struct_size)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    unsigned char *mem = (unsigned char *)mmap(NULL, (size_t)page * 2U, PROT_READ | PROT_WRITE,
+                                               MAP_PRIVATE | MAP_ANON, -1, 0);
+    RememberEnv *env = NULL;
+
+    ASSERT_TRUE(mem != MAP_FAILED);
+    if (mem == MAP_FAILED) {
+        return;
+    }
+    ASSERT_EQ_INT(mprotect(mem + page, (size_t)page, PROT_NONE), 0);
+    env = (RememberEnv *)(void *)(mem + page - 8);
+    env->struct_size = 8U;
+    assert_open_fails(env, "/tmp/remember-short-env.db", "the env's struct_size is too small.",
+                      "Set struct_size to sizeof(RememberEnv).");
+    ASSERT_EQ_INT(munmap(mem, (size_t)page * 2U), 0);
+}
+
+TEST(open_takes_a_null_error_json)
+{
+    RememberHandle *h = (RememberHandle *)&h;
+
+    ASSERT_EQ_INT(remember_open(NULL, "/tmp/remember-no-env.db", &h, NULL), 1);
+    ASSERT_TRUE(h == NULL);
+}
+
+/* A hand-edited conflict whose updated_by is a JSON string, not an actor object: the failure of
+   an unclear keep printed it raw, so the string's own quotes added members to the reply. Only the
+   canonical forms are written raw, as for an entry; any other is the entry writer's failure. */
+TEST(keep_local_unclear_failure_never_writes_a_hand_edited_updated_by_raw)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":2}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":2}");
+    free(harness_sqlite_query_line(
+        f.brain, "UPDATE conflicts SET local_json = json_set(local_json, '$.updated_by', "
+                 "'x\"},\"injected\":true,\"y\":{\"z\":\"') WHERE id = 1;"));
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"conflict."
+                        "accept.result\",\"error\":{\"code\":\"internal\",\"message\":\"failed "
+                        "to write output\",\"fix\":\"This is a bug in remember. Report it with the "
+                        "command you ran.\",\"retryable\":false}}\n");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The same for a hand-edited version_vector: one that still parses, with a space after each
+   colon, was written raw as the vector. */
+TEST(keep_local_unclear_failure_never_writes_a_hand_edited_version_vector_raw)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":2}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":2}");
+    free(harness_sqlite_query_line(
+        f.brain, "UPDATE conflicts SET incoming_json = json_set(incoming_json, '$.version_vector', "
+                 "replace(json_extract(incoming_json, '$.version_vector'), ':', ': ')) "
+                 "WHERE id = 1;"));
+    reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"conflict."
+                        "accept.result\",\"error\":{\"code\":\"internal\",\"message\":\"failed "
+                        "to write output\",\"fix\":\"This is a bug in remember. Report it with the "
+                        "command you ran.\",\"retryable\":false}}\n");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* One request with N members: each member was compared with every earlier one (N^2 / 2 string
+   compares), so 100000 members took most of a minute. The budget leaves room for a loaded
+   sanitizer build. */
+TEST(a_request_with_many_members_is_checked_in_n_log_n)
+{
+    enum { MEMBERS = 100000 };
+    Fixture f;
+    RememberHandle *h = NULL;
+    size_t cap = (size_t)MEMBERS * 16U + 256U;
+    char *request = (char *)malloc(cap);
+    size_t at = 0;
+    int i = 0;
+    struct timespec t0;
+    struct timespec t1;
+    char *reply = NULL;
+    double seconds = 0.0;
+
+    ASSERT_TRUE(request != NULL);
+    if (request == NULL) {
+        return;
+    }
+    given_fixture(&f);
+    h = given_handle(&f);
+    at = (size_t)snprintf(request, cap,
+                          "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\","
+                          "\"data\":{");
+    for (i = 0; i < MEMBERS; i++) {
+        at += (size_t)snprintf(request + at, cap - at, "%s\"m%d\":1", i > 0 ? "," : "", i);
+    }
+    (void)snprintf(request + at, cap - at, "}}");
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    reply = call(h, request);
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    seconds = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    ASSERT_STR_CONTAINS(reply, "\"data\":{\"count\":0,\"tags\":[]}");
+    ASSERT_TRUE(seconds < 10.0);
+    free(reply);
+    free(request);
+    remember_close(h);
+    fixture_free(&f);
+}
+
 void register_library_api_tests(void)
 {
     RUN_TEST(open_null_env_fails_invalid_argument);
@@ -2663,6 +2918,15 @@ void register_library_api_tests(void)
     RUN_TEST(cli_env_home_default);
     RUN_TEST(cli_env_too_long_path_is_named_by_the_resolvers);
     RUN_TEST(capability_processes_decides_whether_a_matching_write_makes_an_outbox_row);
+    RUN_TEST(a_call_from_a_progress_callback_on_another_handle_leaves_both_replies_whole);
+    RUN_TEST(
+        a_call_from_a_progress_callback_on_its_own_handle_is_handle_busy_and_the_outer_call_ends);
+    RUN_TEST(an_open_from_a_progress_callback_leaves_the_outer_reply_whole);
+    RUN_TEST(keep_local_unclear_failure_never_writes_a_hand_edited_updated_by_raw);
+    RUN_TEST(keep_local_unclear_failure_never_writes_a_hand_edited_version_vector_raw);
+    RUN_TEST(a_request_with_many_members_is_checked_in_n_log_n);
+    RUN_TEST(open_takes_a_null_error_json);
+    RUN_TEST(open_reads_nothing_past_a_short_struct_size);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-easily-swappable-parameters)

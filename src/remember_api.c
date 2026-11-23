@@ -75,9 +75,7 @@ static bool is_absolute(const char *path)
 /* NULL when env is fit to open; else the message, and *fix is its next step. */
 static const char *check_env(const RememberEnv *env, const char *brain_path, const char **fix)
 {
-    const char *const optional[] = {env != NULL ? env->user_db_path : NULL,
-                                    env != NULL ? env->runtime_dir : NULL,
-                                    env != NULL ? env->plugins_dir : NULL};
+    const char *optional[3] = {NULL, NULL, NULL};
     size_t i = 0U;
 
     *fix = k_open_fix_path;
@@ -85,10 +83,14 @@ static const char *check_env(const RememberEnv *env, const char *brain_path, con
         *fix = k_open_fix_env;
         return "remember_open got no env.";
     }
+    /* Nothing past struct_size is read before this: a host's shorter env ends there. */
     if (env->struct_size < ENV_MIN_SIZE) {
         *fix = k_open_fix_size;
         return "the env's struct_size is too small.";
     }
+    optional[0] = env->user_db_path;
+    optional[1] = env->runtime_dir;
+    optional[2] = env->plugins_dir;
     if (!is_absolute(env->data_dir)) {
         return "the env's data_dir is missing or is not an absolute path.";
     }
@@ -154,15 +156,38 @@ static int fail_open(char **error_json, const char *message, const char *fix)
     return 1;
 }
 
-int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle **out,
-                  char **error_json)
+/* A host callback may call remember_call or remember_open on the thread of a call that is
+   running (a progress callback that reads another brain). Each entry point moves the thread's
+   engine state aside and puts it back, so the running call finds what it left (plan 29 review). */
+typedef struct {
+    AppSaved app;
+    DiagSaved diag;
+    bool processes;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+} EngineSaved;
+
+static void engine_save(EngineSaved *saved)
+{
+    app_state_save(&saved->app);
+    diag_state_save(&saved->diag);
+    saved->processes = events_processes();
+}
+
+static void engine_restore(const EngineSaved *saved)
+{
+    events_set_processes(saved->processes);
+    diag_state_restore(&saved->diag);
+    app_state_restore(&saved->app);
+}
+
+static int open_handle(const RememberEnv *env, const char *brain_path, RememberHandle **out,
+                       char **error_json)
 {
     const char *fix = NULL;
     const char *why = check_env(env, brain_path, &fix);
     RememberHandle *h = NULL;
 
-    *out = NULL;
-    *error_json = NULL;
     if (why != NULL) {
         return fail_open(error_json, why, fix);
     }
@@ -181,6 +206,25 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
     }
     *out = h;
     return 0;
+}
+
+int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle **out,
+                  char **error_json)
+{
+    EngineSaved saved;
+    char *failure = NULL;
+    int rc = 0;
+
+    *out = NULL;
+    engine_save(&saved);
+    rc = open_handle(env, brain_path, out, &failure);
+    engine_restore(&saved);
+    if (error_json != NULL) {
+        *error_json = failure;
+    } else {
+        remember_free(failure);
+    }
+    return rc;
 }
 
 /* ---- remember_call ----------------------------------------------------------------------- */
@@ -334,15 +378,11 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     call.nunknown = build->nunknown;
     call.bin_mask = build->bin_mask;
     if (out != NULL && err != NULL) {
-        bool processes = events_processes();
-
+        /* api_call_rc puts the thread's env, call and processes flag back. */
         app_set_env(&h->env);
         app_set_call(&call);
         events_set_processes((h->env.pub.capabilities & REMEMBER_CAP_PROCESSES) != 0U);
         *r.rc = app_run_parsed(&args, out, err);
-        events_set_processes(processes);
-        app_set_call(NULL);
-        app_set_env(NULL);
     }
     if (out != NULL) {
         (void)fclose(out);
@@ -565,12 +605,15 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
     int rc = REMEMBER_ERR;
     char *reply = NULL;
     Replier r = {.req = &req, .rc = &rc};
+    EngineSaved saved;
 
+    engine_save(&saved);
     parse_request(&req, request_json);
     reply = req.message != NULL
                 ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
                 : dispatch_request(h, r);
     jsonread_free(req.root);
+    engine_restore(&saved);
     if (rc_out != NULL) {
         *rc_out = rc;
     }

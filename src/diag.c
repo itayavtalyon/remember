@@ -12,23 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* --json state for one remember_run, between diag_json_begin and diag_json_end.
-   Deliberately mutable; one call at a time (see diag_json_begin). */
-typedef struct {
-    FILE *warnings; /* comma-joined warning objects */
-    char *warnings_buf;
-    size_t warnings_len;
-    size_t nwarnings;
-    FILE *error; /* the first error object */
-    char *error_buf;
-    size_t error_len;
-    const char *command; /* names the usage fix; NULL before a command is known */
-    bool on;
-    bool has_error;
-    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[6]; /* explicit tail padding (kept -Wpadded-clean) */
-} JsonNotices;
-
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static _Thread_local JsonNotices g_json;
 
@@ -470,6 +453,32 @@ static void unknown_fields_reset(void)
     g_unknown_paths = NULL;
     g_unknown_npaths = 0U;
     g_unknown_stdin = false;
+}
+
+void diag_state_save(DiagSaved *saved)
+{
+    *saved = (DiagSaved){.json = g_json,
+                         .unknown_paths = g_unknown_paths,
+                         .unknown_npaths = g_unknown_npaths,
+                         .warning_count = g_warning_count,
+                         .unknown_stdin = g_unknown_stdin,
+                         .pad_ = {0}};
+    g_json = (JsonNotices){0};
+    g_unknown_paths = NULL;
+    g_unknown_npaths = 0U;
+    g_warning_count = 0U;
+    g_unknown_stdin = false;
+}
+
+void diag_state_restore(const DiagSaved *saved)
+{
+    diag_json_end();
+    unknown_fields_reset();
+    g_json = saved->json;
+    g_unknown_paths = saved->unknown_paths;
+    g_unknown_npaths = saved->unknown_npaths;
+    g_warning_count = saved->warning_count;
+    g_unknown_stdin = saved->unknown_stdin;
 }
 
 static bool unknown_field_seen(const char *path)
