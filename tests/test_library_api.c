@@ -1,6 +1,7 @@
 #include "appio.h"
 #include "cli_env.h"
 #include "commands.h"
+#include "diag.h"
 #include "events.h"
 #include "harness.h"
 #include "normalize.h"
@@ -1724,27 +1725,38 @@ TEST(keep_both_after_a_failed_keep_local_still_resolves_the_conflict)
    reachable until plan 45 stores more. */
 TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions)
 {
-    StoreConflictVersion items[3];
+    static char id_a[] = "id-a";
+    static char id_b[] = "id-b";
+    static char id_c[] = "id-c";
+    static char vv_five[] = "{\"d\":5}";
+    static char vv_three[] = "{\"d\":3}";
+    static char at[] = "2026-11-23T08:00:00.000Z";
+    static char by[] = "{\"kind\":\"human\",\"id\":null}";
+    StoreConflictVersion items[3] = {
+        {.id = id_a,
+         .key = id_a,
+         .updated_at = at,
+         .updated_by = by,
+         .version_vector = vv_five,
+         .local = true},
+        {.id = id_b,
+         .key = id_b,
+         .updated_at = at,
+         .updated_by = by,
+         .version_vector = vv_five,
+         .local = true},
+        {.id = id_c,
+         .key = NULL,
+         .updated_at = at,
+         .updated_by = by,
+         .version_vector = vv_three,
+         .local = false},
+    };
     StoreConflictVersions v = {.items = items, .count = 3U, .local = 2U};
-    static char k_ids[3][8] = {"id-a", "id-b", "id-c"};
-    static char k_vv[3][16] = {"{\"d\":5}", "{\"d\":5}", "{\"d\":3}"};
-    static char k_at[] = "2026-11-23T08:00:00.000Z";
-    static char k_by[] = "{\"kind\":\"human\",\"id\":null}";
-    char out_buf[4096];
-    FILE *capture = NULL;
-    size_t i = 0;
+    char plain[512] = "";
+    char json[2048] = "";
+    FILE *capture = fmemopen(plain, sizeof(plain), "w");
 
-    memset(items, 0, sizeof(items));
-    for (i = 0; i < 3U; i++) {
-        items[i].id = k_ids[i];
-        items[i].key = i == 2U ? NULL : k_ids[i];
-        items[i].updated_at = k_at;
-        items[i].updated_by = k_by;
-        items[i].version_vector = k_vv[i];
-        items[i].local = i < 2U;
-    }
-    memset(out_buf, 0, sizeof(out_buf));
-    capture = fmemopen(out_buf, sizeof(out_buf), "w");
     ASSERT_TRUE(capture != NULL);
     if (capture == NULL) {
         return;
@@ -1753,10 +1765,32 @@ TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_version
     ASSERT_EQ_INT(cmd_conflict_report_unclear(7, &v), 1);
     app_set_streams((AppStreams){.out = NULL, .err = NULL});
     ASSERT_EQ_INT(fclose(capture), 0);
-    ASSERT_STREQ(out_buf,
+    ASSERT_STREQ(plain,
                  "remember: remember can't tell which version of conflict 7 came from this device. "
                  "Keep \"incoming\" or \"both\" instead, or look at the versions in detail and "
                  "decide.\n");
+    /* The same failure in a reply: every version is in detail.versions, with its own local flag. */
+    ASSERT_EQ_INT(diag_json_begin("conflict"), 0);
+    ASSERT_EQ_INT(cmd_conflict_report_unclear(7, &v), 1);
+    capture = fmemopen(json, sizeof(json), "w");
+    ASSERT_TRUE(capture != NULL);
+    if (capture != NULL) {
+        ASSERT_EQ_INT(diag_json_write_error(capture), 0);
+        ASSERT_EQ_INT(fclose(capture), 0);
+    }
+    diag_json_end();
+    ASSERT_STREQ(json,
+                 "\"error\":{\"code\":\"invalid_argument\",\"message\":\"remember can't tell "
+                 "which version of conflict 7 came from this device.\",\"fix\":\"Keep "
+                 "\\\"incoming\\\" or \\\"both\\\" instead, or look at the versions in detail "
+                 "and decide.\",\"retryable\":false,\"detail\":{\"versions\":[{\"id\":\"id-a\","
+                 "\"key\":\"id-a\",\"updated_at\":\"2026-11-23T08:00:00.000Z\",\"updated_by\":"
+                 "{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"d\":5},\"local\":true},"
+                 "{\"id\":\"id-b\",\"key\":\"id-b\",\"updated_at\":\"2026-11-23T08:00:00.000Z\","
+                 "\"updated_by\":{\"kind\":\"human\",\"id\":null},\"version_vector\":{\"d\":5},"
+                 "\"local\":true},{\"id\":\"id-c\",\"key\":null,\"updated_at\":"
+                 "\"2026-11-23T08:00:00.000Z\",\"updated_by\":{\"kind\":\"human\",\"id\":null},"
+                 "\"version_vector\":{\"d\":3},\"local\":false}]}}");
 }
 
 /* ---- progress and cancel -------------------------------------------------------------------- */
