@@ -1896,6 +1896,73 @@ TEST(call_same_handle_two_threads_handle_busy)
     fixture_free(&f);
 }
 
+/* Two handles, two threads, one call stopped half way: each call keeps its own warnings, its own
+   request_id, its own env and its own progress callback. State shared between threads (the
+   diagnostics buffers, the env, the call, the streams) fails this. Handle a stops before the
+   commit of a setting in user.db, which leaves the brain free for b. */
+TEST(two_handles_keep_their_own_state_across_interleaved_calls)
+{
+    Fixture f;
+    RememberHandle *a = NULL;
+    RememberHandle *b = NULL;
+    RememberEnv env_b;
+    Gate gate;
+    char *error_json = NULL;
+    CallJob job;
+    pthread_t thread;
+    char *reply = NULL;
+    struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
+    int spins = 0;
+
+    atomic_init(&gate.entered, 0);
+    atomic_init(&gate.release, 0);
+    given_fixture(&f);
+    env_b = f.env;
+    f.env.progress = progress_wait_on_gate;
+    f.env.callback_ctx = &gate;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &a, &error_json), 0);
+    ASSERT_EQ_INT(remember_open(&env_b, f.brain, &b, &error_json), 0);
+    free(call(b, REQ("memory.add", "{\"body\":\"first\",\"key\":\"k\"}")));
+    job.h = a;
+    job.request = "{\"format\":\"remember-message\",\"version\":1,\"type\":\"setting.set\","
+                  "\"request_id\":\"req-a\",\"data\":{\"key\":\"remember.search.max_results\","
+                  "\"value\":9,\"aaa\":1}}";
+    job.reply = NULL;
+    ASSERT_EQ_INT(pthread_create(&thread, NULL, call_in_thread, &job), 0);
+    while (atomic_load(&gate.entered) == 0 && spins++ < 10000) {
+        (void)nanosleep(&nap, NULL);
+    }
+    ASSERT_EQ_INT(atomic_load(&gate.entered), 1);
+    /* While a is stopped before its commit, b runs whole calls: a failure, and a write with a
+       warning of its own. */
+    reply =
+        remember_call(b, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.get\","
+                         "\"request_id\":\"req-b1\",\"data\":{\"key\":\"missing\"}}");
+    ASSERT_STR_CONTAINS(reply, "\"type\":\"memory.get.result\",\"request_id\":\"req-b1\",\"error\":"
+                               "{\"code\":\"not_found\"");
+    remember_free(reply);
+    reply =
+        remember_call(b, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add\","
+                         "\"request_id\":\"req-b2\",\"data\":{\"body\":\"from b\",\"bbb\":2}}");
+    ASSERT_STR_CONTAINS(reply, "\"request_id\":\"req-b2\",\"data\":{\"action\":\"created\"");
+    ASSERT_STR_CONTAINS(reply, "\"detail\":{\"field\":\"bbb\"}");
+    ASSERT_STR_NOT_CONTAINS(reply, "aaa");
+    remember_free(reply);
+    atomic_store(&gate.release, 1);
+    ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
+    ASSERT_STR_PREFIX(job.reply,
+                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"setting.set."
+                      "result\",\"request_id\":\"req-a\",\"data\":{\"setting\":{");
+    ASSERT_STR_CONTAINS(job.reply, "\"warnings\":[{\"code\":\"unknown_field\"");
+    ASSERT_STR_CONTAINS(job.reply, "\"detail\":{\"field\":\"aaa\"}");
+    ASSERT_STR_NOT_CONTAINS(job.reply, "bbb");
+    ASSERT_STR_NOT_CONTAINS(job.reply, "not_found");
+    free(job.reply);
+    remember_close(a);
+    remember_close(b);
+    fixture_free(&f);
+}
+
 enum { THREAD_WRITES = 25 };
 
 typedef struct {
@@ -2271,7 +2338,7 @@ TEST(list_over_several_bins_pages_with_a_cursor)
     Fixture f;
     RememberHandle *h = NULL;
     char *reply = NULL;
-    char *at = NULL;
+    const char *at = NULL;
     char cursor[512];
     char request[768];
     size_t n = 0;
@@ -2284,10 +2351,10 @@ TEST(list_over_several_bins_pages_with_a_cursor)
     ASSERT_STR_CONTAINS(reply, "\"has_more\":true");
     at = strstr(reply, "\"next_cursor\":\"");
     ASSERT_TRUE(at != NULL);
-    at += strlen("\"next_cursor\":\"");
+    at = at != NULL ? at + strlen("\"next_cursor\":\"") : "";
     n = strcspn(at, "\"");
     ASSERT_TRUE(n < sizeof(cursor));
-    (void)snprintf(cursor, sizeof(cursor), "%.*s", (int)n, at);
+    (void)snprintf(cursor, sizeof(cursor), "%.*s", (int)(n < sizeof(cursor) ? n : 0U), at);
     free(reply);
     (void)snprintf(request, sizeof(request), REQ("memory.list", "{\"cursor\":\"%s\"}"), cursor);
     reply = call(h, request);
@@ -2401,6 +2468,7 @@ void register_library_api_tests(void)
     RUN_TEST(call_member_types_are_checked_and_null_is_absent);
     RUN_TEST(call_same_handle_two_threads_handle_busy);
     RUN_TEST(two_handles_two_threads_both_succeed);
+    RUN_TEST(two_handles_keep_their_own_state_across_interleaved_calls);
     RUN_TEST(null_confirm_is_never_yes);
     RUN_TEST(dispatch_never_called);
     RUN_TEST(engine_reads_no_home);
