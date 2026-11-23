@@ -543,7 +543,10 @@ static int call_commit_check(void *ctx)
         call->commits++;
         call->cancelled = call->progress(call->progress_ctx, "commit", call->commits, 0U) != 0;
     }
-    return call->cancelled ? 1 : 0;
+    if (call->cancelled) {
+        return 1;
+    }
+    return 0;
 }
 
 /* Resolve path, optional sync-path warning, then open. Store stays path-pure. */
@@ -1237,25 +1240,31 @@ static void warn_unknown_members(const AppCall *call)
     }
 }
 
-/* A failure envelope for a call that never became a command: report() writes the one error, then
-   the envelope around it. NULL when out of memory. */
-static char *failure_envelope(const char *noun_verb, void (*report)(const void *), const void *ctx)
+/* One envelope for a handle call that never became a command, or that answers without one:
+   report() runs inside the JSON buffers (it writes the one error, or the warnings), then the
+   envelope goes round it. data is the JSON text of the data object when failed is false. NULL when
+   out of memory. */
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+static char *envelope_of(const char *noun_verb, bool failed, const char *data,
+                         void (*report)(const void *), const void *ctx)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     char *buf = NULL;
     size_t len = 0U;
     FILE *fp = open_memstream(&buf, &len);
-    bool ok = fp != NULL && diag_json_begin(NULL) == 0;
+    bool written = false;
 
     diag_warnings_reset();
-    if (ok) {
+    if (fp != NULL && diag_json_begin(NULL) == 0) {
         report(ctx);
-        ok = write_envelope(fp, noun_verb, true, NULL, 0U, false, NULL) == 0;
+        written = write_envelope(fp, noun_verb, failed, data, data != NULL ? strlen(data) : 0U,
+                                 false, NULL) == 0;
     }
     diag_json_end();
-    if (fp != NULL) {
-        ok = fclose(fp) == 0 && ok;
+    if (fp != NULL && fclose(fp) != 0) {
+        written = false;
     }
-    if (!ok) {
+    if (!written) {
         free(buf);
         return NULL;
     }
@@ -1282,34 +1291,19 @@ char *app_failure_reply(const char *noun_verb, DiagCode code, const char *messag
 {
     PlainFailure f = {.message = message, .fix = fix, .code = code, .pad_ = {0}};
 
-    return failure_envelope(noun_verb, report_plain_failure, &f);
+    return envelope_of(noun_verb, true, NULL, report_plain_failure, &f);
 }
 
-/* The envelope of a handle call that answers without a command: data is the JSON text of the
-   data object, and the call's own warnings (unknown members) go in. NULL when out of memory. */
+static void report_unknown_members(const void *ctx)
+{
+    warn_unknown_members((const AppCall *)ctx);
+}
+
 /* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
  * handle API */
 char *app_data_reply(const char *noun_verb, const char *data, const AppCall *call)
 {
-    char *buf = NULL;
-    size_t len = 0U;
-    FILE *fp = open_memstream(&buf, &len);
-    bool ok = fp != NULL && diag_json_begin(NULL) == 0;
-
-    diag_warnings_reset();
-    if (ok) {
-        warn_unknown_members(call);
-        ok = write_envelope(fp, noun_verb, false, data, strlen(data), false, NULL) == 0;
-    }
-    diag_json_end();
-    if (fp != NULL) {
-        ok = fclose(fp) == 0 && ok;
-    }
-    if (!ok) {
-        free(buf);
-        return NULL;
-    }
-    return buf;
+    return envelope_of(noun_verb, false, data, report_unknown_members, call);
 }
 
 typedef struct {
@@ -1341,7 +1335,7 @@ int app_probe_brain(const char *path, int busy_timeout_ms, char **failure)
         store_close(s);
         return 0;
     }
-    *failure = failure_envelope("brain.open", report_open_failure_ctx, &f);
+    *failure = envelope_of("brain.open", true, NULL, report_open_failure_ctx, &f);
     return 1;
 }
 

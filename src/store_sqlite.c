@@ -65,6 +65,7 @@ struct Store {
 };
 
 /* sqlite3_commit_hook: a non-zero return turns the COMMIT into a rollback. */
+// cppcheck-suppress constParameterCallback ; sqlite3_commit_hook wants the void * callback
 static int commit_hook(void *arg)
 {
     const Store *s = (const Store *)arg;
@@ -5493,52 +5494,60 @@ static int list_append_tag_exists(char *sql, size_t sql_cap, size_t *pos, int *n
  * Append shared list/search filter ANDs (source, key, tag EXISTS) at *pos / *nbinds.
  * Tags are AND'd via EXISTS subqueries (one per tag). Returns -1 if truncated.
  */
+/* The clause of one set of bins (ListQuery.bin_mask), with ph the placeholder number of now.
+   Live and Expired together are every row that is not deleted, and all three are every row:
+   neither reads the clock. Returns snprintf's count; *needs_now says the clause reads ?ph. */
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+static int bin_clause(unsigned mask, int ph, char *sql, size_t cap, bool *needs_now)
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    *needs_now = true;
+    switch (mask) {
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_EXPIRED) |
+        STORE_BIN_BIT(STORE_BIN_DELETED):
+        *needs_now = false;
+        return snprintf(sql, cap, "%s", "");
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_EXPIRED):
+        *needs_now = false;
+        return snprintf(sql, cap, " AND e.deleted_at IS NULL");
+    case STORE_BIN_BIT(STORE_BIN_DELETED):
+        *needs_now = false;
+        return snprintf(sql, cap, " AND e.deleted_at IS NOT NULL");
+    case STORE_BIN_BIT(STORE_BIN_EXPIRED):
+        return snprintf(
+            sql, cap,
+            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d", ph);
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_DELETED):
+        return snprintf(
+            sql, cap,
+            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)", ph);
+    case STORE_BIN_BIT(STORE_BIN_EXPIRED) | STORE_BIN_BIT(STORE_BIN_DELETED):
+        return snprintf(sql, cap, " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)", ph);
+    default:
+        return snprintf(
+            sql, cap, " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
+            ph);
+    }
+}
+
+/* Append the bin AND: the bins of q (one, or the several a request named), reading now once.
+   Returns -1 if truncated, or when a clause needs now and there is none. */
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
                            const char **bind_text, size_t bind_cap, const ListQuery *q,
                            const char *now)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    unsigned live = 1U << STORE_BIN_LIVE;
-    unsigned expired = 1U << STORE_BIN_EXPIRED;
-    unsigned deleted = 1U << STORE_BIN_DELETED;
-    unsigned mask = q->bin_mask != 0U ? q->bin_mask : 1U << (unsigned)q->bin;
-    int n = 0;
+    unsigned mask = q->bin_mask != 0U ? q->bin_mask : STORE_BIN_BIT(q->bin);
+    bool needs_now = false;
+    int n = bin_clause(mask, *nbinds + 1, sql + *pos, sql_cap - *pos, &needs_now);
 
-    /* Live and Expired together are every row that is not deleted, and all three bins are every
-       row: neither reads the clock. */
-    if (mask == (live | expired | deleted)) {
-        return 0;
-    }
-    if (mask == (live | expired)) {
-        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NULL");
-    } else if (mask == deleted) {
-        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NOT NULL");
-    } else if (now == NULL || (size_t)*nbinds >= bind_cap) {
-        return -1;
-    } else if (mask == expired) {
-        n = snprintf(
-            sql + *pos, sql_cap - *pos,
-            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
-            *nbinds + 1);
-    } else if (mask == (live | deleted)) {
-        n = snprintf(
-            sql + *pos, sql_cap - *pos,
-            " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?%d)",
-            *nbinds + 1);
-    } else if (mask == (expired | deleted)) {
-        n = snprintf(sql + *pos, sql_cap - *pos,
-                     " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?%d)", *nbinds + 1);
-    } else {
-        n = snprintf(sql + *pos, sql_cap - *pos,
-                     " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
-                     *nbinds + 1);
-    }
-    if (n < 0 || (size_t)n >= sql_cap - *pos) {
+    if (n < 0 || (size_t)n >= sql_cap - *pos ||
+        (needs_now && (now == NULL || (size_t)*nbinds >= bind_cap))) {
         return -1;
     }
     *pos += (size_t)n;
-    if (mask != deleted && mask != (live | expired)) {
+    if (needs_now) {
         bind_text[(*nbinds)++] = now;
     }
     return 0;
@@ -11860,7 +11869,9 @@ void store_versions_from_device(const unsigned long long *counters, size_t n, bo
     for (i = 0; i < n; i++) {
         out_local[i] = false;
         for (j = 0; j < n; j++) {
-            out_local[i] = out_local[i] || (j != i && counters[i] > counters[j]);
+            if (j != i && counters[i] > counters[j]) {
+                out_local[i] = true;
+            }
         }
     }
 }
@@ -11913,11 +11924,59 @@ static StoreStatus accept_resolve_authored(Store *s, const SnapshotFields *local
     }
     if (*keep == STORE_KEEP_NOT_AUTHORED && !one) {
         *keep = STORE_KEEP_INCOMING;
+    } else if (*keep == STORE_KEEP_AUTHORED) {
+        /* the stored local snapshot is the one this device wrote when flags[0], else the incoming
+         */
+        *keep = STORE_KEEP_INCOMING;
+        if (flags[0]) {
+            *keep = STORE_KEEP_LOCAL;
+        }
     } else {
-        *keep =
-            (flags[0] == (*keep == STORE_KEEP_AUTHORED)) ? STORE_KEEP_LOCAL : STORE_KEEP_INCOMING;
+        *keep = STORE_KEEP_LOCAL;
+        if (flags[0]) {
+            *keep = STORE_KEEP_INCOMING;
+        }
     }
     return STORE_OK;
+}
+
+/* The two snapshots of a conflict, and where the survivors of an accept go. */
+typedef struct {
+    const SnapshotFields *local;
+    const SnapshotFields *incoming;
+} SnapshotPair;
+
+typedef struct {
+    const char *now;
+    Entry **entries;
+    size_t *count;
+} AcceptOut;
+
+/* One keep: by authorship it is first turned into the stored labels' keep. */
+static StoreStatus accept_apply_keep(Store *s, StoreConflictKeep keep, StoreConflictReason reason,
+                                     SnapshotPair snaps, AcceptOut out)
+{
+    StoreStatus st = STORE_OK;
+
+    if (keep == STORE_KEEP_AUTHORED || keep == STORE_KEEP_NOT_AUTHORED) {
+        st = accept_resolve_authored(s, snaps.local, snaps.incoming, &keep);
+    }
+    if (st != STORE_OK) {
+        return st;
+    }
+    if (keep == STORE_KEEP_LOCAL) {
+        return accept_keep_local(s->db, s->device_id, out.now, snaps.local, snaps.incoming,
+                                 out.entries, out.count, &s->last);
+    }
+    if (keep == STORE_KEEP_INCOMING) {
+        return accept_keep_incoming(s->db, s->device_id, out.now, reason, snaps.local,
+                                    snaps.incoming, out.entries, out.count, &s->last);
+    }
+    if (keep == STORE_KEEP_BOTH) {
+        return accept_keep_both(s->db, s->device_id, out.now, reason, snaps.local, snaps.incoming,
+                                out.entries, out.count, &s->last);
+    }
+    return STORE_ERR_INTERNAL;
 }
 
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
@@ -11960,24 +12019,8 @@ StoreStatus store_conflict_accept(Store *s, long long conflict_id, StoreConflict
         goto fail;
     }
 
-    if (keep == STORE_KEEP_AUTHORED || keep == STORE_KEEP_NOT_AUTHORED) {
-        st = accept_resolve_authored(s, &local, &incoming, &keep);
-        if (st != STORE_OK) {
-            goto fail;
-        }
-    }
-    if (keep == STORE_KEEP_LOCAL) {
-        st = accept_keep_local(s->db, s->device_id, now, &local, &incoming, out_entries, out_count,
-                               &s->last);
-    } else if (keep == STORE_KEEP_INCOMING) {
-        st = accept_keep_incoming(s->db, s->device_id, now, reason, &local, &incoming, out_entries,
-                                  out_count, &s->last);
-    } else if (keep == STORE_KEEP_BOTH) {
-        st = accept_keep_both(s->db, s->device_id, now, reason, &local, &incoming, out_entries,
-                              out_count, &s->last);
-    } else {
-        st = STORE_ERR_INTERNAL;
-    }
+    st = accept_apply_keep(s, keep, reason, (SnapshotPair){.local = &local, .incoming = &incoming},
+                           (AcceptOut){.now = now, .entries = out_entries, .count = out_count});
     if (st != STORE_OK) {
         goto fail;
     }
@@ -12041,8 +12084,11 @@ static bool conflict_version_fill(StoreConflictVersion *v, const SnapshotFields 
     v->updated_by = dup_str(snap->updated_by);
     v->version_vector = dup_str(snap->version_vector);
     v->local = local;
-    return v->id != NULL && (snap->key == NULL || v->key != NULL) && v->updated_at != NULL &&
-           v->updated_by != NULL && v->version_vector != NULL;
+    if (snap->key != NULL && v->key == NULL) {
+        return false;
+    }
+    return (v->id != NULL && v->updated_at != NULL && v->updated_by != NULL &&
+            v->version_vector != NULL) != 0;
 }
 
 StoreStatus store_conflict_versions(Store *s, long long conflict_id, StoreConflictVersions *out)

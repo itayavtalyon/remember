@@ -504,32 +504,52 @@ static int conflict_accept_emit(bool json, const Entry *entries, size_t count, c
     return REMEMBER_OK;
 }
 
-/* The detail of the failure: {"versions":[{id, key, updated_at, updated_by, version_vector,
-   local}, ...]}, the stored local snapshot first. Heap, or NULL when out of memory. */
+/* One version of the failure's detail: {id, key, updated_at, updated_by, version_vector, local}. */
+static bool write_version(FILE *fp, const StoreConflictVersion *item)
+{
+    const char *local = "false";
+
+    if (item->local) {
+        local = "true";
+    }
+    if (fputs("{\"id\":", fp) < 0 || output_json_string(fp, item->id) != 0 ||
+        fputs(",\"key\":", fp) < 0) {
+        return false;
+    }
+    if (item->key == NULL ? fputs("null", fp) < 0 : output_json_string(fp, item->key) != 0) {
+        return false;
+    }
+    if (fputs(",\"updated_at\":", fp) < 0 || output_json_string(fp, item->updated_at) != 0) {
+        return false;
+    }
+    return fprintf(fp, ",\"updated_by\":%s,\"version_vector\":%s,\"local\":%s}", item->updated_by,
+                   item->version_vector, local) >= 0;
+}
+
+/* The detail of the failure: {"versions":[<version>, ...]}, the stored local snapshot first. Heap,
+   or NULL when out of memory. */
 static char *versions_detail_json(const StoreConflictVersions *v)
 {
     char *buf = NULL;
     size_t len = 0U;
     FILE *fp = open_memstream(&buf, &len);
     size_t i = 0;
-    bool ok = fp != NULL && fputs("{\"versions\":[", fp) >= 0;
+    bool written = fp != NULL && fputs("{\"versions\":[", fp) >= 0;
 
-    for (i = 0; ok && i < v->count; i++) {
-        const StoreConflictVersion *item = &v->items[i];
-
-        ok =
-            (i == 0U || fputc(',', fp) != EOF) && fputs("{\"id\":", fp) >= 0 &&
-            output_json_string(fp, item->id) == 0 && fputs(",\"key\":", fp) >= 0 &&
-            (item->key == NULL ? fputs("null", fp) >= 0 : output_json_string(fp, item->key) == 0) &&
-            fputs(",\"updated_at\":", fp) >= 0 && output_json_string(fp, item->updated_at) == 0 &&
-            fprintf(fp, ",\"updated_by\":%s,\"version_vector\":%s,\"local\":%s}", item->updated_by,
-                    item->version_vector, item->local ? "true" : "false") >= 0;
+    for (i = 0; written && i < v->count; i++) {
+        if (i > 0U && fputc(',', fp) == EOF) {
+            written = false;
+        } else {
+            written = write_version(fp, &v->items[i]);
+        }
     }
-    ok = ok && fputs("]}", fp) >= 0;
-    if (fp != NULL) {
-        ok = fclose(fp) == 0 && ok;
+    if (written && fputs("]}", fp) < 0) {
+        written = false;
     }
-    if (!ok) {
+    if (fp != NULL && fclose(fp) != 0) {
+        written = false;
+    }
+    if (!written) {
         free(buf);
         return NULL;
     }
@@ -599,9 +619,11 @@ int cmd_conflict(Store *s, bool json, int rest_argc, const char **rest_argv)
         return REMEMBER_ERR;
     }
     if (app_call() != NULL && app_call()->keep_by_authorship) {
-        keep = keep == STORE_KEEP_LOCAL      ? STORE_KEEP_AUTHORED
-               : keep == STORE_KEEP_INCOMING ? STORE_KEEP_NOT_AUTHORED
-                                             : keep;
+        if (keep == STORE_KEEP_LOCAL) {
+            keep = STORE_KEEP_AUTHORED;
+        } else if (keep == STORE_KEEP_INCOMING) {
+            keep = STORE_KEEP_NOT_AUTHORED;
+        }
     }
     st = store_conflict_accept(s, conflict_id, keep, now, &entries, &count);
     if (st == STORE_ERR_AUTHOR_UNCLEAR) {

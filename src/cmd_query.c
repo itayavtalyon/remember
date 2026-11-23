@@ -821,11 +821,11 @@ static const char *const k_bin_tokens[8] = {
 /* The bit mask of a token, or 0 when it is none of them. */
 static unsigned bin_mask_of_token(const char *text)
 {
-    unsigned mask = 1U;
+    size_t mask = 1U;
 
-    for (; mask < 8U; mask++) {
+    for (; mask < sizeof(k_bin_tokens) / sizeof(k_bin_tokens[0]); mask++) {
         if (strcmp(k_bin_tokens[mask], text) == 0) {
-            return mask;
+            return (unsigned)mask;
         }
     }
     return 0U;
@@ -834,7 +834,7 @@ static unsigned bin_mask_of_token(const char *text)
 /* The mask of the bins a query covers. */
 static unsigned query_bin_mask(const ListQuery *q)
 {
-    return q->bin_mask != 0U ? q->bin_mask : 1U << (unsigned)q->bin;
+    return q->bin_mask != 0U ? q->bin_mask : STORE_BIN_BIT(q->bin);
 }
 
 static int cursor_decode(const char *raw, CursorDoc *doc)

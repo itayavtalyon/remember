@@ -7,6 +7,7 @@
 #include "register.h"
 #include "remember.h"
 #include "remember_api.h"
+#include "store.h"
 #include "test.h"
 #include "util.h"
 
@@ -21,6 +22,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+/* Sizes, counts, times and the bytes of the fixtures are the data under test; the helpers take two
+   strings that mean different things each. */
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-easily-swappable-parameters)
 
 /* Plan 29 (specs/LIBRARY-API.md). Decisions: decision:library-handle-api,
    decision:remember-env, decision:2026-11-11-handle-api-shape,
@@ -199,10 +204,10 @@ TEST(open_unknown_flag_capability_or_long_timeout_fails)
                                 "busy_timeout_ms of 0 to 60000.";
 
     given_fixture(&f);
-    f.env.flags = 0x2u;
+    f.env.flags = 0x2U;
     assert_open_fails(&f.env, f.brain, k_message, k_fix);
     f.env.flags = 0U;
-    f.env.capabilities = 0x10u;
+    f.env.capabilities = 0x10U;
     assert_open_fails(&f.env, f.brain, k_message, k_fix);
     f.env.capabilities = 0U;
     f.env.busy_timeout_ms = 60001U;
@@ -742,7 +747,7 @@ static void given_seeded_brain(const Fixture *f)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the text, then from -> to
 static char *replace_all(const char *text, const char *from, const char *to)
 {
-    size_t cap = strlen(text) * (strlen(to) + 1U) + 1U;
+    size_t cap = (strlen(text) * (strlen(to) + 1U)) + 1U;
     char *out = (char *)malloc(cap);
     char *w = out;
     const char *at = NULL;
@@ -758,7 +763,10 @@ static char *replace_all(const char *text, const char *from, const char *to)
 
 static bool is_hex(char c)
 {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if (c >= '0' && c <= '9') {
+        return true;
+    }
+    return c >= 'a' && c <= 'f';
 }
 
 /* A UUID (8-4-4-4-12 hex) starts at p. */
@@ -802,6 +810,11 @@ static char *normalized(const char *reply, const Fixture *f)
     char *w = out;
 
     ASSERT_TRUE(out != NULL);
+    if (out == NULL) {
+        free(dir);
+        free(no_dir);
+        return NULL;
+    }
     while (*r != '\0') {
         if (strncmp(r, "\"next_cursor\":\"", 15) == 0) {
             const char *end = strchr(r + 15, '"');
@@ -1430,7 +1443,7 @@ static double seconds_of(RememberHandle *h, const char *request, char **reply)
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
     *reply = call(h, request);
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
-    return (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    return (double)(t1.tv_sec - t0.tv_sec) + ((double)(t1.tv_nsec - t0.tv_nsec) / 1e9);
 }
 
 TEST(busy_timeout_ms_zero_means_2000)
@@ -1706,6 +1719,9 @@ TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_version
     memset(out_buf, 0, sizeof(out_buf));
     capture = fmemopen(out_buf, sizeof(out_buf), "w");
     ASSERT_TRUE(capture != NULL);
+    if (capture == NULL) {
+        return;
+    }
     app_set_streams((AppStreams){.out = NULL, .err = capture});
     ASSERT_EQ_INT(cmd_conflict_report_unclear(7, &v), 1);
     app_set_streams((AppStreams){.out = NULL, .err = NULL});
@@ -1850,7 +1866,7 @@ TEST(call_same_handle_two_threads_handle_busy)
     Gate gate;
     char *error_json = NULL;
     CallJob job;
-    pthread_t thread;
+    pthread_t thread = 0;
     char *reply = NULL;
     int rc = 0;
     struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
@@ -1909,7 +1925,7 @@ TEST(two_handles_keep_their_own_state_across_interleaved_calls)
     Gate gate;
     char *error_json = NULL;
     CallJob job;
-    pthread_t thread;
+    pthread_t thread = 0;
     char *reply = NULL;
     struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
     int spins = 0;
@@ -2005,8 +2021,8 @@ TEST(two_handles_two_threads_both_succeed)
     char *error_json = NULL;
     WriteJob job_a = {.tag = "ta"};
     WriteJob job_b = {.tag = "tb"};
-    pthread_t thread_a;
-    pthread_t thread_b;
+    pthread_t thread_a = 0;
+    pthread_t thread_b = 0;
     char *count = NULL;
     char *reply = NULL;
 
@@ -2477,3 +2493,5 @@ void register_library_api_tests(void)
     RUN_TEST(cli_env_too_long_path_is_named_by_the_resolvers);
     RUN_TEST(capability_processes_decides_whether_a_matching_write_makes_an_outbox_row);
 }
+
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,bugprone-easily-swappable-parameters)

@@ -1,5 +1,7 @@
 #include "cli_env.h"
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +21,10 @@ static bool put_joined(EngineEnv *env, EngineEnvField field, const char *base, c
 {
     char path[REMEMBER_PATH_MAX];
 
-    return (size_t)snprintf(path, sizeof(path), "%s%s", base, leaf) < sizeof(path) &&
-           engine_env_put(env, field, path);
+    if ((size_t)snprintf(path, sizeof(path), "%s%s", base, leaf) >= sizeof(path)) {
+        return false;
+    }
+    return engine_env_put(env, field, path);
 }
 
 /* Each variable that is set goes in its slot; one that does not fit sets too_long. */
@@ -36,7 +40,7 @@ int cli_env_from_process(EngineEnv *out, char *err, size_t errlen)
     const char *xdg = env_nonempty("XDG_DATA_HOME");
     const char *home = env_nonempty("HOME");
     const char *user_db = env_nonempty("REMEMBER_USER_DB");
-    bool ok = true;
+    bool fits = true;
 
     engine_env_init(out);
     out->pub.struct_size = (uint32_t)sizeof(RememberEnv);
@@ -45,12 +49,14 @@ int cli_env_from_process(EngineEnv *out, char *err, size_t errlen)
     put_optional(out, ENGINE_ENV_RUNTIME_DIR, env_nonempty("XDG_RUNTIME_DIR"));
     put_optional(out, ENGINE_ENV_USER_DB, user_db);
     if (xdg != NULL) {
-        ok = put_joined(out, ENGINE_ENV_DATA_DIR, xdg, "/remember");
+        fits = put_joined(out, ENGINE_ENV_DATA_DIR, xdg, "/remember");
     } else if (home != NULL) {
-        ok = put_joined(out, ENGINE_ENV_DATA_DIR, home, "/.remember");
+        fits = put_joined(out, ENGINE_ENV_DATA_DIR, home, "/.remember");
     }
-    ok = engine_env_fill_defaults(out) && ok;
-    if (!ok || out->too_long) {
+    if (!engine_env_fill_defaults(out)) {
+        fits = false;
+    }
+    if (!fits || out->too_long) {
         out->too_long = true;
         (void)snprintf(err, errlen, "database path is too long");
         return -1;

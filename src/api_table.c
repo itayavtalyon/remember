@@ -1,6 +1,8 @@
 #include "api_table.h"
 
+#include "cli.h"
 #include "commands_common.h"
+#include "jsonread.h"
 #include "store.h"
 
 #include <stdint.h>
@@ -347,10 +349,12 @@ typedef struct {
     size_t cap;
 } StrList;
 
+enum { LIST_FIRST_CAP = 8 };
+
 static int list_push(StrList *l, const char *s)
 {
     if (l->n == l->cap) {
-        size_t cap = l->cap != 0U ? l->cap * 2U : 8U;
+        size_t cap = l->cap != 0U ? l->cap * 2U : (size_t)LIST_FIRST_CAP;
         const char **grown = (const char **)realloc((void *)l->items, cap * sizeof(*grown));
 
         if (grown == NULL) {
@@ -437,9 +441,10 @@ static int take_bins(Builder *b, const JsonValue *v, bool multi)
         return fail_type(b, "bin", "an array of bins");
     }
     if (v->u.array.n == 0U || (!multi && v->u.array.n != 1U)) {
-        return fail(b, k_fix_bin,
-                    fmt_alloc(multi ? "the member \"bin\" must hold one or more bins."
-                                    : "the member \"bin\" must hold exactly one bin."));
+        if (multi) {
+            return fail(b, k_fix_bin, fmt_alloc("the member \"bin\" must hold one or more bins."));
+        }
+        return fail(b, k_fix_bin, fmt_alloc("the member \"bin\" must hold exactly one bin."));
     }
     for (i = 0; i < v->u.array.n; i++) {
         unsigned bit = bin_bit(string_of(v->u.array.items[i]));
@@ -454,18 +459,24 @@ static int take_bins(Builder *b, const JsonValue *v, bool multi)
         b->out->bin_mask = mask;
         return 0;
     }
-    if (mask == (1U << STORE_BIN_EXPIRED)) {
+    if (mask == STORE_BIN_BIT(STORE_BIN_EXPIRED)) {
         return list_push(&b->argv, "--expired");
     }
-    return mask == (1U << STORE_BIN_DELETED) ? list_push(&b->argv, "--deleted") : 0;
+    if (mask == STORE_BIN_BIT(STORE_BIN_DELETED)) {
+        return list_push(&b->argv, "--deleted");
+    }
+    return 0;
 }
 
 /* A string, a number or a boolean as the text the CLI takes (a setting's value). NULL for any
    other type. */
 static const char *scalar_text(const JsonValue *v)
 {
+    if (v->type == JSON_BOOL && v->u.boolean) {
+        return "true";
+    }
     if (v->type == JSON_BOOL) {
-        return v->u.boolean ? "true" : "false";
+        return "false";
     }
     return text_of(v);
 }
@@ -508,10 +519,16 @@ static int take_member(Builder *b, const ApiMember *m, const JsonValue *v)
         if (v->type != JSON_BOOL) {
             return fail_type(b, m->name, "true or false");
         }
-        if (m->kind == API_HOOKS) {
-            return list_push(&b->argv, v->u.boolean ? "--hooks" : "--no-hooks");
+        if (m->kind == API_HOOKS && v->u.boolean) {
+            return list_push(&b->argv, "--hooks");
         }
-        return v->u.boolean ? list_push(&b->argv, m->flag) : 0;
+        if (m->kind == API_HOOKS) {
+            return list_push(&b->argv, "--no-hooks");
+        }
+        if (v->u.boolean) {
+            return list_push(&b->argv, m->flag);
+        }
+        return 0;
     case API_ARR:
     case API_VALUES:
         return take_strings(b, m, v);
@@ -550,21 +567,31 @@ static const ApiMember *find_row_member(const ApiRow *row, const char *name)
     return NULL;
 }
 
+/* A member of data that an earlier member already named. */
+static bool named_before(const JsonValue *data, size_t index)
+{
+    size_t earlier = 0;
+
+    for (; earlier < index; earlier++) {
+        if (strcmp(data->u.object.members[earlier].key, data->u.object.members[index].key) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Each member of data, in the request's order. A member twice, or one no option has. */
 static int take_members(Builder *b, const ApiRow *row, const JsonValue *data)
 {
     size_t i = 0;
-    size_t j = 0;
 
     for (i = 0; data != NULL && i < data->u.object.n; i++) {
         const char *name = data->u.object.members[i].key;
         const JsonValue *v = data->u.object.members[i].value;
         const ApiMember *m = find_row_member(row, name);
 
-        for (j = 0; j < i; j++) {
-            if (strcmp(data->u.object.members[j].key, name) == 0) {
-                return fail(b, k_fix_member, fmt_alloc("the member \"%s\" is there twice.", name));
-            }
+        if (named_before(data, i)) {
+            return fail(b, k_fix_member, fmt_alloc("the member \"%s\" is there twice.", name));
         }
         if (m == NULL) {
             if (list_push(&b->unknown, name) != 0) {
@@ -584,7 +611,9 @@ static int finish_argv(Builder *b)
     bool dashes = false;
 
     for (i = 0; i < b->positionals.n; i++) {
-        dashes = dashes || b->positionals.items[i][0] == '-';
+        if (b->positionals.items[i][0] == '-') {
+            dashes = true;
+        }
     }
     if (dashes && list_push(&b->argv, "--") != 0) {
         return -1;

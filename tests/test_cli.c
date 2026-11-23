@@ -165,10 +165,16 @@ static void format_members(const ApiRow *row, char out[VT_CELL_MAX])
 
     out[0] = '\0';
     for (; m != NULL && m->name != NULL; m++) {
-        bool array = m->kind == API_ARR || m->kind == API_BIN1 || m->kind == API_BINN;
+        const char *suffix = "";
+        const char *sep = ", ";
 
-        len += (size_t)snprintf(out + len, VT_CELL_MAX - len, "%s`%s%s`", len > 0 ? ", " : "",
-                                m->name, array ? "[]" : "");
+        if (m->kind == API_ARR || m->kind == API_BIN1 || m->kind == API_BINN) {
+            suffix = "[]";
+        }
+        if (len == 0) {
+            sep = "";
+        }
+        len += (size_t)snprintf(out + len, VT_CELL_MAX - len, "%s`%s%s`", sep, m->name, suffix);
     }
     if (len == 0) {
         (void)snprintf(out, VT_CELL_MAX, "none");
@@ -207,6 +213,8 @@ static void check_table_verb(const ApiRow *row, const char *joined, Report *r)
 {
     char want[VT_CELL_MAX];
     bool main = strcmp(row->plan, "main") == 0;
+    bool built = row->command != CLI_CMD_NONE;
+    bool wrong = main != built;
 
     if (row->command == CLI_CMD_NONE) {
         want[0] = '\0';
@@ -216,7 +224,10 @@ static void check_table_verb(const ApiRow *row, const char *joined, Report *r)
         (void)snprintf(want, sizeof(want), "%s %s", cli_command_name(row->command),
                        cli_subcommand_name(row->sub));
     }
-    if (main != (row->command != CLI_CMD_NONE) || (main && strcmp(want, joined) != 0)) {
+    if (main && built && strcmp(want, joined) != 0) {
+        wrong = true;
+    }
+    if (wrong) {
         report_add(r, "table row dispatches to another verb than its plan says", joined);
     }
 }
@@ -315,17 +326,38 @@ static void report_sub(Report *r, CliSub sub)
     report_add(r, "subcommand has no plan main row", both);
 }
 
+/* One row of the requests section against the table row of that request. */
+static void check_request_row(char cells[][VT_CELL_MAX], Seen *seen, Report *r)
+{
+    size_t n = 0;
+    const ApiRow *rows = api_rows(&n);
+    char members[VT_CELL_MAX];
+    char request[VT_CELL_MAX];
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        (void)snprintf(request, sizeof(request), "`%s`",
+                       rows[i].request != NULL ? rows[i].request : "");
+        if (rows[i].cli == NULL && strcmp(request, cells[0]) == 0) {
+            seen->table[i] = true;
+            format_members(&rows[i], members);
+            check_cell(r, "members differ from the table", cells[1], members, cells[0]);
+            check_cell(r, "plan differs from the table", cells[2], rows[i].plan, cells[0]);
+            return;
+        }
+    }
+    report_add(r, "request row has no table row", cells[0]);
+}
+
 /* The requests that have no CLI verb: the section's rows, `| `type` | members | plan | why |`,
    against the table rows that have no cli (X1-10 B, plugin.warm). */
 static void check_requests_section(const char *spec, Seen *seen, Report *r)
 {
     static const char k_title[] = "\n## Requests without a CLI verb\n";
+    static const char k_req_header[] = "| Request type |";
     char cells[VT_REQ_CELLS + 1][VT_CELL_MAX];
-    size_t n = 0;
-    const ApiRow *rows = api_rows(&n);
     const char *p = strstr(spec, k_title);
     const char *end = NULL;
-    size_t i = 0;
 
     if (p == NULL) {
         report_add(r, "spec has no section", "## Requests without a CLI verb");
@@ -337,32 +369,14 @@ static void check_requests_section(const char *spec, Seen *seen, Report *r)
     while (p < end) {
         const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
         size_t len = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
+        bool is_row = len > 0 && p[0] == '|' &&
+                      strncmp(p, k_req_header, strlen(k_req_header)) != 0 &&
+                      strncmp(p, k_rule, sizeof(k_rule) - 1) != 0;
 
-        if (len > 0 && p[0] == '|' && strncmp(p, "| Request type |", 16) != 0 &&
-            strncmp(p, k_rule, sizeof(k_rule) - 1) != 0) {
-            if (split_cells(p, len, cells, VT_REQ_CELLS + 1) != VT_REQ_CELLS) {
-                report_add(r, "request row does not have 4 cells", cells[0]);
-            } else {
-                char members[VT_CELL_MAX];
-                char request[VT_CELL_MAX];
-                bool found = false;
-
-                for (i = 0; i < n; i++) {
-                    (void)snprintf(request, sizeof(request), "`%s`",
-                                   rows[i].request != NULL ? rows[i].request : "");
-                    if (rows[i].cli == NULL && strcmp(request, cells[0]) == 0) {
-                        found = true;
-                        seen->table[i] = true;
-                        format_members(&rows[i], members);
-                        check_cell(r, "members differ from the table", cells[1], members, cells[0]);
-                        check_cell(r, "plan differs from the table", cells[2], rows[i].plan,
-                                   cells[0]);
-                    }
-                }
-                if (!found) {
-                    report_add(r, "request row has no table row", cells[0]);
-                }
-            }
+        if (is_row && split_cells(p, len, cells, VT_REQ_CELLS + 1) != VT_REQ_CELLS) {
+            report_add(r, "request row does not have 4 cells", cells[0]);
+        } else if (is_row) {
+            check_request_row(cells, seen, r);
         }
         p += len + 1;
     }
@@ -723,7 +737,7 @@ TEST(cli_verbs_planned_subcommand_does_not_cover_its_noun)
     spec = row_edit(spec, "brain list", "| main |", "| 26 |");
     spec = row_edit(spec, "brain prune", "| main |", "| 26 |");
     spec = row_edit(spec, "brain sweep", "| main |", "| 32 |");
-    assert_mismatch(spec, 2 * BRAIN_ROWS + 1, "dispatch verb has no plan main row: brain\n");
+    assert_mismatch(spec, (2 * BRAIN_ROWS) + 1, "dispatch verb has no plan main row: brain\n");
     free(spec);
 }
 
@@ -870,6 +884,38 @@ TEST(api_table_matches_cli_verbs_and_specs_api_surface)
     free(spec);
 }
 
+/* Whether text is one of the n strings of list. */
+static bool listed_in(const char *const *list, size_t n, const char *text)
+{
+    size_t i = 0;
+
+    for (i = 0; text != NULL && i < n; i++) {
+        if (strcmp(list[i], text) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The verbs and requests of a write that has no REST route and no MCP tool: purge, a settings
+   write, and every plugin verb. */
+static bool is_write_without_surface(const ApiRow *row)
+{
+    static const char *const k_writes[] = {"purge", "settings set", "settings reset",
+                                           "settings import"};
+    static const char k_plugin_verb[] = "plugin ";
+    static const char k_plugin_request[] = "plugin.";
+
+    if (listed_in(k_writes, sizeof(k_writes) / sizeof(k_writes[0]), row->cli)) {
+        return true;
+    }
+    if (row->cli != NULL && strncmp(row->cli, k_plugin_verb, strlen(k_plugin_verb)) == 0) {
+        return true;
+    }
+    return row->request != NULL &&
+           strncmp(row->request, k_plugin_request, strlen(k_plugin_request)) == 0;
+}
+
 /* X1-4 A as amended by decision:2026-11-18-surfaces-catalog-plus-rekey: REST and MCP carry only
    the catalog verbs. Purge, a settings write and every plugin verb have neither. */
 TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface)
@@ -883,36 +929,26 @@ TEST(purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface)
     size_t n = 0;
     const ApiRow *rows = api_rows(&n);
     size_t i = 0;
-    size_t j = 0;
     size_t surfaced = 0;
 
     for (i = 0; i < n; i++) {
-        bool has = strcmp(rows[i].rest, "-") != 0 || strcmp(rows[i].mcp, "-") != 0;
-        bool listed = false;
+        bool has_rest = strcmp(rows[i].rest, "-") != 0;
+        bool has_mcp = strcmp(rows[i].mcp, "-") != 0;
+        bool catalog =
+            listed_in(k_surfaced, sizeof(k_surfaced) / sizeof(k_surfaced[0]), rows[i].cli);
 
-        for (j = 0; rows[i].cli != NULL && j < sizeof(k_surfaced) / sizeof(k_surfaced[0]); j++) {
-            listed = listed || strcmp(rows[i].cli, k_surfaced[j]) == 0;
+        /* A route and a tool come together, and only the catalog verbs have them. */
+        ASSERT_EQ_INT(has_rest, has_mcp);
+        ASSERT_EQ_INT(has_rest, catalog);
+        if (has_rest) {
+            surfaced++;
         }
-        ASSERT_EQ_INT(has, listed);
-        /* A route and a tool come together. */
-        ASSERT_EQ_INT(strcmp(rows[i].rest, "-") != 0, strcmp(rows[i].mcp, "-") != 0);
-        surfaced += has ? 1U : 0U;
-    }
-    ASSERT_EQ_INT(surfaced, sizeof(k_surfaced) / sizeof(k_surfaced[0]));
-    for (i = 0; i < n; i++) {
-        bool write = rows[i].cli != NULL && (strcmp(rows[i].cli, "purge") == 0 ||
-                                             strncmp(rows[i].cli, "plugin ", 7) == 0 ||
-                                             strcmp(rows[i].cli, "settings set") == 0 ||
-                                             strcmp(rows[i].cli, "settings reset") == 0 ||
-                                             strcmp(rows[i].cli, "settings import") == 0);
-        bool plugin_request =
-            rows[i].request != NULL && strncmp(rows[i].request, "plugin.", 7) == 0;
-
-        if (write || plugin_request) {
+        if (is_write_without_surface(&rows[i])) {
             ASSERT_STREQ(rows[i].rest, "-");
             ASSERT_STREQ(rows[i].mcp, "-");
         }
     }
+    ASSERT_EQ_INT(surfaced, sizeof(k_surfaced) / sizeof(k_surfaced[0]));
 }
 
 void register_cli_tests(void)

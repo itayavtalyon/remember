@@ -465,7 +465,7 @@ static int write_tag_facet(FILE *out, const SearchTagFacet *tags)
 /* ,"bins":[...]: the bins the query covers (one, or the several a request named), in bin order. */
 static int write_query_bins(FILE *out, const ListQuery *f)
 {
-    unsigned mask = f->bin_mask != 0U ? f->bin_mask : 1U << (unsigned)f->bin;
+    unsigned mask = f->bin_mask != 0U ? f->bin_mask : STORE_BIN_BIT(f->bin);
     const char *sep = "";
     unsigned bin = 0U;
 

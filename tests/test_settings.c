@@ -7,6 +7,7 @@
 #include "normalize.h"
 #include "process_env.h"
 #include "register.h"
+#include "remember.h"
 #include "remember_app.h"
 #include "settings.h"
 #include "store.h"

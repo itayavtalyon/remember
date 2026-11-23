@@ -13,11 +13,13 @@
 
 #include <stddef.h>
 
+enum { PROCESS_ENV_ERR_CAP = 64 };
+
 static inline int process_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err,
                                           size_t errlen)
 {
     EngineEnv env;
-    char ignored[64];
+    char ignored[PROCESS_ENV_ERR_CAP];
 
     (void)cli_env_from_process(&env, ignored, sizeof(ignored));
     return util_resolve_db_path(&env, cli_db, buf, buflen, err, errlen);
@@ -26,7 +28,7 @@ static inline int process_resolve_db_path(const char *cli_db, char *buf, size_t 
 static inline int process_resolve_user_db_path(char *buf, size_t buflen, char *err, size_t errlen)
 {
     EngineEnv env;
-    char ignored[64];
+    char ignored[PROCESS_ENV_ERR_CAP];
 
     (void)cli_env_from_process(&env, ignored, sizeof(ignored));
     return util_resolve_user_db_path(&env, buf, buflen, err, errlen);
@@ -35,7 +37,7 @@ static inline int process_resolve_user_db_path(char *buf, size_t buflen, char *e
 static inline int process_resolve_data_dir(char *buf, size_t buflen, char *err, size_t errlen)
 {
     EngineEnv env;
-    char ignored[64];
+    char ignored[PROCESS_ENV_ERR_CAP];
 
     (void)cli_env_from_process(&env, ignored, sizeof(ignored));
     return util_resolve_data_dir(&env, buf, buflen, err, errlen);
@@ -46,7 +48,7 @@ static inline int process_resolve_data_dir(char *buf, size_t buflen, char *err, 
    until process_env_leave. */
 static inline void process_env_enter(EngineEnv *env)
 {
-    char ignored[64];
+    char ignored[PROCESS_ENV_ERR_CAP];
 
     (void)cli_env_from_process(env, ignored, sizeof(ignored));
     app_set_env(env);

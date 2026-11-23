@@ -64,7 +64,10 @@ enum {
 
 static bool is_absolute(const char *path)
 {
-    return path != NULL && path[0] == '/';
+    if (path == NULL) {
+        return false;
+    }
+    return path[0] == '/';
 }
 
 /* NULL when env is fit to open; else the message, and *fix is its next step. */
@@ -110,34 +113,37 @@ static bool copy_env(RememberHandle *h, const RememberEnv *env, const char *brai
 {
     EngineEnv *e = &h->env;
     size_t n = strlen(brain_path);
-    bool ok = false;
 
     engine_env_init(e);
-    ok = n < sizeof(h->brain_path) && engine_env_put(e, ENGINE_ENV_DATA_DIR, env->data_dir);
-    if (env->user_db_path != NULL) {
-        ok = ok && engine_env_put(e, ENGINE_ENV_USER_DB, env->user_db_path);
+    if (n >= sizeof(h->brain_path) || !engine_env_put(e, ENGINE_ENV_DATA_DIR, env->data_dir)) {
+        return false;
     }
-    if (env->runtime_dir != NULL) {
-        ok = ok && engine_env_put(e, ENGINE_ENV_RUNTIME_DIR, env->runtime_dir);
+    if (env->user_db_path != NULL && !engine_env_put(e, ENGINE_ENV_USER_DB, env->user_db_path)) {
+        return false;
     }
-    if (env->plugins_dir != NULL) {
-        ok = ok && engine_env_put(e, ENGINE_ENV_PLUGINS_DIR, env->plugins_dir);
+    if (env->runtime_dir != NULL && !engine_env_put(e, ENGINE_ENV_RUNTIME_DIR, env->runtime_dir)) {
+        return false;
     }
-    ok = ok && engine_env_fill_defaults(e);
-    if (ok) {
-        memcpy(h->brain_path, brain_path, n + 1U);
-        e->pub.struct_size = (uint32_t)sizeof(RememberEnv);
-        e->pub.capabilities = env->capabilities;
-        e->pub.flags = env->flags;
-        e->pub.busy_timeout_ms =
-            env->busy_timeout_ms != 0U ? env->busy_timeout_ms : (uint32_t)DEFAULT_BUSY_TIMEOUT_MS;
-        e->pub.confirm = env->confirm;
-        e->pub.dispatch = env->dispatch;
-        e->pub.token = env->token;
-        e->pub.progress = env->progress;
-        e->pub.callback_ctx = env->callback_ctx;
+    if (env->plugins_dir != NULL && !engine_env_put(e, ENGINE_ENV_PLUGINS_DIR, env->plugins_dir)) {
+        return false;
     }
-    return ok;
+    if (!engine_env_fill_defaults(e)) {
+        return false;
+    }
+    memcpy(h->brain_path, brain_path, n + 1U);
+    e->pub.struct_size = (uint32_t)sizeof(RememberEnv);
+    e->pub.capabilities = env->capabilities;
+    e->pub.flags = env->flags;
+    e->pub.busy_timeout_ms = env->busy_timeout_ms;
+    if (env->busy_timeout_ms == 0U) {
+        e->pub.busy_timeout_ms = (uint32_t)DEFAULT_BUSY_TIMEOUT_MS;
+    }
+    e->pub.confirm = env->confirm;
+    e->pub.dispatch = env->dispatch;
+    e->pub.token = env->token;
+    e->pub.progress = env->progress;
+    e->pub.callback_ctx = env->callback_ctx;
+    return true;
 }
 
 static int fail_open(char **error_json, const char *message, const char *fix)
@@ -193,7 +199,10 @@ typedef struct {
 
 static bool member_is(const JsonValue *v, const char *want)
 {
-    return v != NULL && v->type == JSON_STRING && strcmp(v->u.string.bytes, want) == 0;
+    if (v == NULL || v->type != JSON_STRING) {
+        return false;
+    }
+    return strcmp(v->u.string.bytes, want) == 0;
 }
 
 /* A request is one remember-message object (JSON-STYLE 1.7a): format, version 1, a type, an
@@ -234,6 +243,20 @@ static void parse_request(Request *req, const char *json)
     req->data = data != NULL && data->type == JSON_OBJECT ? data : NULL;
 }
 
+/* reply spliced: its first end - reply + 1 bytes, the request_id member, then the rest. */
+static bool write_spliced(FILE *fp, const char *reply, const char *end, const char *request_id)
+{
+    size_t head = (size_t)(end + 1 - reply);
+
+    if (fwrite(reply, 1U, head, fp) != head || fputs(",\"request_id\":", fp) < 0) {
+        return false;
+    }
+    if (output_json_string(fp, request_id) != 0) {
+        return false;
+    }
+    return fputs(end + 1, fp) >= 0;
+}
+
 /* reply with the request's request_id after its type (JE-2.1: format, version, type,
    request_id, data or error). Takes reply. NULL when out of memory. */
 static char *with_request_id(char *reply, const char *request_id)
@@ -244,21 +267,20 @@ static char *with_request_id(char *reply, const char *request_id)
     char *buf = NULL;
     size_t len = 0U;
     FILE *fp = NULL;
-    bool ok = true;
+    bool written = false;
 
     if (end == NULL) {
         return reply;
     }
     fp = open_memstream(&buf, &len);
-    ok = fp != NULL &&
-         fwrite(reply, 1U, (size_t)(end + 1 - reply), fp) == (size_t)(end + 1 - reply) &&
-         fputs(",\"request_id\":", fp) >= 0 && output_json_string(fp, request_id) == 0 &&
-         fputs(end + 1, fp) >= 0;
     if (fp != NULL) {
-        ok = fclose(fp) == 0 && ok;
+        written = write_spliced(fp, reply, end, request_id);
+        if (fclose(fp) != 0) {
+            written = false;
+        }
     }
     free(reply);
-    if (!ok) {
+    if (!written) {
         free(buf);
         return NULL;
     }
@@ -414,15 +436,21 @@ static char *call_needs_approval(const RememberHandle *h, Replier r, const ApiRo
                         name);
     fix = fmt_alloc("Run 'remember %s %s' in your own terminal.", row->cli, name);
     if (message != NULL && fix != NULL) {
-        reply = reject(r, r.req->type,
-                       hook ? DIAG_HOOK_APPROVAL_REQUIRED : DIAG_PLUGIN_APPROVAL_REQUIRED, message,
-                       fix);
+        DiagCode code = DIAG_PLUGIN_APPROVAL_REQUIRED;
+
+        if (hook) {
+            code = DIAG_HOOK_APPROVAL_REQUIRED;
+        }
+        reply = reject(r, r.req->type, code, message, fix);
         *r.rc = REMEMBER_CONFIRM;
     }
     free(message);
     free(fix);
     return reply;
 }
+
+/* settings set KEY true, with and without --scope. */
+enum { ENABLE_ARGC_MIN = 3, ENABLE_ARGC_MAX = 5 };
 
 /* plugin.enable is `settings set plugin.NAME.enabled true`: it asks nothing
    (decision:2026-11-20-plugin-enable-asks-nothing). The trust check is plan 33's. */
@@ -434,7 +462,7 @@ static char *call_plugin_enable(RememberHandle *h, Replier r, const ApiRow *row)
     const char *name = string_member(r.req->data, "name");
     const char *scope = string_member(r.req->data, "scope");
     char *key = NULL;
-    const char *argv[5] = {"set", NULL, "true", "--scope", NULL};
+    const char *argv[ENABLE_ARGC_MAX] = {"set", NULL, "true", "--scope", NULL};
     char *reply = NULL;
 
     if (api_build(row, r.req->data, &build) != 0) {
@@ -451,7 +479,7 @@ static char *call_plugin_enable(RememberHandle *h, Replier r, const ApiRow *row)
     argv[4] = scope;
     memset(&set, 0, sizeof(set));
     set.argv = argv;
-    set.argc = scope != NULL ? 5U : 3U;
+    set.argc = scope != NULL ? (size_t)ENABLE_ARGC_MAX : (size_t)ENABLE_ARGC_MIN;
     set.unknown = build.unknown;
     set.nunknown = build.nunknown;
     reply = key != NULL ? run_row(h, r, set_row, &set, "plugin.enable") : NULL;
@@ -520,7 +548,11 @@ static char *dispatch_request(RememberHandle *h, Replier r)
                       "this handle is already running another call.",
                       diag_code_fix(DIAG_HANDLE_BUSY));
     }
-    reply = api_row_is_built(row) ? call_row(h, r, row) : call_stub(h, r, row);
+    if (api_row_is_built(row)) {
+        reply = call_row(h, r, row);
+    } else {
+        reply = call_stub(h, r, row);
+    }
     atomic_store(&h->busy, 0);
     return reply;
 }

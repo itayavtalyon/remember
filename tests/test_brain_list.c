@@ -1,6 +1,5 @@
 #include "brain_list.h"
 #include "brain_note.h"
-#include "util.h"
 
 #include "failing_stream.h"
 #include "harness.h"

@@ -48,6 +48,9 @@ typedef enum {
 /* Locator / list / search / tags bin. LIVE is the zero value (zero-init queries). */
 typedef enum { STORE_BIN_LIVE = 0, STORE_BIN_EXPIRED, STORE_BIN_DELETED } StoreBin;
 
+/* The bit of one bin in a ListQuery.bin_mask. */
+#define STORE_BIN_BIT(bin) (1U << (unsigned)(bin))
+
 /* List time column. UPDATED is the zero value (zero-init queries keep today's order). */
 typedef enum { STORE_SORT_UPDATED = 0, STORE_SORT_CREATED } StoreSort;
 /* live: no deleted_at and (no expiry or expires_at > now);
@@ -991,6 +994,7 @@ typedef struct {
     char *updated_by;     /* actor JSON */
     char *version_vector; /* JSON object */
     bool local;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
     char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
 } StoreConflictVersion;
 

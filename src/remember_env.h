@@ -36,6 +36,7 @@ typedef struct EngineEnv {
     /* A path the process env gave was too long for its buffer: the resolvers say so, not
        "HOME is not set". */
     bool too_long;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
     char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
 } EngineEnv;
 
