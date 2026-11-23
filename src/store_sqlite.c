@@ -11866,6 +11866,7 @@ static StoreStatus accept_keep_both(sqlite3 *db, const char *device_id, const ch
 }
 
 /* Whether counters[of] is higher than another version's counter. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the count, then the version
 static bool higher_than_another(const unsigned long long *counters, size_t n, size_t of)
 {
     size_t other = 0;

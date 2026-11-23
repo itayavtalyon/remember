@@ -116,47 +116,79 @@ Also answered: the plugin rows are stubs that do what their plans already say (p
 
 ## Definition of Done
 
-- [ ] `open_null_env_fails_invalid_argument`.
-- [ ] `open_relative_data_dir_fails`.
-- [ ] `open_copies_env_strings` (the test frees its env before the first call).
-- [ ] `open_defaults_user_db_and_plugins_dir`.
-- [ ] `call_setting_set_writes_human_updated_by`.
-- [ ] `call_setting_get_matches_cli_bytes`.
-- [ ] `call_copies_request_id`.
-- [ ] `call_unknown_type_is_unknown_request_type`.
-- [ ] `call_unknown_member_warns_unknown_field_and_proceeds`.
-- [ ] `members_are_cli_long_names_with_underscores` (one request per verb, the same result as the CLI with `--json`).
-- [ ] `bin_array_spans_live_and_expired_in_one_search`.
-- [ ] `list_takes_several_bins_and_search_takes_several_bins`.
-- [ ] `get_update_delete_rekey_purge_with_zero_or_two_bins_fail_invalid_argument`.
-- [ ] `search_reply_has_archived_hidden_zero_when_there_is_no_archive`.
-- [ ] `write_with_as_and_actor_records_author` and `write_without_them_is_human_no_id`.
-- [ ] `yes_member_only_on_requests_whose_cli_has_yes`.
-- [ ] `plugin_add_trust_plugin_hook_null_confirm_exit_5`.
-- [ ] `plugin_enable_null_confirm_does_not_ask` (a trusted plugin enables with a NULL confirm callback).
-- [ ] `memory_export_writes_file_and_replies_format_path_count`.
-- [ ] `plugin_warm_takes_plugin_and_wait_ms_replies_three_lists`.
-- [ ] `archive_unarchive_sync_rows_answer_unknown_request_type`.
-- [ ] `conflict_accept_keep_local_incoming_both`.
-- [ ] `keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions`.
-- [ ] `keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions`.
-- [ ] `open_no_create_flag_missing_brain_fails_like_cli_and_default_creates`.
-- [ ] `busy_timeout_ms_zero_means_2000`.
-- [ ] `call_has_no_strict_mode_warnings_stay_in_reply`.
-- [ ] `api_table_matches_cli_verbs_and_specs_api_surface` (the completeness test of X1-2 A).
-- [ ] Every purge, setting-write and plugin-write row has no REST or MCP surface in the table.
-- [ ] `call_malformed_json_is_invalid_argument`.
-- [ ] `call_progress_cancel_rolls_back`.
-- [ ] `call_same_handle_two_threads_handle_busy`.
-- [ ] `two_handles_two_threads_both_succeed`.
-- [ ] `null_confirm_is_never_yes` (a stored NULL confirm reads as false through the engine helper `env_confirm`).
-- [ ] `dispatch_never_called` (a counting dispatch callback stays at 0 after a write).
-- [ ] `engine_reads_no_home` (unset `HOME`, open with an absolute `data_dir`, write and read succeed).
-- [ ] `cli_env_xdg_data_home` and `cli_env_home_default`.
-- [ ] `header_compiles_cxx`.
-- [ ] `specs/LIBRARY-API.md` is written and `specs/API-SURFACE.md` has the request-type and member columns; `decision:library-handle-api`, `decision:remember-env`, `decision:g2-13` (storage half), `decision:g-21`, `decision:plan20-remember-call-deferred` are `state:implemented`.
-- [ ] The gate passes on the committed tree.
+Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the table and spec checks are in suite `cli` (`tests/test_cli.c`); the classifier tests are in suite `store` (`tests/test_store_sync.c`).
+
+- [x] `open_null_env_fails_invalid_argument`.
+- [x] `open_relative_data_dir_fails`.
+- [x] `open_copies_env_strings` (the test overwrites its env strings before the first call).
+- [x] `open_defaults_user_db_and_plugins_dir`.
+- [x] `call_setting_set_writes_human_updated_by`.
+- [x] `call_setting_get_matches_cli_bytes`.
+- [x] `call_copies_request_id`.
+- [x] `call_unknown_type_is_unknown_request_type`.
+- [x] `call_unknown_member_warns_unknown_field_and_proceeds`.
+- [x] `members_are_cli_long_names_with_underscores` (48 requests, one or more per verb: the reply is the CLI's `--json` bytes, ids, times and cursors masked).
+- [x] `bin_array_spans_live_and_expired_in_one_search`.
+- [x] `list_takes_several_bins_and_search_takes_several_bins` (and `list_over_several_bins_pages_with_a_cursor`).
+- [x] `get_update_delete_rekey_with_zero_or_two_bins_fail_invalid_argument`, which also covers `tag.list` (SA-1). `memory.purge` has no `bin` (Itay, 2026-11-23): `purge_has_no_bin_member`.
+- [x] `search_reply_has_archived_hidden_zero_when_there_is_no_archive`.
+- [x] `write_with_as_and_actor_records_author` and `write_without_them_is_human_no_id`.
+- [x] `yes_member_only_on_requests_whose_cli_has_yes`.
+- [x] `plugin_add_trust_plugin_hook_null_confirm_exit_5` (a stub: the rows exist, plans 33 and 34 give them their behavior).
+- [x] `plugin_enable_null_confirm_does_not_ask`. The trust check is plan 33's, so "a trusted plugin" is an installed one here.
+- [x] `memory_export_writes_file_and_replies_format_path_count`.
+- [x] `plugin_warm_takes_plugin_and_wait_ms_replies_three_lists` (a stub: plan 36 starts the plugins).
+- [x] `archive_unarchive_sync_rows_answer_unknown_request_type`.
+- [x] `conflict_accept_keep_local_incoming_both` (and the authorship pair `conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label`, `conflict_accept_incoming_is_the_version_this_device_did_not_write`).
+- [x] `keep_local_with_no_local_version_fails_invalid_argument_and_lists_versions`.
+- [x] `keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions`: a conflict of today's schema holds two versions and at most one is local, so the test builds three versions by hand (the failure's detail, `cmd_conflict_report_unclear`) and `store_versions_from_device_marks_the_ones_this_device_wrote_more_in` proves the classifier on three.
+- [x] `open_no_create_flag_missing_brain_fails_like_cli_and_default_creates`.
+- [x] `busy_timeout_ms_zero_means_2000`.
+- [x] `call_has_no_strict_mode_warnings_stay_in_reply`.
+- [x] `api_table_matches_cli_verbs_and_specs_api_surface`, which extends `cli_verbs_match_api_surface` (suite `cli`).
+- [x] Every purge, setting-write and plugin-write row has no REST or MCP surface in the table: `purge_setting_write_and_plugin_write_rows_have_no_rest_or_mcp_surface`.
+- [x] `call_malformed_json_is_invalid_argument`.
+- [x] `call_progress_cancel_rolls_back` (and `call_progress_cancel_rolls_back_a_settings_write_in_user_db`).
+- [x] `call_same_handle_two_threads_handle_busy`.
+- [x] `two_handles_two_threads_both_succeed` (and `two_handles_keep_their_own_state_across_interleaved_calls`).
+- [x] `null_confirm_is_never_yes`.
+- [x] `dispatch_never_called`.
+- [x] `engine_reads_no_home`.
+- [x] `cli_env_xdg_data_home` and `cli_env_home_default`.
+- [x] `header_compiles_cxx` (ctest `header_compiles_cxx`, `tests/test_header_cxx.sh`).
+- [x] `specs/LIBRARY-API.md` is written and `specs/API-SURFACE.md` has the request-type and member columns; `decision:library-handle-api`, `decision:remember-env`, `decision:g2-13` (storage half), `decision:g-21`, `decision:plan20-remember-call-deferred` are `state:implemented`, and so are `decision:2026-11-11-handle-api-shape`, `decision:2026-11-12-x1-gaps-bin-keep-archived-hidden` and `decision:2026-11-22-plan29-stop-and-ask`. `decision:2026-11-12-x1-remember-call-requests` stays accepted: its plugin, archive, sync and daemon rows are reserved.
+- [ ] The gate passes on the committed tree (see the notes below for the runs).
 
 ## Implementation Notes
+
+**Built.** `include/remember.h` (public); `src/remember_api.c`, `src/api_table.c`, `src/cli_env.c`, `src/remember_env.c` (new); `remember_run` split so `app_run_parsed` runs a hand-built `CliArgs`; `AppCall` and `EngineEnv` thread-local in `appio.c`; per-thread diag buffers; `SQLITE_THREADSAFE=2`; `ListQuery.bin_mask`; `StoreOpenOpts.commit_check`; `STORE_KEEP_AUTHORED`; `search` replies `archived_hidden`; `util_resolve_*` take the env. `docs/engineering-notes.md` has a section "Handle API (plan 29)".
+
+**Plan corrections** (a decision won, or the code showed the plan wrong; each is in `decision:2026-11-22-plan29-stop-and-ask` or the spec):
+1. `cancelled` is `retryable` false: R29-1, the approved copy, says so; the plan's Call section said true.
+2. `memory.purge` takes `id` or `key` and `hooks`, not `bin` (Itay, 2026-11-23). The CLI's purge dropped its bin flags in plan 32, and the reply is the CLI's `{action, count, entries}`, not `{count}`. Itay's note says only the Trash can be purged; today's CLI also purges an expired memory (`decision:purge-command`). That is not changed here: it is one line for Itay (final report).
+3. `brain.list` and `brain.prune` are requests: they have reply types, so X1-3 A puts them in the table. `settings export` has none (its reply is a document).
+4. Two decisions about the same line were grilled: the plugin rows are stubs (not "the options of plan 34"), and the request list's `origin`, `no_filters` and `explain` members do not exist, because the CLI has no such options: they are `unknown_field` until a plan adds them (the rule is "the CLI's long option names").
+5. "Generates it from the table": the Arguments and Why columns are prose, so the spec is kept equal to the table by a test (columns, rows, verbs on main), not generated.
+6. "WAL" in the thread rule: the store uses the default journal, not WAL (engineering notes); the busy timeout settles two writers.
+7. `busy_timeout_ms` bounds the brain open and its brains.json lock, like `--busy-timeout`. A settings write to `user.db` keeps its own 5000 ms, as in the CLI.
+
+**Choices the plan left open, and where Itay answered** (`decision:2026-11-22-plan29-stop-and-ask`): SA-1 to SA-5, the stubs, the thread rule (thread-safe engine, not one lock), purge without a bin, and the local version (higher counter). Mine, flagged in the final report: an env path that is relative, and a `flags`, `capabilities` or `busy_timeout_ms` this build does not know, fail `invalid_argument` at open; `memory.import`'s `origin` and the like are unknown members; the keep-by-authorship mapping runs inside the write transaction.
+
+**What is draft copy.** Every `invalid_argument` line of open, call, member and `keep: local`, the `unknown_field` request warning, and the stubs' C-15 reuse are `decision:open-2026-11-22-plan29-call-copy` (owner Story Weaver). The `archived_hidden` search line is `decision:open-2026-11-22-archived-hidden-search-line`. R29-1 is approved and printed word for word.
+
+**Claims, run.** Each command below was run on the committed tree it names; the gate lines are in `.claude/REVIEW_REQUEST`.
+- `git grep -n 'getenv("HOME")\|XDG_' src/` lists only `src/cli_env.c` (plus comments): `scripts/check-api-boundaries.sh`, ctest `api_boundaries`, which also fails on 13 injected violations (`tests/test_api_boundaries.sh`).
+- `remember_run` is not in the header, `remember_api.c` creates no thread and forks nothing: the same script.
+- TSan: `remember_tests --only library_api` built with `-fsanitize=thread`: 56 tests, 0 warnings, including the three two-thread tests.
+- A mutation run of 28 one-clause changes (copy of the tree, rebuild after each, `--only library_api` or `store`): 25 killed, each by the tests named below, 3 equivalent. Killed: `struct_size` not checked (`open_small_struct_size_fails`), relative `data_dir` allowed (`open_relative_data_dir_fails`), unknown flag bits allowed (`open_unknown_flag_capability_or_long_timeout_fails`), timeout 0 as 5000 (`busy_timeout_ms_zero_means_2000`), `request_id` not copied (`call_copies_request_id`), single-bin arity dropped (`get_update_delete_rekey_with_zero_or_two_bins_fail_invalid_argument`), a wrong live-or-deleted clause (`list_takes_several_bins_and_search_takes_several_bins`), the busy flag unchecked (`call_same_handle_two_threads_handle_busy`), the commit hook never vetoing and `cancelled` made retryable (`call_progress_cancel_rolls_back`), `>=` for `>` in the classifier (`store_versions_from_device_marks_the_ones_this_device_wrote_more_in`), NULL confirm as yes (`null_confirm_is_never_yes`), exit 1 for exit 5 (`plugin_add_trust_plugin_hook_null_confirm_exit_5`), unknown members not warned (four tests), `archived_hidden` dropped (`search_reply_has_archived_hidden_zero_when_there_is_no_archive`), `no_create` not passed (`open_no_create_flag_missing_brain_fails_like_cli_and_default_creates`), the processes capability inverted (`capability_processes_decides_whether_a_matching_write_makes_an_outbox_row`), `version` not checked (`call_malformed_json_is_invalid_argument`), the diag buffers shared across threads (`two_handles_keep_their_own_state_across_interleaved_calls`), HOME read for the event's brain path (`handle_events_show_the_absolute_brain_path_and_never_a_home_tilde`), keep by authorship ignoring the counters (two tests), strict from the env (`call_has_no_strict_mode_warnings_stay_in_reply`), the env strings not copied (many tests), the list cursor losing its mask (three tests), the stream pair shared across threads (a crash). Equivalent, kept: `g_env` shared across threads (after the commit gate nothing reads the env but the `user.db` rules read, which answers the same), `g_call` shared (the reply type is read before the run; the progress callback reaches the commit hook through its own context), `g_warning_count` shared (only `--strict`, which a call never sets, reads it). Their `_Thread_local` is still right and TSan is clean; a test that proves them needs a hook at the start of a call, which the API does not have. A first run of the mutants was thrown away: a restored file kept an old mtime, so the next build kept a mutant's object.
+- The table and spec checks have their own mutation cases in suite `cli` (`cli_verbs_columns_must_match_the_table`, `cli_verbs_request_section_must_match_the_table`, `cli_verbs_table_row_must_dispatch_to_its_own_verb`): each cell of a row, a missing row either way, a malformed request row, a missing section.
+- `remember_tests` calls the CLI and the library on twin brains for 48 requests; `members_are_cli_long_names_with_underscores` is the proof of "the same result as the CLI with `--json`".
+
+**Surfaced, not fixed.**
+- Plan 33 (a parallel worktree) adds `plugin_approval_required` and `hook_approval_required` to `diag.h` and `diag.c` too: expect a textual merge conflict in those two catalogs; keep one copy of each name. The stubs print C-15 for all three requests, and "Nothing was installed." is false for `plugin.trust` and `plugin.hook` (copy item F of `decision:open-2026-11-22-plan29-call-copy`).
+- An import joins the version vectors of the two snapshots it stores, so the stored incoming snapshot never has a higher counter for this device than the local one. The keep-by-authorship mapping for "the incoming snapshot is the local one" is therefore reachable only from a hand-edited conflict row; `conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label` forges one.
+- `capabilities` other than `PROCESSES` and the `dispatch`, `token` callbacks are stored and read by nothing yet (plans 35 to 41).
+- `util_read_stdin` still reads the process's stdin: a request can never reach it (a body of `-` goes after `--`, `text` goes as `--text=VALUE`), and `tests/test_library_api.c` has the request with body `-` in the parity table.
+- A cancel asks about the commit of the call's own write. The open's writes (the brain file and its sidecar, the `brains.json` row, the expiry clear) are not asked, so a cancelled first write still leaves an empty brain behind.
 
 ## Review Notes
