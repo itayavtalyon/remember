@@ -500,6 +500,13 @@ TEST(list_takes_several_bins_and_search_takes_several_bins)
     ASSERT_STR_CONTAINS(reply, "\"key\":\"gone\"");
     ASSERT_STR_NOT_CONTAINS(reply, "\"key\":\"old\"");
     free(reply);
+    /* One bin of any kind is the CLI's own flag: expired and deleted memories are found. */
+    reply = call(h, REQ("memory.get", "{\"key\":\"old\",\"bin\":[\"expired\"]}"));
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"alpha old\"");
+    free(reply);
+    reply = call(h, REQ("memory.get", "{\"key\":\"gone\",\"bin\":[\"deleted\"]}"));
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"alpha gone\"");
+    free(reply);
     /* One bin is the CLI's own flag. */
     reply = call(h, REQ("memory.list", "{\"bin\":[\"deleted\"]}"));
     ASSERT_STR_CONTAINS(reply, "\"count\":1,\"total\":1,");

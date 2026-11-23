@@ -536,7 +536,10 @@ static char *versions_detail_json(const StoreConflictVersions *v)
     size_t i = 0;
     bool closed = false;
 
-    if (fp == NULL || fputs("{\"versions\":[", fp) < 0) {
+    if (fp == NULL) {
+        return NULL;
+    }
+    if (fputs("{\"versions\":[", fp) < 0) {
         goto fail;
     }
     for (i = 0; i < v->count; i++) {
@@ -555,9 +558,7 @@ static char *versions_detail_json(const StoreConflictVersions *v)
     return buf;
 
 fail:
-    if (fp != NULL) {
-        (void)fclose(fp);
-    }
+    (void)fclose(fp);
     free(buf);
     return NULL;
 }
