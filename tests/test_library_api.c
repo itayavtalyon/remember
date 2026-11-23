@@ -47,6 +47,7 @@ static void given_fixture(Fixture *f)
     char *dir = NULL;
     size_t n = 0;
 
+    memset(f, 0, sizeof(*f));
     f->brain = make_temp_db_path();
     ASSERT_TRUE(f->brain != NULL);
     if (f->brain == NULL) { // asserts do not stop the test; the analyzer needs the path cut
@@ -727,6 +728,9 @@ TEST(write_without_them_is_human_no_id)
 /* Make the CLI of this test read the fixture's data dir. */
 static void use_data_dir(const Fixture *f)
 {
+    if (f->xdg == NULL) {
+        return;
+    }
     // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
     ASSERT_EQ_INT(setenv("XDG_DATA_HOME", f->xdg, 1), 0);
 }
