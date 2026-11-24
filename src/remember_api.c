@@ -222,7 +222,7 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
     if (error_json != NULL) {
         *error_json = failure;
     } else {
-        remember_free(failure);
+        free(failure);
     }
     return rc;
 }

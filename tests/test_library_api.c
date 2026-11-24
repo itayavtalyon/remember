@@ -5,7 +5,6 @@
 #include "diag.h"
 #include "events.h"
 #include "harness.h"
-#include "jsonread.h"
 #include "normalize.h"
 #include "register.h"
 #include "remember.h"
@@ -2740,21 +2739,23 @@ TEST(a_call_from_a_progress_callback_on_its_own_handle_is_handle_busy_and_the_ou
    pointers before it looked at struct_size. The 8 bytes end at a page nobody may read. */
 TEST(open_reads_nothing_past_a_short_struct_size)
 {
-    long page = sysconf(_SC_PAGESIZE);
-    unsigned char *mem = (unsigned char *)mmap(NULL, (size_t)page * 2U, PROT_READ | PROT_WRITE,
-                                               MAP_PRIVATE | MAP_ANON, -1, 0);
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    /* Words, so the env's 8-byte alignment holds without a cast through void *. */
+    uint64_t *mem =
+        (uint64_t *)mmap(NULL, page * 2U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    size_t words = page / sizeof(uint64_t);
     RememberEnv *env = NULL;
 
     ASSERT_TRUE(mem != MAP_FAILED);
     if (mem == MAP_FAILED) {
         return;
     }
-    ASSERT_EQ_INT(mprotect(mem + page, (size_t)page, PROT_NONE), 0);
-    env = (RememberEnv *)(void *)(mem + page - 8);
+    ASSERT_EQ_INT(mprotect(&mem[words], page, PROT_NONE), 0);
+    env = (RememberEnv *)&mem[words - 1U];
     env->struct_size = 8U;
     assert_open_fails(env, "/tmp/remember-short-env.db", "the env's struct_size is too small.",
                       "Set struct_size to sizeof(RememberEnv).");
-    ASSERT_EQ_INT(munmap(mem, (size_t)page * 2U), 0);
+    ASSERT_EQ_INT(munmap(mem, page * 2U), 0);
 }
 
 TEST(open_takes_a_null_error_json)
@@ -2825,7 +2826,7 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
     enum { MEMBERS = 100000 };
     Fixture f;
     RememberHandle *h = NULL;
-    size_t cap = (size_t)MEMBERS * 16U + 256U;
+    size_t cap = ((size_t)MEMBERS * 16U) + 256U;
     char *request = (char *)malloc(cap);
     size_t at = 0;
     int i = 0;
@@ -2850,7 +2851,7 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
     reply = call(h, request);
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
-    seconds = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    seconds = (double)(t1.tv_sec - t0.tv_sec) + ((double)(t1.tv_nsec - t0.tv_nsec) / 1e9);
     ASSERT_STR_CONTAINS(reply, "\"data\":{\"count\":0,\"tags\":[]}");
     ASSERT_TRUE(seconds < 10.0);
     free(reply);
