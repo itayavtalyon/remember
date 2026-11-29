@@ -10,16 +10,18 @@
 #include "jsonread.h"
 #include "outbox.h"
 #include "output.h"
-#include "plugin_manifest.h"
+#include "plugin_manifest.h" // IWYU pragma: keep
 #include "preflight.h"
-#include "remember_env.h"
+#include "remember_env.h" // IWYU pragma: keep
 #include "run_env.h"
 #include "store.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h> // IWYU pragma: keep
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h> // IWYU pragma: keep
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
