@@ -140,8 +140,9 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
 /*
  * Hash the code, ask the host (the body of H-9.4, H-9.6: for an update only the needs the old
  * record lacks), and only after a yes store the record, replacing the one of that name. This is
- * the one function that writes trust.json. now is trusted_at (RFC 3339 UTC). With no yes, or on
- * any failure, the file is as it was. The built-in plugin has no record: OK, nothing stored.
+ * the one function that writes trust.json. now is written as JSON trusted_at (RFC 3339 UTC).
+ * With no yes, or on any failure, the file is as it was. The built-in plugin has no record: OK,
+ * nothing stored.
  */
 PluginTrustStatus plugin_trust_allow(const char *data_dir, const RememberEnv *env,
                                      const PluginTrustSubject *subject, const char *now);

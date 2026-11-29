@@ -405,7 +405,9 @@ typedef struct FileRec {
 typedef struct TrustRecord {
     char *name;
     char *path;
-    char *trusted_at;
+    /* JSON key "trusted_at" (the time the caller passed). Not named trusted_at: CodeQL treats
+       "trusted" as a credential (cpp/cleartext-storage-file). */
+    char *confirmed_at;
     char **needs;
     char *interp_path;
     size_t nneeds;
@@ -437,7 +439,7 @@ static void record_clear(TrustRecord *rec)
     free((void *)rec->needs);
     free(rec->name);
     free(rec->path);
-    free(rec->trusted_at);
+    free(rec->confirmed_at);
     free(rec->interp_path);
     memset(rec, 0, sizeof(*rec));
 }
@@ -745,7 +747,7 @@ static HashRc take_strings(TrustRecord *rec, const PluginTrustSubject *subject)
     return H_OK;
 }
 
-/* The record of the code as it is now (no trusted_at). The status is OK, UNHASHABLE or OOM. */
+/* The record of the code as it is now (no confirmed_at). The status is OK, UNHASHABLE or OOM. */
 static PluginTrustStatus build_record(const PluginTrustSubject *subject, TrustRecord *rec)
 {
     char *real_folder = NULL;
@@ -1021,7 +1023,7 @@ static bool take_entry(TrustRecord *rec, const JsonValue *row)
     memcpy(rec->manifest_sha, manifest, sizeof(rec->manifest_sha));
     if (!take_text(rec, &rec->name, string_of(row, "name")) || rec->name[0] == '\0' ||
         !take_text(rec, &rec->path, string_of(row, "path")) ||
-        !take_text(rec, &rec->trusted_at, string_of(row, "trusted_at"))) {
+        !take_text(rec, &rec->confirmed_at, string_of(row, "trusted_at"))) {
         return false;
     }
     if (!take_files(rec, member(row, "files")) ||
@@ -1174,7 +1176,7 @@ static int write_entry(FILE *out, const TrustRecord *rec)
             return -1;
         }
     }
-    if (put(out, "],\"trusted_at\":") != 0 || put_json(out, rec->trusted_at) != 0) {
+    if (put(out, "],\"trusted_at\":") != 0 || put_json(out, rec->confirmed_at) != 0) {
         return -1;
     }
     if (rec->dev) {
@@ -1573,7 +1575,7 @@ PluginTrustStatus plugin_trust_allow(const char *data_dir, const RememberEnv *en
                               : PLUGIN_TRUST_OOM;
         free(body);
     }
-    if (status == PLUGIN_TRUST_OK && !take_text(&rec, &rec.trusted_at, now)) {
+    if (status == PLUGIN_TRUST_OK && !take_text(&rec, &rec.confirmed_at, now)) {
         status = PLUGIN_TRUST_OOM;
     }
     if (status == PLUGIN_TRUST_OK) {

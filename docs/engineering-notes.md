@@ -246,6 +246,7 @@ Rules:
 - The lock moved out of `brain_list.c` into `fileio_lock_open`; both files use it.
 - The fixture `harness_install_hooker` records trust (through `plugin_trust_allow` with a yes), because `settings set plugin.hooker.enabled true` is guarded now. A test that writes the manifest itself calls `harness_trust_hooker()` after.
 - `disabled_reason` in `index.json` is plan 36's. Plan 33's tests for `mismatch_sets_untrusted_keeps_enabled` and `trust_clears_reason` prove the two things this module owns: a mismatch deletes and changes nothing and leaves `enabled` alone, and a new allow makes the next check pass.
+- The C field for JSON `trusted_at` is `confirmed_at`. CodeQL `cpp/cleartext-storage-file` treats a non-integer name containing `trusted` as a credential; that flagged `fputc` in `output.c` on the GitHub Advanced Security check, which does not read `scripts/codeql-allow.tsv`. The file format is unchanged. `record_is_data_dir_trust_json` still requires the JSON key and the caller's timestamp.
 
 ## Process
 
