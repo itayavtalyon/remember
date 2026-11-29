@@ -5099,6 +5099,141 @@ static int commit_write(Store *s)
     return exec_sql(s->db, "COMMIT;", err_unused, 0U, &s->last);
 }
 
+/* ---- outbox rows for the dispatcher (plan 35). No new column. -------------------------------- */
+
+static char *dup_or_empty(const unsigned char *text)
+{
+    return dup_str(text != NULL ? (const char *)text : "");
+}
+
+static void outbox_row_clear(StoreOutboxRow *row)
+{
+    free(row->event_id);
+    free(row->type);
+    free(row->payload);
+    free(row->recipients);
+    free(row->created_at);
+    memset(row, 0, sizeof(*row));
+}
+
+StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
+{
+    static const char k_sql[] = "SELECT rowid, event_id, type, payload, recipients, created_at "
+                                "FROM outbox ORDER BY rowid;";
+    sqlite3_stmt *stmt = NULL;
+    StoreOutboxRow *rows = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    int step = 0;
+
+    if (out == NULL || n == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    *out = NULL;
+    *n = 0;
+    if (s == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    if (sqlite3_prepare_v2(s->db, k_sql, -1, &stmt, NULL) != SQLITE_OK) {
+        capture_sqlite_error(s->db, &s->last);
+        return STORE_ERR_SQLITE;
+    }
+    while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+        StoreOutboxRow *grown = NULL;
+
+        if (count == cap) {
+            size_t ncap = cap == 0U ? (size_t)GROW_MIN_CAP : cap * 2U;
+
+            grown = (StoreOutboxRow *)realloc(rows, ncap * sizeof(*rows));
+            if (grown == NULL) {
+                step = SQLITE_NOMEM;
+                break;
+            }
+            rows = grown;
+            cap = ncap;
+        }
+        memset(&rows[count], 0, sizeof(rows[count]));
+        rows[count].rowid = sqlite3_column_int64(stmt, 0);
+        rows[count].event_id = dup_or_empty(sqlite3_column_text(stmt, 1));
+        rows[count].type = dup_or_empty(sqlite3_column_text(stmt, 2));
+        rows[count].payload = dup_or_empty(sqlite3_column_text(stmt, 3));
+        rows[count].recipients = dup_or_empty(sqlite3_column_text(stmt, 4));
+        rows[count].created_at = dup_or_empty(sqlite3_column_text(stmt, 5));
+        if (rows[count].event_id == NULL || rows[count].type == NULL ||
+            rows[count].payload == NULL || rows[count].recipients == NULL ||
+            rows[count].created_at == NULL) {
+            step = SQLITE_NOMEM;
+            break;
+        }
+        count++;
+    }
+    (void)sqlite3_finalize(stmt);
+    if (step != SQLITE_DONE) {
+        size_t i = 0;
+
+        if (step != SQLITE_NOMEM) {
+            capture_sqlite_error(s->db, &s->last);
+        }
+        for (i = 0; i < count; i++) {
+            outbox_row_clear(&rows[i]);
+        }
+        if (count < cap && rows != NULL) {
+            outbox_row_clear(&rows[count]);
+        }
+        free(rows);
+        return step == SQLITE_NOMEM ? STORE_ERR_OOM : STORE_ERR_SQLITE;
+    }
+    *out = rows;
+    *n = count;
+    return STORE_OK;
+}
+
+void store_outbox_free(StoreOutboxRow *rows, size_t n)
+{
+    size_t i = 0;
+
+    if (rows == NULL) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        outbox_row_clear(&rows[i]);
+    }
+    free(rows);
+}
+
+StoreStatus store_outbox_set_recipients(Store *s, const char *event_id, const char *recipients)
+{
+    char err_unused[1];
+    const char *binds[2];
+
+    if (s == NULL || event_id == NULL || recipients == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    binds[0] = recipients;
+    binds[1] = event_id;
+    if (exec_bound(s->db, "UPDATE outbox SET recipients = ?1 WHERE event_id = ?2;", binds, 2,
+                   err_unused, 0U, &s->last) != 0) {
+        return STORE_ERR_SQLITE;
+    }
+    return STORE_OK;
+}
+
+StoreStatus store_outbox_delete(Store *s, const char *event_id)
+{
+    char err_unused[1];
+    const char *binds[1];
+
+    if (s == NULL || event_id == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    binds[0] = event_id;
+    if (exec_bound(s->db, "DELETE FROM outbox WHERE event_id = ?1;", binds, 1, err_unused, 0U,
+                   &s->last) != 0) {
+        return STORE_ERR_SQLITE;
+    }
+    return STORE_OK;
+}
+
 StoreStatus store_set_events(Store *s, const StoreEvents *cfg)
 {
     char err_unused[1];

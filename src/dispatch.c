@@ -1,0 +1,1785 @@
+#include "dispatch.h"
+
+#include "appio.h"
+#include "cmd_plugin.h"
+#include "commands_common.h"
+#include "diag.h"
+#include "events.h"
+#include "exit_codes.h"
+#include "fileio.h"
+#include "jsonread.h"
+#include "outbox.h"
+#include "output.h"
+#include "preflight.h"
+#include "run_env.h"
+#include "util.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+/* glibc hides timegm under _POSIX_C_SOURCE. */
+extern time_t timegm(struct tm *utc);
+
+/* A forked child that execs or _exit drops its counters. Write them to a
+   pid-specific file beside LLVM_PROFILE_FILE so the coverage merge can read
+   them. No-op when the process is not instrumented. */
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wreserved-identifier"
+#endif
+extern void __llvm_profile_set_filename(const char *name) __attribute__((weak));
+extern int __llvm_profile_write_file(void) __attribute__((weak));
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+static void flush_child_profile(void)
+{
+    const char *tmpl = NULL;
+    char name[1024];
+    char *mark = NULL;
+
+    if (__llvm_profile_set_filename == NULL || __llvm_profile_write_file == NULL) {
+        return;
+    }
+    tmpl = getenv("LLVM_PROFILE_FILE"); // NOLINT(concurrency-mt-unsafe)
+    if (tmpl == NULL || snprintf(name, sizeof(name), "%s", tmpl) >= (int)sizeof(name)) {
+        return;
+    }
+    mark = strstr(name, "%p");
+    if (mark != NULL) {
+        char rest[1024];
+        int nw = snprintf(rest, sizeof(rest), "%d%s", (int)getpid(), mark + 2);
+
+        if (nw < 0 || (size_t)(mark - name) + (size_t)nw >= sizeof(name)) {
+            return;
+        }
+        memcpy(mark, rest, (size_t)nw + 1U);
+    }
+    __llvm_profile_set_filename(name);
+    (void)__llvm_profile_write_file();
+}
+
+#ifdef REMEMBER_TEST_CLI
+static void test_host_dispatch(void *ctx, const char *brain_path)
+{
+    (void)ctx;
+    (void)brain_path;
+}
+#endif
+
+static bool env_flag(const char *key)
+{
+#ifdef REMEMBER_TEST_CLI
+    const char *v = getenv(key); // NOLINT(concurrency-mt-unsafe)
+
+    return v != NULL && strcmp(v, "1") == 0;
+#else
+    (void)key;
+    return false;
+#endif
+}
+
+enum {
+    STDERR_CAP = 1048576,
+    KILL_GRACE_S = 5,
+    LOG_OLD_S = 7 * 86400,
+    DAY_S = 86400,
+    LANE_MAX = 4,
+    STAMP_CAP = 32,
+    ID_CAP = 48,
+    KEY_CAP = 256,
+    POLL_SLICE_MS = 200
+};
+
+typedef struct {
+    long long backoff_s;
+    OutboxState state;
+    bool has_retry;
+    char pad_head_[3];
+    char entry[EVENT_HOOK_CAP];
+    char retry[STAMP_CAP];
+    char pad_tail_[7];
+} Recip;
+
+typedef struct {
+    char *chain_json;
+    long long chain_len;
+    long long depth;
+    char origin[8];
+    char event_id[ID_CAP];
+    char event_type[32];
+    char memory_id[ID_CAP];
+    char key[KEY_CAP];
+    char hook[EVENT_HOOK_CAP];
+    char run_id[ID_CAP];
+    bool has_key;
+    char pad_[6];
+} Payload;
+
+typedef struct {
+    long long waited_s;
+    long long chain_len;
+    long long age_days;
+    int handle;
+    bool busy;
+    bool reset_chain;
+    char pad_[2];
+    char event_id[ID_CAP];
+    char entry[EVENT_HOOK_CAP];
+    char tail_[7];
+} Lane;
+
+static bool g_cli = false;
+static const char *g_argv0 = NULL;
+static DispatchStartFn g_start = NULL;
+static DispatchPollFn g_poll = NULL;
+static void *g_spawn_ctx = NULL;
+static long long (*g_now)(void *) = NULL;
+static void (*g_sleep)(void *, long long) = NULL;
+static void *g_clock_ctx = NULL;
+static int (*g_kill)(pid_t, int) = NULL;
+static int g_abandon_after = 0;
+static int g_started = 0;
+static bool g_detach_fails = false;
+static size_t g_forks = 0;
+
+static const JsonValue *member(const JsonValue *obj, const char *key)
+{
+    size_t i = 0;
+
+    if (obj == NULL || obj->type != JSON_OBJECT) {
+        return NULL;
+    }
+    for (i = 0; i < obj->u.object.n; i++) {
+        if (strcmp(obj->u.object.members[i].key, key) == 0) {
+            return obj->u.object.members[i].value;
+        }
+    }
+    return NULL;
+}
+
+static const char *str_member(const JsonValue *obj, const char *key)
+{
+    const JsonValue *value = member(obj, key);
+
+    if (value == NULL || value->type != JSON_STRING) {
+        return NULL;
+    }
+    return value->u.string.bytes;
+}
+
+static void copy_str(char *out, size_t cap, const char *src)
+{
+    if (out == NULL || cap == 0U) {
+        return;
+    }
+    if (src == NULL) {
+        out[0] = '\0';
+        return;
+    }
+    (void)snprintf(out, cap, "%s", src);
+}
+
+static long long now_s(void)
+{
+    if (g_now != NULL) {
+        return g_now(g_clock_ctx);
+    }
+    return (long long)time(NULL);
+}
+
+static void sleep_until(long long when)
+{
+    long long left = 0;
+
+    if (g_sleep != NULL) {
+        g_sleep(g_clock_ctx, when);
+        return;
+    }
+    left = when - now_s();
+    if (left > 0) {
+        (void)sleep((unsigned)left);
+    }
+}
+
+static int send_signal(pid_t pid, int sig)
+{
+    if (g_kill != NULL) {
+        return g_kill(pid, sig);
+    }
+    return kill(pid, sig);
+}
+
+static int stamp_now(char *out, size_t cap)
+{
+    time_t t = (time_t)now_s();
+    struct tm tm;
+
+    if (gmtime_r(&t, &tm) == NULL) {
+        return -1;
+    }
+    (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02d.000Z", tm.tm_year + 1900, tm.tm_mon + 1,
+                   tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return 0;
+}
+
+static void format_stamp(long long unix_s, char *out, size_t cap)
+{
+    time_t t = (time_t)unix_s;
+    struct tm tm;
+
+    if (out == NULL || cap == 0U) {
+        return;
+    }
+    out[0] = '\0';
+    if (gmtime_r(&t, &tm) == NULL) {
+        return;
+    }
+    (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02d.000Z", tm.tm_year + 1900, tm.tm_mon + 1,
+                   tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+static long long stamp_unix(const char *text)
+{
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int s = 0;
+    struct tm tm;
+
+    if (text == NULL || sscanf(text, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) {
+        return 0;
+    }
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = s;
+    return (long long)timegm(&tm);
+}
+
+static long long mono_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (long long)ts.tv_sec * 1000 + (long long)ts.tv_nsec / 1000000;
+}
+
+void dispatch_set_cli(bool on)
+{
+    g_cli = on;
+}
+
+void dispatch_set_argv0(const char *argv0)
+{
+    g_argv0 = argv0;
+}
+
+void dispatch_set_spawn(DispatchStartFn start, DispatchPollFn poll, void *ctx)
+{
+    g_start = start;
+    g_poll = poll;
+    g_spawn_ctx = ctx;
+}
+
+void dispatch_set_clock(long long (*now)(void *ctx), void (*sleep_fn)(void *ctx, long long unix_s),
+                        void *ctx)
+{
+    g_now = now;
+    g_sleep = sleep_fn;
+    g_clock_ctx = ctx;
+}
+
+void dispatch_set_kill(int (*fn)(pid_t pid, int sig))
+{
+    g_kill = fn;
+}
+
+void dispatch_set_abandon_after(int n)
+{
+    g_abandon_after = n;
+    g_started = 0;
+}
+
+void dispatch_set_detach_fails(bool fail)
+{
+    g_detach_fails = fail;
+}
+
+size_t dispatch_real_forks(void)
+{
+    return g_forks;
+}
+
+void dispatch_reset_forks(void)
+{
+    g_forks = 0;
+}
+
+static int mkdir_p(const char *path)
+{
+    char buf[REMEMBER_PATH_MAX];
+    size_t i = 0;
+    size_t n = 0;
+
+    if (path == NULL || snprintf(buf, sizeof(buf), "%s", path) >= (int)sizeof(buf)) {
+        return -1;
+    }
+    n = strlen(buf);
+    for (i = 1; i < n; i++) {
+        if (buf[i] != '/') {
+            continue;
+        }
+        buf[i] = '\0';
+        if (mkdir(buf, 0700) != 0 && errno != EEXIST) {
+            return -1;
+        }
+        buf[i] = '/';
+    }
+    if (mkdir(buf, 0700) != 0 && errno != EEXIST) {
+        return -1;
+    }
+    return 0;
+}
+
+int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
+{
+    char path[REMEMBER_PATH_MAX];
+    char parents[REMEMBER_PATH_MAX];
+    int got = 0;
+
+    if (fd == NULL || brain_path == NULL) {
+        return -1;
+    }
+    *fd = -1;
+    if (snprintf(path, sizeof(path), "%s.d/outbox.lock", brain_path) >= (int)sizeof(path)) {
+        return -1;
+    }
+    (void)snprintf(parents, sizeof(parents), "%s", path);
+    if (fileio_mkdir_parents(parents, NULL) != 0) {
+        return -1;
+    }
+    got = fileio_lock_open(path, timeout_ms);
+    if (got < 0) {
+        return got == FILEIO_LOCK_BUSY ? -2 : -1;
+    }
+    *fd = got;
+    return 0;
+}
+
+void dispatch_unlock(int fd)
+{
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+}
+
+static int write_all(int fd, const char *text)
+{
+    size_t left = text != NULL ? strlen(text) : 0U;
+    const char *p = text;
+
+    while (left > 0U) {
+        ssize_t n = write(fd, p, left);
+
+        /* Both conditions run on a successful write; the bodies are the
+           interrupted and failed cases. */
+        if (n < 0 && errno != EINTR) {
+            return -1;
+        }
+        if (n < 0) {
+            continue;
+        }
+        p += (size_t)n;
+        left -= (size_t)n;
+    }
+    return 0;
+}
+
+__attribute__((noinline)) static int capped_write(FILE *out, size_t *wrote, const char *buf,
+                                                  size_t n)
+{
+    size_t take = n;
+
+    if (out == NULL || *wrote >= (size_t)STDERR_CAP) {
+        return 0;
+    }
+    if (*wrote + take > (size_t)STDERR_CAP) {
+        take = (size_t)STDERR_CAP - *wrote;
+    }
+    if (take > 0U && fwrite(buf, 1U, take, out) != take) {
+        return -1;
+    }
+    *wrote += take;
+    return 0;
+}
+
+static _Noreturn void child_exec(const DispatchJob *job, int in_read, int err_write)
+{
+    int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    char *empty_env[] = {NULL};
+
+    if (job->cwd != NULL && job->cwd[0] != '\0' && chdir(job->cwd) != 0) {
+        _exit(127);
+    }
+    if (setpgid(0, 0) != 0) {
+        _exit(127);
+    }
+    if (dup2(in_read, STDIN_FILENO) < 0) {
+        _exit(127);
+    }
+    if (devnull >= 0) {
+        (void)dup2(devnull, STDOUT_FILENO);
+    }
+    if (dup2(err_write, STDERR_FILENO) < 0) {
+        _exit(127);
+    }
+    (void)close(in_read);
+    (void)close(err_write);
+    if (devnull >= 0) {
+        (void)close(devnull);
+    }
+    flush_child_profile();
+    execve(job->argv[0], job->argv, job->envp != NULL ? job->envp : empty_env);
+    flush_child_profile();
+    _exit(127);
+}
+
+static void note_status(DispatchJob *job, int status, bool timed_out)
+{
+    job->timed_out = timed_out;
+    job->done = true;
+    if (timed_out) {
+        job->exit_code = 1;
+        job->signal_no = SIGKILL;
+        return;
+    }
+    /* A signalled child is not a normal exit. Both sides of each ternary run
+       across the suite; a signalled child takes the other side. */
+    job->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    job->signal_no = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+}
+
+int dispatch_execute(DispatchJob *job)
+{
+    int in_pipe[2] = {-1, -1};
+    int err_pipe[2] = {-1, -1};
+    pid_t pid = 0;
+    FILE *err = NULL;
+    size_t wrote = 0;
+    long long deadline = 0;
+    bool timed_out = false;
+    int status = 0;
+    bool reaped = false;
+
+    if (job == NULL || job->argv == NULL || job->argv[0] == NULL) {
+        return -1;
+    }
+    job->exit_code = 1;
+    job->timed_out = false;
+    job->done = false;
+    job->signal_no = 0;
+    if (env_flag("REMEMBER_TEST_PIPE_FAIL") || pipe(in_pipe) != 0 || pipe(err_pipe) != 0) {
+        dispatch_unlock(in_pipe[0]);
+        dispatch_unlock(in_pipe[1]);
+        dispatch_unlock(err_pipe[0]);
+        dispatch_unlock(err_pipe[1]);
+        return -1;
+    }
+    if (job->stderr_path != NULL) {
+        int fd = open(job->stderr_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+
+        if (fd >= 0) {
+            err = fdopen(fd, "w");
+            if (err == NULL) {
+                (void)close(fd);
+            }
+        }
+    }
+    pid = env_flag("REMEMBER_TEST_EXEC_FORK_FAIL") ? (pid_t)-1 : fork();
+    g_forks++;
+    if (pid < 0) {
+        if (err != NULL) {
+            (void)fclose(err);
+        }
+        dispatch_unlock(in_pipe[0]);
+        dispatch_unlock(in_pipe[1]);
+        dispatch_unlock(err_pipe[0]);
+        dispatch_unlock(err_pipe[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        (void)close(in_pipe[1]);
+        (void)close(err_pipe[0]);
+        child_exec(job, in_pipe[0], err_pipe[1]);
+    }
+    (void)setpgid(pid, pid);
+    (void)close(in_pipe[0]);
+    (void)close(err_pipe[1]);
+    (void)write_all(in_pipe[1], job->stdin_text);
+    (void)close(in_pipe[1]);
+    deadline = mono_ms() + (job->timeout_ms > 0 ? job->timeout_ms : 60000);
+    while (!reaped && !timed_out) {
+        struct pollfd pfd = {.fd = err_pipe[0], .events = POLLIN};
+        long long left = deadline - mono_ms();
+        int slice = left > (long long)POLL_SLICE_MS ? POLL_SLICE_MS : (int)left;
+        int pr = 0;
+
+        if (left <= 0) {
+            timed_out = true;
+            break;
+        }
+        pr = poll(&pfd, 1, slice);
+        if (pr > 0) {
+            char buf[3000];
+            ssize_t n = read(err_pipe[0], buf, sizeof(buf));
+
+            if (n > 0) {
+                (void)capped_write(err, &wrote, buf, (size_t)n);
+            }
+        }
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            reaped = true;
+        }
+    }
+    if (!reaped) {
+        (void)send_signal(-pid, SIGTERM);
+        sleep_until(now_s() + (long long)KILL_GRACE_S);
+        (void)send_signal(-pid, SIGKILL);
+        (void)waitpid(pid, &status, 0);
+        timed_out = true;
+    }
+    (void)close(err_pipe[0]);
+    if (err != NULL) {
+        (void)fclose(err);
+    }
+    note_status(job, status, timed_out);
+    return 0;
+}
+
+static int start_job(DispatchJob *job, int *handle)
+{
+    if (g_start != NULL) {
+        return g_start(job, handle, g_spawn_ctx);
+    }
+    /* The CLI is synchronous. The coverage CLI can pretend the run is still
+       going, so the lane cap and the same-entry hold run in this process. */
+    if (env_flag("REMEMBER_TEST_HOLD_RUN")) {
+        job->done = false;
+        job->exit_code = 0;
+        job->timed_out = false;
+        *handle = 1;
+        return 0;
+    }
+    if (dispatch_execute(job) != 0) {
+        return -1;
+    }
+    job->done = true;
+    return 0;
+}
+
+static int poll_job(int handle, DispatchJob *job)
+{
+    if (g_poll != NULL) {
+        return g_poll(handle, job, g_spawn_ctx);
+    }
+    return 1;
+}
+
+static bool split_entry(const char *entry, char *plugin, size_t plugin_cap, char *action,
+                        size_t action_cap)
+{
+    const char *name = NULL;
+    const char *slash = NULL;
+
+    if (entry == NULL || strncmp(entry, "plugin/", 7) != 0) {
+        return false;
+    }
+    name = entry + 7;
+    slash = strchr(name, '/');
+    if (slash == NULL || slash == name || slash[1] == '\0') {
+        return false;
+    }
+    if ((size_t)(slash - name) >= plugin_cap || strlen(slash + 1) >= action_cap) {
+        return false;
+    }
+    memcpy(plugin, name, (size_t)(slash - name));
+    plugin[slash - name] = '\0';
+    (void)snprintf(action, action_cap, "%s", slash + 1);
+    return true;
+}
+
+static OutboxState state_of(const char *text)
+{
+    if (text != NULL && strcmp(text, "done") == 0) {
+        return OUTBOX_DONE;
+    }
+    if (text != NULL && strcmp(text, "failed") == 0) {
+        return OUTBOX_FAILED;
+    }
+    if (text != NULL && strcmp(text, "halted") == 0) {
+        return OUTBOX_HALTED;
+    }
+    return OUTBOX_PENDING;
+}
+
+static const char *state_name(OutboxState state)
+{
+    if (state == OUTBOX_DONE) {
+        return "done";
+    }
+    if (state == OUTBOX_FAILED) {
+        return "failed";
+    }
+    if (state == OUTBOX_HALTED) {
+        return "halted";
+    }
+    return "pending";
+}
+
+static int parse_recipients(const char *json, Recip **out, size_t *n)
+{
+    JsonValue *root = NULL;
+    Recip *rows = NULL;
+    size_t i = 0;
+
+    *out = NULL;
+    *n = 0;
+    if (json == NULL || jsonread_parse(json, strlen(json), &root) != JSONREAD_OK ||
+        root->type != JSON_ARRAY) {
+        jsonread_free(root);
+        return -1;
+    }
+    rows = (Recip *)calloc(root->u.array.n > 0U ? root->u.array.n : 1U, sizeof(*rows));
+    if (rows == NULL) {
+        jsonread_free(root);
+        return -1;
+    }
+    for (i = 0; i < root->u.array.n; i++) {
+        const JsonValue *row = root->u.array.items[i];
+        const JsonValue *backoff = member(row, "backoff_s");
+        const char *retry = str_member(row, "next_retry_at");
+
+        copy_str(rows[i].entry, sizeof(rows[i].entry), str_member(row, "entry"));
+        rows[i].state = state_of(str_member(row, "state"));
+        if (backoff != NULL && backoff->type == JSON_NUMBER) {
+            rows[i].backoff_s = atoll(backoff->u.number.bytes);
+        }
+        if (retry != NULL && retry[0] != '\0') {
+            rows[i].has_retry = true;
+            copy_str(rows[i].retry, sizeof(rows[i].retry), retry);
+        }
+    }
+    *n = root->u.array.n;
+    *out = rows;
+    jsonread_free(root);
+    return 0;
+}
+
+static char *recipients_json(const Recip *rows, size_t n)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *fp = open_memstream(&buf, &len);
+    size_t i = 0;
+    int rc = 0;
+
+    if (fp == NULL) {
+        return NULL;
+    }
+    if (fputc('[', fp) == EOF) {
+        rc = -1;
+    }
+    for (i = 0; rc == 0 && i < n; i++) {
+        if (i > 0U && fputc(',', fp) == EOF) {
+            rc = -1;
+            break;
+        }
+        if (fputs("{\"entry\":", fp) < 0 || output_json_string(fp, rows[i].entry) != 0 ||
+            fprintf(fp, ",\"state\":\"%s\",\"backoff_s\":%lld", state_name(rows[i].state),
+                    rows[i].backoff_s) < 0) {
+            rc = -1;
+            break;
+        }
+        if (rows[i].has_retry &&
+            (fputs(",\"next_retry_at\":", fp) < 0 || output_json_string(fp, rows[i].retry) != 0)) {
+            rc = -1;
+            break;
+        }
+        if (fputc('}', fp) == EOF) {
+            rc = -1;
+        }
+    }
+    if (rc == 0 && fputc(']', fp) == EOF) {
+        rc = -1;
+    }
+    if (fclose(fp) != 0 || rc != 0) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static void payload_free(Payload *facts)
+{
+    free(facts->chain_json);
+    facts->chain_json = NULL;
+}
+
+static int parse_payload(const char *json, Payload *facts)
+{
+    JsonValue *root = NULL;
+    const JsonValue *cause = NULL;
+    const JsonValue *memory = NULL;
+    const JsonValue *chain = NULL;
+    const JsonValue *depth = NULL;
+    const char *key = NULL;
+
+    memset(facts, 0, sizeof(*facts));
+    copy_str(facts->origin, sizeof(facts->origin), "local");
+    if (json == NULL || jsonread_parse(json, strlen(json), &root) != JSONREAD_OK ||
+        root->type != JSON_OBJECT) {
+        jsonread_free(root);
+        return -1;
+    }
+    copy_str(facts->event_id, sizeof(facts->event_id), str_member(root, "event_id"));
+    copy_str(facts->event_type, sizeof(facts->event_type), str_member(root, "event_type"));
+    cause = member(root, "cause");
+    memory = member(root, "memory");
+    if (cause != NULL) {
+        const char *origin = str_member(cause, "origin");
+        const char *hook = str_member(cause, "hook");
+        const char *run = str_member(cause, "run_id");
+
+        if (origin != NULL) {
+            copy_str(facts->origin, sizeof(facts->origin), origin);
+        }
+        if (hook != NULL) {
+            copy_str(facts->hook, sizeof(facts->hook), hook);
+        }
+        if (run != NULL) {
+            copy_str(facts->run_id, sizeof(facts->run_id), run);
+        }
+        depth = member(cause, "depth");
+        if (depth != NULL && depth->type == JSON_NUMBER) {
+            facts->depth = atoll(depth->u.number.bytes);
+        }
+        chain = member(cause, "chain");
+        if (chain != NULL && chain->type == JSON_ARRAY) {
+            facts->chain_len = (long long)chain->u.array.n;
+            facts->chain_json = (char *)malloc(chain->src_len + 1U);
+            if (facts->chain_json == NULL) {
+                jsonread_free(root);
+                return -1;
+            }
+            memcpy(facts->chain_json, json + chain->src_at, chain->src_len);
+            facts->chain_json[chain->src_len] = '\0';
+        }
+    }
+    if (memory != NULL) {
+        copy_str(facts->memory_id, sizeof(facts->memory_id), str_member(memory, "id"));
+        key = str_member(memory, "key");
+        if (key != NULL && key[0] != '\0' && strlen(key) < sizeof(facts->key)) {
+            facts->has_key = true;
+            copy_str(facts->key, sizeof(facts->key), key);
+        }
+    }
+    jsonread_free(root);
+    return 0;
+}
+
+static int origin_rank(const char *origin)
+{
+    if (origin != NULL && strcmp(origin, "sync") == 0) {
+        return 1;
+    }
+    if (origin != NULL && strcmp(origin, "import") == 0) {
+        return 2;
+    }
+    return 0;
+}
+
+static void log_line(const char *brain, const char *plugin, const char *action, const char *event,
+                     const char *result, const char *run_id, const char *hook, const char *event_id,
+                     const char *memory_id, int exit_code, long long depth)
+{
+    char at[STAMP_CAP];
+    char line[2048];
+
+    at[0] = '\0';
+    (void)stamp_now(at, sizeof(at));
+    (void)snprintf(
+        line, sizeof(line),
+        "{\"version\":1,\"at\":\"%s\",\"event\":\"%s\",\"plugin\":\"%s\","
+        "\"action\":\"%s\",\"result\":\"%s\",\"run_id\":\"%s\",\"hook\":\"%s\","
+        "\"event_id\":\"%s\",\"request_id\":\"%s\",\"event_type\":\"%s\","
+        "\"memory_id\":\"%s\",\"started_at\":\"%s\",\"ended_at\":\"%s\","
+        "\"duration_ms\":0,\"exit_code\":%d,\"signal\":null,\"depth\":%lld,"
+        "\"test\":false,\"truncated_payload\":false,\"output\":null,\"message\":null}",
+        at, event != NULL ? event : "", plugin != NULL ? plugin : "", action != NULL ? action : "",
+        result != NULL ? result : "", run_id != NULL ? run_id : "", hook != NULL ? hook : "",
+        event_id != NULL ? event_id : "", run_id != NULL ? run_id : "", event != NULL ? event : "",
+        memory_id != NULL ? memory_id : "", at, at, exit_code, depth);
+    (void)plugin_hooks_log_append(brain, line);
+}
+
+static void sweep_old_logs(const char *brain)
+{
+    char dir[REMEMBER_PATH_MAX];
+    DIR *dp = NULL;
+    const struct dirent *ent = NULL;
+    long long now = now_s();
+
+    if (snprintf(dir, sizeof(dir), "%s.d/out", brain) >= (int)sizeof(dir)) {
+        return;
+    }
+    dp = opendir(dir);
+    if (dp == NULL) {
+        return;
+    }
+    while ((ent = readdir(dp)) != NULL) {
+        char path[REMEMBER_PATH_MAX];
+        struct stat st;
+        size_t n = strlen(ent->d_name);
+
+        if (n < 4U || strcmp(ent->d_name + n - 4U, ".log") != 0) {
+            continue;
+        }
+        if (snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name) >= (int)sizeof(path)) {
+            continue;
+        }
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        if (now > (long long)st.st_mtime && now - (long long)st.st_mtime > (long long)LOG_OLD_S) {
+            (void)unlink(path);
+        }
+    }
+    (void)closedir(dp);
+}
+
+static bool retry_future(const Recip *recip, long long now, long long *earliest)
+{
+    long long at = 0;
+
+    if (!recip->has_retry) {
+        return false;
+    }
+    at = stamp_unix(recip->retry);
+    if (at <= now) {
+        return false;
+    }
+    if (*earliest == 0 || at < *earliest) {
+        *earliest = at;
+    }
+    return true;
+}
+
+static void apply_step(Recip *recip, const OutboxStep *step, long long now)
+{
+    recip->state = step->state;
+    if (step->retry_at == OUTBOX_RETRY_CLEAR) {
+        recip->has_retry = false;
+        recip->retry[0] = '\0';
+        recip->backoff_s = 0;
+        return;
+    }
+    if (step->retry_at == OUTBOX_RETRY_AFTER_BACKOFF) {
+        recip->backoff_s = step->backoff_s;
+        recip->has_retry = true;
+        format_stamp(now + step->backoff_s, recip->retry, sizeof(recip->retry));
+    }
+    /* OUTBOX_RETRY_KEEP leaves the row's backoff and retry time alone. */
+}
+
+static int save_recipients(Store *store, StoreOutboxRow *row, const Recip *rows, size_t n,
+                           bool drop, bool stale, const char *brain, const Payload *facts)
+{
+    char *json = NULL;
+    size_t i = 0;
+    bool all_done = n > 0U;
+
+    for (i = 0; i < n; i++) {
+        if (rows[i].state != OUTBOX_DONE) {
+            all_done = false;
+        }
+    }
+    if (drop || all_done) {
+        if (stale) {
+            log_line(brain, "", "", facts->event_type, "dropped_stale", "", "", facts->event_id,
+                     facts->memory_id, 0, facts->depth);
+            (void)plugin_loop_halt_clear_event(brain, facts->event_id);
+        }
+        return store_outbox_delete(store, row->event_id) == STORE_OK ? 0 : -1;
+    }
+    json = recipients_json(rows, n);
+    if (json == NULL) {
+        return -1;
+    }
+    if (store_outbox_set_recipients(store, row->event_id, json) != STORE_OK) {
+        free(json);
+        return -1;
+    }
+    free(row->recipients);
+    row->recipients = json;
+    return 0;
+}
+
+static void free_argv(char **argv);
+
+/* 0 and *job is ready (pointers owned by *env and *argv_out). 1: do not run
+   (persistent, or no such action). -1: could not build it. */
+static int build_job(Store *store, const char *brain, const char *payload, const Payload *facts,
+                     const Recip *recip, bool reset_chain, DispatchJob *job, RunEnv *env,
+                     char ***argv_out)
+{
+    char plugin[PLUGIN_NAME_CAP + 1];
+    char action[PLUGIN_NAME_CAP + 1];
+    PreflightPlugin loaded;
+    const PluginEntry *act = NULL;
+    RunEnvIn spec;
+    char data_dir[REMEMBER_PATH_MAX];
+    char run_id[ID_CAP];
+    static char stderr_path[REMEMBER_PATH_MAX];
+    char **argv = NULL;
+    size_t i = 0;
+
+    memset(&loaded, 0, sizeof(loaded));
+    memset(env, 0, sizeof(*env));
+    memset(job, 0, sizeof(*job));
+    *argv_out = NULL;
+    if (!split_entry(recip->entry, plugin, sizeof(plugin), action, sizeof(action))) {
+        return -1;
+    }
+    if (preflight_open(plugin, &loaded) != 0) {
+        return -1;
+    }
+    act = preflight_action(&loaded, action);
+    if (act == NULL || act->run.argc == 0U) {
+        preflight_close(&loaded);
+        return 1;
+    }
+    if (act->run.persistent) {
+        preflight_close(&loaded);
+        return 1;
+    }
+    if (store_mint_uuid(run_id, sizeof(run_id)) != 0) {
+        preflight_close(&loaded);
+        return -1;
+    }
+    if (snprintf(data_dir, sizeof(data_dir), "%s.d/plugins/%s/data", brain, plugin) >=
+            (int)sizeof(data_dir) ||
+        snprintf(stderr_path, sizeof(stderr_path), "%s.d/out/%s.log", brain, run_id) >=
+            (int)sizeof(stderr_path)) {
+        preflight_close(&loaded);
+        return -1;
+    }
+    (void)mkdir_p(data_dir);
+    memset(&spec, 0, sizeof(spec));
+    spec.hook_name = recip->entry;
+    spec.run_id = run_id;
+    spec.chain_json = facts->chain_json;
+    spec.cause_hook = facts->hook;
+    spec.cause_run_id = facts->run_id;
+    spec.cause_event_id = facts->event_id;
+    spec.event = facts->event_type;
+    spec.event_id = facts->event_id;
+    spec.memory_id = facts->memory_id;
+    spec.key = facts->has_key ? facts->key : NULL;
+    spec.db_path = store_path(store);
+    spec.plugin = plugin;
+    spec.plugin_version = loaded.manifest != NULL ? loaded.manifest->plugin_version : "";
+    spec.entry = action;
+    spec.data_dir = data_dir;
+    spec.payload = payload;
+    spec.action = act;
+    spec.store = store;
+    spec.depth = facts->depth + 1;
+    spec.reset_chain = reset_chain;
+    if (run_env_make(&spec, env) != 0) {
+        preflight_close(&loaded);
+        return -1;
+    }
+    argv = (char **)calloc(act->run.argc + 1U, sizeof(*argv));
+    if (argv == NULL) {
+        run_env_free(env);
+        preflight_close(&loaded);
+        return -1;
+    }
+    for (i = 0; i < act->run.argc; i++) {
+        argv[i] = strdup(act->run.argv[i]);
+        if (argv[i] == NULL) {
+            free_argv(argv);
+            run_env_free(env);
+            preflight_close(&loaded);
+            return -1;
+        }
+    }
+    job->argv = argv;
+    job->envp = env->envp;
+    job->stdin_text = env->stdin_json;
+    job->cwd = NULL;
+    if (act->working_directory[0] != '\0') {
+        job->cwd = strdup(act->working_directory);
+        if (job->cwd == NULL) {
+            free_argv(argv);
+            run_env_free(env);
+            preflight_close(&loaded);
+            return -1;
+        }
+    }
+    job->stderr_path = stderr_path;
+    job->timeout_ms = (int)act->run.timeout_ms;
+    *argv_out = argv;
+    preflight_close(&loaded);
+    return 0;
+}
+
+static void free_argv(char **argv)
+{
+    size_t i = 0;
+
+    if (argv == NULL) {
+        return;
+    }
+    for (i = 0; argv[i] != NULL; i++) {
+        free(argv[i]);
+    }
+    free(argv);
+}
+
+static void release_job(DispatchJob *job, RunEnv *env, char **argv)
+{
+    free(job->cwd);
+    job->cwd = NULL;
+    run_env_free(env);
+    free_argv(argv);
+}
+
+/* Apply one finished run. age_days is the row age, passed in via chain_len's neighbor. */
+static bool finish_run(Recip *recip, const Payload *facts, long long age_days, bool reset_chain,
+                       int exit_code, long long now, OutboxStep *step)
+{
+    OutboxInput in;
+
+    memset(&in, 0, sizeof(in));
+    in.state = recip->state;
+    in.chain_len = reset_chain ? 0 : facts->chain_len;
+    in.age_days = age_days;
+    in.waited_s = recip->backoff_s;
+    in.result = OUTBOX_RESULT_ONCE_EXIT;
+    in.exit_code = exit_code;
+    if (!outbox_step(&in, step)) {
+        return false;
+    }
+    apply_step(recip, step, now);
+    return true;
+}
+
+static int preflight_rows(Store *store, const char *brain)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    size_t i = 0;
+
+    if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        Recip *recips = NULL;
+        size_t nr = 0;
+        size_t r = 0;
+        Payload facts;
+        bool changed = false;
+
+        if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
+            parse_payload(rows[i].payload, &facts) != 0) {
+            free(recips);
+            payload_free(&facts);
+            continue;
+        }
+        for (r = 0; r < nr; r++) {
+            char plugin[PLUGIN_NAME_CAP + 1];
+            char action[PLUGIN_NAME_CAP + 1];
+            PreflightPlugin loaded;
+            const PluginEntry *act = NULL;
+            char path[REMEMBER_PATH_MAX];
+            PreflightStatus st = PREFLIGHT_OK;
+
+            if (recips[r].state != OUTBOX_PENDING || recips[r].has_retry) {
+                continue;
+            }
+            if (!split_entry(recips[r].entry, plugin, sizeof(plugin), action, sizeof(action))) {
+                continue;
+            }
+            memset(&loaded, 0, sizeof(loaded));
+            if (preflight_open(plugin, &loaded) != 0) {
+                continue;
+            }
+            act = preflight_action(&loaded, action);
+            if (act != NULL && act->run.persistent) {
+                preflight_close(&loaded);
+                continue;
+            }
+            path[0] = '\0';
+            st = act == NULL ? PREFLIGHT_MISSING
+                             : preflight_command(&loaded, act, path, sizeof(path));
+            if (st == PREFLIGHT_OK) {
+                preflight_close(&loaded);
+                continue;
+            }
+            if (st == PREFLIGHT_ERROR) {
+                preflight_close(&loaded);
+                continue;
+            }
+            recips[r].state = OUTBOX_FAILED;
+            recips[r].backoff_s = 0;
+            recips[r].has_retry = false;
+            changed = true;
+            if (st == PREFLIGHT_UNTRUSTED) {
+                (void)diag_plugin_untrusted_warning(plugin);
+                (void)plugin_index_set_untrusted(brain, plugin);
+            } else {
+                (void)diag_plugin_preflight_failed(loaded.word, plugin,
+                                                   path[0] != '\0' ? path : loaded.folder,
+                                                   st == PREFLIGHT_MISSING);
+            }
+            log_line(brain, plugin, action, facts.event_type, "failed", "", recips[r].entry,
+                     facts.event_id, facts.memory_id, 0, facts.depth);
+            preflight_close(&loaded);
+        }
+        if (changed) {
+            (void)save_recipients(store, &rows[i], recips, nr, false, false, brain, &facts);
+        }
+        free(recips);
+        payload_free(&facts);
+    }
+    store_outbox_free(rows, n);
+    return 0;
+}
+
+static bool any_pending(Store *store)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    bool pending = false;
+
+    if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+        return false;
+    }
+    for (i = 0; i < n && !pending; i++) {
+        Recip *recips = NULL;
+        size_t nr = 0;
+        size_t r = 0;
+
+        if (parse_recipients(rows[i].recipients, &recips, &nr) != 0) {
+            continue;
+        }
+        for (r = 0; r < nr; r++) {
+            if (recips[r].state == OUTBOX_PENDING) {
+                pending = true;
+            }
+        }
+        free(recips);
+    }
+    store_outbox_free(rows, n);
+    return pending;
+}
+
+static long long age_of(const char *created, long long now)
+{
+    long long then = stamp_unix(created);
+
+    if (then <= 0 || now <= then) {
+        return 0;
+    }
+    return (now - then) / (long long)DAY_S;
+}
+
+static void mkdir_p_out(const char *brain)
+{
+    char dir[REMEMBER_PATH_MAX];
+
+    if (snprintf(dir, sizeof(dir), "%s.d/out", brain) < (int)sizeof(dir)) {
+        (void)mkdir_p(dir);
+    }
+}
+
+static bool step_none(const Recip *recip, const Payload *facts, long long age, OutboxStep *step)
+{
+    OutboxInput in;
+
+    memset(&in, 0, sizeof(in));
+    in.state = recip->state;
+    in.chain_len = facts->chain_len;
+    in.age_days = age;
+    in.waited_s = recip->backoff_s;
+    in.result = OUTBOX_RESULT_NONE;
+    return outbox_step(&in, step);
+}
+
+static void complete_lane(Store *store, const char *brain, const Lane *lane, const DispatchJob *job)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    size_t i = 0;
+
+    if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        Recip *recips = NULL;
+        size_t nr = 0;
+        size_t r = 0;
+        Payload facts;
+        OutboxStep step;
+        long long now = now_s();
+
+        if (strcmp(rows[i].event_id, lane->event_id) != 0) {
+            continue;
+        }
+        memset(&facts, 0, sizeof(facts));
+        if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
+            parse_payload(rows[i].payload, &facts) != 0) {
+            free(recips);
+            payload_free(&facts);
+            break;
+        }
+        for (r = 0; r < nr; r++) {
+            char plugin[PLUGIN_NAME_CAP + 1];
+            char action[PLUGIN_NAME_CAP + 1];
+
+            if (strcmp(recips[r].entry, lane->entry) != 0 || recips[r].state != OUTBOX_PENDING) {
+                continue;
+            }
+            recips[r].backoff_s = lane->waited_s;
+            if (!finish_run(&recips[r], &facts, lane->age_days, lane->reset_chain,
+                            job->timed_out ? 1 : job->exit_code, now, &step)) {
+                break;
+            }
+            if (split_entry(recips[r].entry, plugin, sizeof(plugin), action, sizeof(action))) {
+                log_line(brain, plugin, action, facts.event_type, state_name(recips[r].state), "",
+                         recips[r].entry, facts.event_id, facts.memory_id, job->exit_code,
+                         facts.depth + 1);
+            }
+            (void)save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
+                                  brain, &facts);
+            break;
+        }
+        free(recips);
+        payload_free(&facts);
+        break;
+    }
+    store_outbox_free(rows, n);
+}
+
+static int drain(Store *store, const char *brain)
+{
+    Lane lanes[LANE_MAX];
+    size_t busy = 0;
+    int lock_fd = -1;
+    int rc = 0;
+
+    memset(lanes, 0, sizeof(lanes));
+    if (dispatch_lock(brain, 2000, &lock_fd) != 0) {
+        return 0; /* another dispatcher holds it */
+    }
+    (void)mkdir_p_out(brain);
+    sweep_old_logs(brain);
+    for (;;) {
+        StoreOutboxRow *rows = NULL;
+        size_t n = 0;
+        size_t *order = NULL;
+        size_t i = 0;
+        long long earliest = 0;
+        long long now = now_s();
+        bool started = false;
+        bool abandon = false;
+
+        if (busy > 0U) {
+            size_t lane = 0;
+
+            for (lane = 0; lane < (size_t)LANE_MAX; lane++) {
+                DispatchJob job;
+
+                if (!lanes[lane].busy) {
+                    continue;
+                }
+                memset(&job, 0, sizeof(job));
+                if (poll_job(lanes[lane].handle, &job) != 1) {
+                    continue;
+                }
+                complete_lane(store, brain, &lanes[lane], &job);
+                lanes[lane].busy = false;
+                busy--;
+            }
+            continue;
+        }
+        if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+            rc = -1;
+            break;
+        }
+        order = (size_t *)malloc((n > 0U ? n : 1U) * sizeof(*order));
+        if (order == NULL) {
+            store_outbox_free(rows, n);
+            rc = -1;
+            break;
+        }
+        for (i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        for (i = 1; i < n; i++) {
+            size_t slot = i;
+            Payload facts;
+            int rank = 0;
+
+            memset(&facts, 0, sizeof(facts));
+            (void)parse_payload(rows[order[slot]].payload, &facts);
+            rank = origin_rank(facts.origin);
+            payload_free(&facts);
+            while (slot > 0U) {
+                Payload prev;
+                int prev_rank = 0;
+
+                memset(&prev, 0, sizeof(prev));
+                (void)parse_payload(rows[order[slot - 1U]].payload, &prev);
+                prev_rank = origin_rank(prev.origin);
+                payload_free(&prev);
+                if (prev_rank <= rank) {
+                    break;
+                }
+                {
+                    size_t tmp = order[slot];
+
+                    order[slot] = order[slot - 1U];
+                    order[slot - 1U] = tmp;
+                }
+                slot--;
+            }
+        }
+        for (i = 0; i < n && !abandon; i++) {
+            StoreOutboxRow *row = &rows[order[i]];
+            Recip *recips = NULL;
+            size_t nr = 0;
+            size_t r = 0;
+            Payload facts;
+            long long age = 0;
+            bool changed = false;
+            bool drop = false;
+
+            memset(&facts, 0, sizeof(facts));
+            if (parse_recipients(row->recipients, &recips, &nr) != 0 ||
+                parse_payload(row->payload, &facts) != 0) {
+                free(recips);
+                payload_free(&facts);
+                continue;
+            }
+            age = age_of(row->created_at, now);
+            for (r = 0; r < nr; r++) {
+                OutboxStep step;
+                bool held = false;
+                size_t lane = 0;
+
+                for (lane = 0; lane < (size_t)LANE_MAX; lane++) {
+                    if (lanes[lane].busy && strcmp(lanes[lane].entry, recips[r].entry) == 0) {
+                        held = true;
+                    }
+                }
+                if (held || retry_future(&recips[r], now, &earliest)) {
+                    continue;
+                }
+                memset(&step, 0, sizeof(step));
+                if (!step_none(&recips[r], &facts, age, &step)) {
+                    continue;
+                }
+                if (!step.run_now) {
+                    apply_step(&recips[r], &step, now);
+                    changed = true;
+                    if (step.delete_row) {
+                        drop = true;
+                    }
+                    if (step.state == OUTBOX_HALTED) {
+                        char plugin[PLUGIN_NAME_CAP + 1];
+                        char action[PLUGIN_NAME_CAP + 1];
+
+                        if (split_entry(recips[r].entry, plugin, sizeof(plugin), action,
+                                        sizeof(action))) {
+                            (void)plugin_loop_halt_add(brain, plugin, facts.event_id);
+                            log_line(brain, plugin, action, facts.event_type, "halted", "",
+                                     recips[r].entry, facts.event_id, facts.memory_id, 0,
+                                     facts.chain_len);
+                        }
+                    }
+                    continue;
+                }
+                if (busy >= (size_t)LANE_MAX) {
+                    break;
+                }
+                {
+                    DispatchJob job;
+                    RunEnv env;
+                    char **argv = NULL;
+                    int handle = 0;
+                    int built = build_job(store, brain, row->payload, &facts, &recips[r], false,
+                                          &job, &env, &argv);
+
+                    if (built != 0) {
+                        release_job(&job, &env, argv);
+                        continue;
+                    }
+                    g_started++;
+                    if (start_job(&job, &handle) != 0) {
+                        release_job(&job, &env, argv);
+                        continue;
+                    }
+                    started = true;
+                    if (g_abandon_after > 0 && g_started >= g_abandon_after) {
+                        release_job(&job, &env, argv);
+                        abandon = true;
+                        break;
+                    }
+                    if (!job.done) {
+                        for (lane = 0; lane < (size_t)LANE_MAX; lane++) {
+                            if (!lanes[lane].busy) {
+                                lanes[lane].busy = true;
+                                lanes[lane].handle = handle;
+                                copy_str(lanes[lane].event_id, sizeof(lanes[lane].event_id),
+                                         row->event_id);
+                                copy_str(lanes[lane].entry, sizeof(lanes[lane].entry),
+                                         recips[r].entry);
+                                lanes[lane].waited_s = recips[r].backoff_s;
+                                lanes[lane].chain_len = facts.chain_len;
+                                lanes[lane].age_days = age;
+                                busy++;
+                                break;
+                            }
+                        }
+                        release_job(&job, &env, argv);
+                        continue;
+                    }
+                    if (finish_run(&recips[r], &facts, age, false,
+                                   job.timed_out ? 1 : job.exit_code, now, &step)) {
+                        changed = true;
+                        if (step.delete_row) {
+                            drop = true;
+                        }
+                        {
+                            char plugin[PLUGIN_NAME_CAP + 1];
+                            char action[PLUGIN_NAME_CAP + 1];
+
+                            if (split_entry(recips[r].entry, plugin, sizeof(plugin), action,
+                                            sizeof(action))) {
+                                log_line(brain, plugin, action, facts.event_type,
+                                         state_name(recips[r].state), "", recips[r].entry,
+                                         facts.event_id, facts.memory_id, job.exit_code,
+                                         facts.depth + 1);
+                            }
+                        }
+                    }
+                    release_job(&job, &env, argv);
+                }
+            }
+            if (changed || drop) {
+                (void)save_recipients(store, row, recips, nr, drop, drop, brain, &facts);
+            }
+            free(recips);
+            payload_free(&facts);
+        }
+        free(order);
+        store_outbox_free(rows, n);
+        if (abandon || rc != 0) {
+            break;
+        }
+        if (busy > 0U) {
+            continue;
+        }
+        if (started) {
+            continue;
+        }
+        if (earliest > now) {
+            dispatch_unlock(lock_fd);
+            sleep_until(earliest);
+            if (dispatch_lock(brain, 2000, &lock_fd) != 0) {
+                return 0;
+            }
+            continue;
+        }
+        break;
+    }
+    dispatch_unlock(lock_fd);
+    return rc;
+}
+
+int dispatch_run(Store *store)
+{
+    const char *brain = NULL;
+
+    if (store == NULL) {
+        return -1;
+    }
+    brain = store_path(store);
+    if (preflight_rows(store, brain) != 0) {
+        return -1;
+    }
+    return drain(store, brain);
+}
+
+static int detach_dispatcher(const Store *store)
+{
+    const char *brain = store_path(store);
+    pid_t pid = 0;
+    char exe[REMEMBER_PATH_MAX] = {0};
+    const char *bin = g_argv0 != NULL ? g_argv0 : "remember";
+
+    if (g_detach_fails || env_flag("REMEMBER_TEST_DETACH_FAIL")) {
+        return -1;
+    }
+    pid = fork();
+    g_forks++;
+    if (pid < 0) {
+        return -1;
+    }
+    if (pid > 0) {
+        int status = 0;
+
+        (void)waitpid(pid, &status, 0);
+        return 0;
+    }
+    if (setsid() < 0) {
+        _exit(127);
+    }
+    pid = fork();
+    g_forks++;
+    if (pid < 0) {
+        _exit(127);
+    }
+    if (pid > 0) {
+        flush_child_profile();
+        _exit(0);
+    }
+    {
+        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+        if (fd >= 0) {
+            (void)dup2(fd, STDIN_FILENO);
+            (void)dup2(fd, STDOUT_FILENO);
+            (void)dup2(fd, STDERR_FILENO);
+            if (fd > STDERR_FILENO) {
+                (void)close(fd);
+            }
+        }
+    }
+    (void)unsetenv("REMEMBER_HOOK_DEPTH");
+    (void)unsetenv("REMEMBER_HOOK_NAME");
+    (void)unsetenv("REMEMBER_HOOK_RUN_ID");
+    (void)unsetenv("REMEMBER_HOOK_CHAIN");
+    (void)unsetenv("REMEMBER_CAUSE_HOOK");
+    (void)unsetenv("REMEMBER_CAUSE_RUN_ID");
+    (void)unsetenv("REMEMBER_CAUSE_EVENT_ID");
+#ifdef __linux__
+    {
+        ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1U);
+
+        if (n > 0) {
+            exe[n] = '\0';
+            bin = exe;
+        }
+    }
+#else
+    (void)exe;
+#endif
+#ifdef REMEMBER_TEST_CLI
+    {
+        const char *forced = getenv("REMEMBER_TEST_FORCE_BIN"); // NOLINT(concurrency-mt-unsafe)
+
+        if (forced != NULL && forced[0] != '\0') {
+            bin = forced;
+        }
+    }
+#endif
+    flush_child_profile();
+    execl(bin, bin, "--db", brain, "dispatch", (char *)NULL);
+    flush_child_profile();
+    _exit(127);
+}
+
+int dispatch_after_write(Store *store)
+{
+    const RememberEnv *host = NULL;
+    const char *brain = NULL;
+
+    if (store == NULL) {
+        return 0;
+    }
+    brain = store_path(store);
+    if (preflight_rows(store, brain) != 0) {
+        return -1;
+    }
+    if (!any_pending(store)) {
+        return 0;
+    }
+#ifdef REMEMBER_TEST_CLI
+    if (env_flag("REMEMBER_TEST_HOST")) {
+        static RememberEnv test_host;
+
+        memset(&test_host, 0, sizeof(test_host));
+        test_host.dispatch = test_host_dispatch;
+        cmd_plugin_set_host(&test_host);
+    }
+#endif
+    host = cmd_plugin_host();
+    if (host != NULL && host->dispatch != NULL) {
+        host->dispatch(host->callback_ctx, brain);
+        return 0;
+    }
+#ifdef REMEMBER_TEST_CLI
+    {
+        const char *hold = getenv("REMEMBER_TEST_NO_DISPATCH"); // NOLINT(concurrency-mt-unsafe)
+
+        if (hold != NULL && strcmp(hold, "1") == 0) {
+            return 0;
+        }
+    }
+#endif
+    if (!g_cli) {
+        return 0;
+    }
+    if (detach_dispatcher(store) != 0) {
+        (void)diag_plugin_dispatch_failed();
+        return -1;
+    }
+    return 0;
+}
+
+int dispatch_rerun(Store *store, const char *name, const char *event_id)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    int rc = REMEMBER_ERR;
+    const char *brain = NULL;
+
+    if (store == NULL || name == NULL || event_id == NULL) {
+        return REMEMBER_ERR;
+    }
+    brain = store_path(store);
+    if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+        return REMEMBER_ERR;
+    }
+    for (i = 0; i < n; i++) {
+        Recip *recips = NULL;
+        size_t nr = 0;
+        size_t r = 0;
+        Payload facts;
+
+        if (strcmp(rows[i].event_id, event_id) != 0) {
+            continue;
+        }
+        memset(&facts, 0, sizeof(facts));
+        if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
+            parse_payload(rows[i].payload, &facts) != 0) {
+            free(recips);
+            payload_free(&facts);
+            break;
+        }
+        for (r = 0; r < nr; r++) {
+            char plugin[PLUGIN_NAME_CAP + 1];
+            char action[PLUGIN_NAME_CAP + 1];
+            DispatchJob job;
+            RunEnv env;
+            char **argv = NULL;
+            OutboxStep step;
+            int built = 0;
+            long long now = now_s();
+            long long age = age_of(rows[i].created_at, now);
+
+            if (!split_entry(recips[r].entry, plugin, sizeof(plugin), action, sizeof(action)) ||
+                strcmp(plugin, name) != 0 ||
+                (recips[r].state != OUTBOX_FAILED && recips[r].state != OUTBOX_HALTED)) {
+                continue;
+            }
+            (void)plugin_loop_halt_clear_name(brain, plugin);
+            built = build_job(store, brain, rows[i].payload, &facts, &recips[r], true, &job, &env,
+                              &argv);
+            if (built != 0) {
+                release_job(&job, &env, argv);
+                rc = REMEMBER_ERR;
+                break;
+            }
+            {
+                int handle = 0;
+
+                if (start_job(&job, &handle) != 0) {
+                    release_job(&job, &env, argv);
+                    rc = REMEMBER_ERR;
+                    break;
+                }
+            }
+            if (job.timed_out) {
+                char who[PLUGIN_NAME_CAP + PLUGIN_NAME_CAP + 2];
+
+                (void)snprintf(who, sizeof(who), "%s/%s", plugin, action);
+                (void)diag_plugin_action_timeout(who);
+            } else if (job.exit_code != 0) {
+                (void)diag_plugin_action_failed(plugin);
+            }
+            recips[r].state = OUTBOX_PENDING;
+            recips[r].backoff_s = 0;
+            recips[r].has_retry = false;
+            if (finish_run(&recips[r], &facts, age, true, job.timed_out ? 1 : job.exit_code, now,
+                           &step)) {
+                (void)save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
+                                      brain, &facts);
+            }
+            log_line(brain, plugin, action, facts.event_type, state_name(recips[r].state), "",
+                     recips[r].entry, facts.event_id, facts.memory_id, job.exit_code, 1);
+            release_job(&job, &env, argv);
+            rc = 0;
+            break;
+        }
+        free(recips);
+        payload_free(&facts);
+        break;
+    }
+    store_outbox_free(rows, n);
+    if (rc != 0) {
+        rc = diag_plugin_not_rerunnable(name, event_id);
+    }
+    return rc;
+}
+
+int cmd_dispatch(Store *store, bool json, int argc, const char **argv)
+{
+    (void)argv;
+    if (argc != 0) {
+        err_msg(DIAG_USAGE, "dispatch takes no arguments");
+        return REMEMBER_ERR;
+    }
+    if (dispatch_run(store) != 0) {
+        err_msg(DIAG_INTERNAL, "internal error");
+        return REMEMBER_ERR;
+    }
+    if (json && fputs("{}", app_out()) == EOF) {
+        return REMEMBER_ERR;
+    }
+    return 0;
+}

@@ -61,6 +61,9 @@ typedef enum {
     DIAG_PLUGIN_EXISTS,           /* C-18 */
     DIAG_PLUGIN_MANIFEST_INVALID, /* the parser's sentence */
     DIAG_PLUGIN_UNSUPPORTED,      /* C-23 as an error: plugin hook and folder plugin add */
+    /* Plan 35. */
+    DIAG_PLUGIN_RUN_FORBIDDEN,  /* C-01: a hook may not run this command */
+    DIAG_PLUGIN_NOT_RERUNNABLE, /* C-22 */
     DIAG_CODE_COUNT
 } DiagCode;
 
@@ -93,6 +96,10 @@ typedef enum {
     DIAG_WARN_PLUGIN_MISSING,           /* C-19, plan 34 */
     DIAG_WARN_PLUGIN_LOOP_HALTED,       /* H-5.6, plan 34 clears it; plan 35 raises it */
     DIAG_WARN_PLUGIN_NOT_INSTALLED,     /* plan 34: plugin remove of a name that is not installed */
+    DIAG_WARN_PLUGIN_PREFLIGHT_FAILED,  /* C-20 */
+    DIAG_WARN_PLUGIN_DISPATCH_FAILED,   /* C-21 */
+    DIAG_WARN_PLUGIN_ACTION_TIMEOUT,    /* C-30, plugin rerun only */
+    DIAG_WARN_PLUGIN_ACTION_FAILED,     /* C-31, plugin rerun only */
     DIAG_WARN_COUNT
 } DiagWarning;
 
@@ -271,6 +278,26 @@ int diag_plugin_loop_halted(const char *name, const char *event_id);
 
 /* P34-01. Exit 0; --strict makes it 4. */
 int diag_plugin_not_installed(const char *name);
+
+/* C-01. command is the refused command words. Returns REMEMBER_ERR, or -1. */
+int diag_plugin_run_forbidden(const char *command);
+
+/* C-22. Returns REMEMBER_ERR, or -1. */
+int diag_plugin_not_rerunnable(const char *name, const char *event_id);
+
+/* C-20. kind_word is hook or plugin. missing: the path doesn't exist. Otherwise it isn't
+   executable. */
+int diag_plugin_preflight_failed(const char *kind_word, const char *name, const char *path,
+                                 bool missing);
+
+/* C-21. The fix is pending copy (P35-02): the approved sentence has no next step. */
+int diag_plugin_dispatch_failed(void);
+
+/* C-30. name is plugin/action. The fix is pending copy (P35-03). */
+int diag_plugin_action_timeout(const char *name);
+
+/* C-31. name is the plugin. */
+int diag_plugin_action_failed(const char *name);
 
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it
    (decision:open-2026-11-18-plan32-sweep-failed-copy). path is the brain's path. */

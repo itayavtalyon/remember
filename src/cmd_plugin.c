@@ -6,6 +6,7 @@
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
+#include "dispatch.h"
 #include "events.h"
 #include "exit_codes.h"
 #include "fileio.h"
@@ -64,6 +65,11 @@ static int g_rounds = -1;
 void cmd_plugin_set_host(const RememberEnv *env)
 {
     g_host = env;
+}
+
+const RememberEnv *cmd_plugin_host(void)
+{
+    return g_host;
 }
 
 /* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
@@ -608,6 +614,174 @@ static int ack_halt(const char *brain, const char *name)
     rc = write_halts(path, names, events, kept);
     free(names);
     free(events);
+    free(path);
+    return rc;
+}
+
+static int halt_ready(const char *brain, char **path)
+{
+    char *parent = sided(brain, ".d");
+
+    *path = halt_file(brain);
+    if (*path == NULL || parent == NULL || mkdir_ok(parent) != 0) {
+        free(parent);
+        free(*path);
+        *path = NULL;
+        return -1;
+    }
+    free(parent);
+    return 0;
+}
+
+int plugin_loop_halt_add(const char *brain, const char *name, const char *event_id)
+{
+    char *path = NULL;
+    char **names = NULL;
+    char **events = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    int rc = 0;
+    bool found = false;
+
+    if (brain == NULL || name == NULL || halt_ready(brain, &path) != 0) {
+        return -1;
+    }
+    if (read_halts(path, &names, &events, &n) != 0) {
+        free(path);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (strcmp(names[i], name) == 0) {
+            free(events[i]);
+            events[i] = strdup(event_id != NULL ? event_id : "");
+            found = events[i] != NULL;
+            break;
+        }
+    }
+    if (!found) {
+        char **nn = (char **)realloc(names, (n + 1U) * sizeof(*nn));
+        char **ne = (char **)realloc(events, (n + 1U) * sizeof(*ne));
+
+        if (nn == NULL || ne == NULL) {
+            free(nn != NULL ? nn : names);
+            free(ne != NULL ? ne : events);
+            free(path);
+            return -1;
+        }
+        names = nn;
+        events = ne;
+        names[n] = strdup(name);
+        events[n] = strdup(event_id != NULL ? event_id : "");
+        if (names[n] == NULL || events[n] == NULL) {
+            free(names[n]);
+            free(events[n]);
+            free(names);
+            free(events);
+            free(path);
+            return -1;
+        }
+        n++;
+    }
+    rc = write_halts(path, names, events, n);
+    free_halts(names, events, n);
+    free(path);
+    return rc;
+}
+
+int plugin_loop_halt_clear_name(const char *brain, const char *name)
+{
+    if (brain == NULL || name == NULL) {
+        return -1;
+    }
+    return ack_halt(brain, name);
+}
+
+int plugin_loop_halt_clear_event(const char *brain, const char *event_id)
+{
+    char *path = NULL;
+    char **names = NULL;
+    char **events = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    size_t kept = 0;
+    int rc = 0;
+
+    if (brain == NULL || event_id == NULL || halt_ready(brain, &path) != 0) {
+        return -1;
+    }
+    if (read_halts(path, &names, &events, &n) != 0) {
+        free(path);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (strcmp(events[i], event_id) == 0) {
+            free(names[i]);
+            free(events[i]);
+            continue;
+        }
+        names[kept] = names[i];
+        events[kept] = events[i];
+        kept++;
+    }
+    rc = write_halts(path, names, events, kept);
+    free(names);
+    free(events);
+    free(path);
+    return rc;
+}
+
+static void warn_halts(const char *brain, const char *only);
+
+void plugin_loop_halt_warn(const char *brain)
+{
+    if (brain != NULL) {
+        warn_halts(brain, NULL);
+    }
+}
+
+int plugin_index_set_untrusted(const char *brain, const char *name)
+{
+    char *dir = NULL;
+    char *folder = NULL;
+    char *path = NULL;
+    char *tmp = NULL;
+    FILE *fp = NULL;
+    int rc = -1;
+
+    if (brain == NULL || name == NULL) {
+        return -1;
+    }
+    dir = sided(brain, ".d/plugins");
+    folder = dir != NULL ? sided(dir, "/") : NULL;
+    if (folder != NULL) {
+        char *full = sided(folder, name);
+
+        free(folder);
+        folder = full;
+    }
+    path = folder != NULL ? sided(folder, "/index.json") : NULL;
+    if (dir == NULL || folder == NULL || path == NULL || mkdir_ok(dir) != 0 ||
+        mkdir_ok(folder) != 0) {
+        free(dir);
+        free(folder);
+        free(path);
+        return -1;
+    }
+    free(dir);
+    free(folder);
+    tmp = sided(path, ".tmp");
+    fp = tmp != NULL ? fopen(tmp, "w") : NULL;
+    if (fp != NULL && fputs("{\"disabled_reason\":\"untrusted\"}\n", fp) >= 0 && fflush(fp) == 0 &&
+        fchmod(fileno(fp), 0600) == 0 && fclose(fp) == 0 && rename(tmp, path) == 0) {
+        rc = 0;
+        fp = NULL;
+    } else if (fp != NULL) {
+        (void)fclose(fp);
+    }
+    if (tmp != NULL) {
+        (void)unlink(tmp);
+    }
+    free(tmp);
     free(path);
     return rc;
 }
@@ -3232,6 +3406,8 @@ static const char *reply_of(CliSub sub)
         return "plugin.remove";
     case CLI_SUB_PLUGIN_LOG:
         return "plugin.log";
+    case CLI_SUB_PLUGIN_RERUN:
+        return "plugin.rerun";
     case CLI_SUB_NONE:
     case CLI_SUB_UNKNOWN:
     case CLI_SUB_SETTINGS_GET:
@@ -3306,6 +3482,19 @@ int cmd_plugin(Store *store, bool json, int rest_argc, const char **rest_argv)
         return cmd_remove(store, json, argc, args);
     case CLI_SUB_PLUGIN_LOG:
         return cmd_log(store, json, argc, args);
+    case CLI_SUB_PLUGIN_RERUN:
+        if (argc != 2) {
+            err_msg(DIAG_USAGE, "plugin rerun needs a name and an event id");
+            return REMEMBER_ERR;
+        }
+        {
+            int rc = dispatch_rerun(store, args[0], args[1]);
+
+            if (rc == 0 && json && fputs("{}", app_out()) == EOF) {
+                return REMEMBER_ERR;
+            }
+            return rc;
+        }
     case CLI_SUB_NONE:
     case CLI_SUB_UNKNOWN:
     case CLI_SUB_SETTINGS_GET:

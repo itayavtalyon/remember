@@ -244,7 +244,13 @@ Rules:
 - `plugin_trust_allow` still is the only function that records trust. `plugin_trust_forget` is the remove path; it uses the same lock and rename.
 - `working_directory` is an optional action field. A hook writes an absolute path (a `~` is expanded when the file is written). The trust check uses it as that command's `cwd`.
 - The run log is `<brain>.d/hooks.log`, mode 0600, rotated at 5 MB with three older files, and lines older than 30 days are dropped on append. `plugin log --follow --json` writes one `remember-message` per line and is not wrapped in a second envelope (`app_mark_document`).
-- `plugin enable` clears `disabled_reason` `crash_loop` in `<brain>.d/plugins/<name>/index.json` when that value is there. The rest of `index.json` is plan 36's. A halt `plugin status --ack` clears is a row in `<brain>.d/loop-halted.json`; list and status print `plugin_loop_halted`. Plan 35 prints that warning on later commands and is the writer of new rows.
+- `plugin enable` clears `disabled_reason` `crash_loop` in `<brain>.d/plugins/<name>/index.json` when that value is there. The rest of `index.json` is plan 36's. A halt `plugin status --ack` clears is a row in `<brain>.d/loop-halted.json`. List and status print `plugin_loop_halted`. Every other command that opens the brain prints it too (`plugin_loop_halt_warn`). Plan 35 writes the rows.
+
+## Dispatcher (plan 35; `specs/DISPATCH.md`)
+
+- `dispatch.c` drains the outbox. `preflight.c` checks the command and the trust record. `run_env.c` builds the once-process env and stdin. SQL stays in `store_sqlite.c` (`store_outbox_list`, `store_outbox_set_recipients`, `store_outbox_delete`). Backoff and `next_retry_at` live on the recipient object. The v6 table gains no column.
+- Spawn goes through `dispatch_set_spawn`. The real fork is `dispatch_execute`. The CLI (`remember_main`) may double-fork `remember dispatch`. `remember_run` never forks: a host callback is called once, and a NULL callback leaves the rows. The test CLI skips the detach unless `REMEMBER_TEST_DISPATCH=1`, so older tests still see the outbox row when the command returns.
+- A chain of 100 writes `<brain>.d/loop-halted.json` through `plugin_loop_halt_add`, the same file plan 34 reads and `--ack` clears. `plugin rerun` runs one failed or halted recipient in the foreground with the chain reset.
 
 ## Plugin trust (plan 33; `specs/PLUGIN-TRUST.md`)
 

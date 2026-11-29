@@ -106,6 +106,7 @@ static const CommandEntry k_commands[] = {
     {.name = "plugin",
      .command = CLI_CMD_PLUGIN,
      .summary = "Install, list, trust, and turn plugins and hooks on or off"},
+    {.name = "dispatch", .command = CLI_CMD_DISPATCH, .summary = "[P35-01]"},
 };
 
 enum { COMMAND_COUNT = (int)(sizeof(k_commands) / sizeof(k_commands[0])) };
@@ -130,6 +131,63 @@ static CliCommand command_from_name(const char *name)
 {
     const CommandEntry *e = cmd_lookup(name);
     return e != NULL ? e->command : CLI_CMD_UNKNOWN;
+}
+
+/* H-5.5. New commands stay false because a missing designated entry is zero. */
+static const bool k_allowed_in_run[] = {
+    [CLI_CMD_ADD] = true,       [CLI_CMD_UPDATE] = true,  [CLI_CMD_DELETE] = true,
+    [CLI_CMD_GET] = true,       [CLI_CMD_LIST] = true,    [CLI_CMD_SEARCH] = true,
+    [CLI_CMD_TAGS] = true,      [CLI_CMD_RELATED] = true, [CLI_CMD_EXPORT] = true,
+    [CLI_CMD_CONFLICTS] = true, [CLI_CMD_DEVICE] = true,  [CLI_CMD_SETTINGS] = true,
+    [CLI_CMD_BRAIN] = true,     [CLI_CMD_LINK] = true,    [CLI_CMD_UNLINK] = true,
+    [CLI_CMD_REKEY] = true,
+};
+
+bool cli_allowed_in_run(CliCommand command, int argc, const char *const *argv)
+{
+    if ((size_t)command >= sizeof(k_allowed_in_run) / sizeof(k_allowed_in_run[0]) ||
+        !k_allowed_in_run[command]) {
+        return false;
+    }
+    if (command == CLI_CMD_DELETE) {
+        int i = 0;
+
+        for (i = 0; i < argc; i++) {
+            if (argv != NULL && argv[i] != NULL && strcmp(argv[i], "--expired") == 0) {
+                return false;
+            }
+        }
+    }
+    if (command == CLI_CMD_DEVICE && cli_subcommand(command, argc, argv) == CLI_SUB_DEVICE_NEW) {
+        return false;
+    }
+    if (command == CLI_CMD_BRAIN && cli_subcommand(command, argc, argv) != CLI_SUB_BRAIN_LIST) {
+        return false;
+    }
+    return true;
+}
+
+char *cli_forbidden_label(CliCommand command, int argc, const char *const *argv)
+{
+    const char *name = cli_command_name(command);
+    const char *sub = cli_subcommand_name(cli_subcommand(command, argc, argv));
+    size_t n = 0;
+    char *out = NULL;
+
+    if (command == CLI_CMD_DELETE) {
+        return strdup("delete --expired");
+    }
+    name = name != NULL ? name : "command";
+    if (sub == NULL) {
+        return strdup(name);
+    }
+    n = strlen(name) + 1U + strlen(sub) + 1U;
+    out = (char *)malloc(n);
+    if (out == NULL) {
+        return NULL;
+    }
+    (void)snprintf(out, n, "%s %s", name, sub);
+    return out;
 }
 
 const char *cli_command_name(CliCommand cmd)
@@ -190,6 +248,7 @@ static const SubcommandEntry k_subcommands[CLI_SUB_COUNT] = {
     [CLI_SUB_PLUGIN_TRUST] = {.name = "trust", .parent = CLI_CMD_PLUGIN},
     [CLI_SUB_PLUGIN_REMOVE] = {.name = "remove", .parent = CLI_CMD_PLUGIN},
     [CLI_SUB_PLUGIN_LOG] = {.name = "log", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_RERUN] = {.name = "rerun", .parent = CLI_CMD_PLUGIN},
 };
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the noun, then its argv

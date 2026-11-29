@@ -406,3 +406,15 @@ Approved. `remember: ` is the printer prefix. `warning:` marks P34-01 as a warni
 | P34-14 | `plugin hook`, when `plugin.json` cannot be written. Stderr. Code `io_error`. | `remember: can't write plugin.json. Check the disk or drive, then try again.` | `can't write plugin.json.` | `Check the disk or drive, then try again.` |
 | P34-15 | `plugin enable`, when `<brain>.d/plugins/<name>/index.json` cannot be updated. Stderr. Code `io_error`. | `remember: can't update index.json. Check the disk or drive, then try again.` | `can't update index.json.` | `Check the disk or drive, then try again.` |
 | P34-16 | `plugin status --ack`, when `<brain>.d/loop-halted.json` cannot be updated. Stderr. Code `io_error`. | `remember: can't update the halt record. Check the disk or drive, then try again.` | `can't update the halt record.` | `Check the disk or drive, then try again.` |
+
+## Plan 35 pending copy
+
+Not approved. The code prints the placeholder, or the usage template named here, until copy replaces it. Approved sentences (C-01, C-17, C-20, C-22, C-31, the locked `plugin_loop_halted` line) are not in this table.
+
+| Id | Where | Code | Placeholder |
+|---|---|---|---|
+| P35-01 | `remember --help`, the `dispatch` command summary. | | `[P35-01]` |
+| P35-02 | Warning `plugin_dispatch_failed` (C-21), the `fix`. The approved sentence is one clause and has no next step. Stderr, and the JSON `fix`. | `plugin_dispatch_failed` | `[P35-02]` |
+| P35-03 | Warning `plugin_action_timeout` (C-30), the `fix`. The approved sentence is one clause and has no next step. Printed only by `plugin rerun`. | `plugin_action_timeout` | `[P35-03]` |
+| P35-04 | `remember dispatch` with an argument. Stderr. The existing "takes no arguments" template, filled with this command. | `usage` | `dispatch takes no arguments` |
+| P35-05 | `plugin rerun` without a name and an event id. Stderr. | `usage` | `plugin rerun needs a name and an event id` |

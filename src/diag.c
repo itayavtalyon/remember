@@ -94,6 +94,8 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_PLUGIN_EXISTS] = "plugin_exists",
     [DIAG_PLUGIN_MANIFEST_INVALID] = "plugin_manifest_invalid",
     [DIAG_PLUGIN_UNSUPPORTED] = "plugin_unsupported",
+    [DIAG_PLUGIN_RUN_FORBIDDEN] = "plugin_run_forbidden",
+    [DIAG_PLUGIN_NOT_RERUNNABLE] = "plugin_not_rerunnable",
 };
 
 /* error.fix per code (decision:plan21-error-fix-drafts-c42). The SQLite codes
@@ -158,6 +160,8 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_PLUGIN_EXISTS] = "Give your plugin another name in its plugin.json.",
     [DIAG_PLUGIN_MANIFEST_INVALID] = "Fix plugin.json and try again.",
     [DIAG_PLUGIN_UNSUPPORTED] = "Use a build of remember that can start programs.",
+    [DIAG_PLUGIN_RUN_FORBIDDEN] = "Run it yourself in a terminal.",
+    [DIAG_PLUGIN_NOT_RERUNNABLE] = "Run 'remember plugin log' to see its runs.",
 };
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); remember_run */
@@ -198,6 +202,10 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_MISSING] = "plugin_missing",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "plugin_loop_halted",
     [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "plugin_not_installed",
+    [DIAG_WARN_PLUGIN_PREFLIGHT_FAILED] = "plugin_preflight_failed",
+    [DIAG_WARN_PLUGIN_DISPATCH_FAILED] = "plugin_dispatch_failed",
+    [DIAG_WARN_PLUGIN_ACTION_TIMEOUT] = "plugin_action_timeout",
+    [DIAG_WARN_PLUGIN_ACTION_FAILED] = "plugin_action_failed",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -220,6 +228,10 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_MISSING] = "warning: ",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "warning: ",
     [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "warning: ",
+    [DIAG_WARN_PLUGIN_PREFLIGHT_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_DISPATCH_FAILED] = "warning: ",
+    [DIAG_WARN_PLUGIN_ACTION_TIMEOUT] = "warning: ",
+    [DIAG_WARN_PLUGIN_ACTION_FAILED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
@@ -830,6 +842,98 @@ int diag_plugin_loop_halted(const char *name, const char *event_id)
 
     if (message != NULL && fix != NULL) {
         rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_LOOP_HALTED,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
+    free(fix);
+    return rc;
+}
+
+int diag_plugin_run_forbidden(const char *command)
+{
+    char *message = fmt_alloc("a hook or plugin can't run \"%s\".", command != NULL ? command : "");
+    int rc = -1;
+
+    if (message != NULL &&
+        diag_error_split(
+            DIAG_PLUGIN_RUN_FORBIDDEN,
+            (DiagSplit){.message = message, .fix = "Run it yourself in a terminal."}) == 0) {
+        rc = REMEMBER_ERR;
+    }
+    free(message);
+    return rc;
+}
+
+int diag_plugin_not_rerunnable(const char *name, const char *event_id)
+{
+    char *message = fmt_alloc("\"%s\" has nothing to rerun for event %s.", name != NULL ? name : "",
+                              event_id != NULL ? event_id : "");
+    char *fix =
+        fmt_alloc("Run 'remember plugin log %s' to see its runs.", name != NULL ? name : "");
+    int rc = -1;
+
+    if (message != NULL && fix != NULL &&
+        diag_error_split(DIAG_PLUGIN_NOT_RERUNNABLE, (DiagSplit){.message = message, .fix = fix}) ==
+            0) {
+        rc = REMEMBER_ERR;
+    }
+    free(message);
+    free(fix);
+    return rc;
+}
+
+int diag_plugin_preflight_failed(const char *kind_word, const char *name, const char *path,
+                                 bool missing)
+{
+    const char *word = kind_word != NULL ? kind_word : "plugin";
+    char *message =
+        fmt_alloc("%s \"%s\" did not start: %s %s.", word, name != NULL ? name : "",
+                  path != NULL ? path : "", missing ? "doesn't exist" : "isn't executable");
+    char *fix = fmt_alloc("Run 'remember plugin show %s'.", name != NULL ? name : "");
+    int rc = -1;
+
+    if (message != NULL && fix != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_PREFLIGHT_FAILED,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
+    free(fix);
+    return rc;
+}
+
+int diag_plugin_dispatch_failed(void)
+{
+    return diag_warning_split_detail(
+        DIAG_WARN_PLUGIN_DISPATCH_FAILED,
+        (DiagSplit){.message = "the write was saved, but its hooks and plugins didn't run because "
+                               "the dispatcher couldn't start.",
+                    .fix = "[P35-02]"},
+        NULL, 0U);
+}
+
+int diag_plugin_action_timeout(const char *name)
+{
+    char *message =
+        fmt_alloc("%s didn't answer in time, so it was skipped.", name != NULL ? name : "");
+    int rc = -1;
+
+    if (message != NULL) {
+        rc =
+            diag_warning_split_detail(DIAG_WARN_PLUGIN_ACTION_TIMEOUT,
+                                      (DiagSplit){.message = message, .fix = "[P35-03]"}, NULL, 0U);
+    }
+    free(message);
+    return rc;
+}
+
+int diag_plugin_action_failed(const char *name)
+{
+    char *message = fmt_alloc("\"%s\" failed.", name != NULL ? name : "");
+    char *fix = fmt_alloc("Run 'remember plugin log %s' to see why.", name != NULL ? name : "");
+    int rc = -1;
+
+    if (message != NULL && fix != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_ACTION_FAILED,
                                        (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
     }
     free(message);
