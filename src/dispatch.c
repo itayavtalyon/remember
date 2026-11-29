@@ -10,13 +10,14 @@
 #include "jsonread.h"
 #include "outbox.h"
 #include "output.h"
+#include "plugin_manifest.h"
 #include "preflight.h"
+#include "remember_env.h"
 #include "run_env.h"
 #include "store.h"
 
 #include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -27,8 +28,10 @@
 #include <time.h>
 #include <unistd.h>
 
-/* glibc hides timegm under _POSIX_C_SOURCE. */
+/* glibc hides timegm under _POSIX_C_SOURCE. Apple clang declares it. */
+#if !defined(__APPLE__) || !defined(__clang__)
 extern time_t timegm(struct tm *utc);
+#endif
 
 /* Style nits the rest of src/ suppresses at the line. */
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,readability-function-cognitive-complexity,android-cloexec-open,android-cloexec-fopen,android-cloexec-dup,android-cloexec-pipe,cert-err34-c,bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions,bugprone-sizeof-expression,bugprone-implicit-widening-of-multiplication-result,bugprone-inc-dec-in-conditions,cppcoreguidelines-avoid-non-const-global-variables,readability-implicit-bool-conversion,bugprone-unchecked-string-to-number-conversion,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-use-concise-preprocessor-directives,readability-math-missing-parentheses,misc-include-cleaner)
@@ -300,11 +303,11 @@ void dispatch_set_spawn(DispatchStartFn start, DispatchPollFn poll, void *ctx)
     g_spawn_ctx = ctx;
 }
 
-void dispatch_set_clock(long long (*now_s)(void *ctx),
-                        void (*sleep_until)(void *ctx, long long unix_s), void *ctx)
+void dispatch_set_clock(long long (*now_fn)(void *ctx),
+                        void (*sleep_fn)(void *ctx, long long unix_s), void *ctx)
 {
-    g_now = now_s;
-    g_sleep = sleep_until;
+    g_now = now_fn;
+    g_sleep = sleep_fn;
     g_clock_ctx = ctx;
 }
 
@@ -764,6 +767,12 @@ static char *recipients_json(const Recip *rows, size_t n)
     return buf;
 }
 
+static void payload_clear(Payload *facts)
+{
+    memset(facts, 0, sizeof(*facts));
+    facts->chain_json = NULL;
+}
+
 static void payload_free(Payload *facts)
 {
     char *chain = NULL;
@@ -771,9 +780,9 @@ static void payload_free(Payload *facts)
     if (facts == NULL) {
         return;
     }
+    // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.Assign,clang-analyzer-core.CallAndMessage)
     chain = facts->chain_json;
     facts->chain_json = NULL;
-    // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage) every caller zeroes the struct first
     free(chain);
 }
 
@@ -783,10 +792,9 @@ static int parse_payload(const char *json, Payload *facts)
     const JsonValue *cause = NULL;
     const JsonValue *memory = NULL;
     const JsonValue *chain = NULL;
-    const JsonValue *depth = NULL;
     const char *key = NULL;
 
-    memset(facts, 0, sizeof(*facts));
+    payload_clear(facts);
     copy_str(facts->origin, sizeof(facts->origin), "local");
     if (json == NULL || jsonread_parse(json, strlen(json), &root) != JSONREAD_OK ||
         root->type != JSON_OBJECT) {
@@ -801,6 +809,7 @@ static int parse_payload(const char *json, Payload *facts)
         const char *origin = str_member(cause, "origin");
         const char *hook = str_member(cause, "hook");
         const char *run = str_member(cause, "run_id");
+        const JsonValue *depth = member(cause, "depth");
 
         if (origin != NULL) {
             copy_str(facts->origin, sizeof(facts->origin), origin);
@@ -811,7 +820,6 @@ static int parse_payload(const char *json, Payload *facts)
         if (run != NULL) {
             copy_str(facts->run_id, sizeof(facts->run_id), run);
         }
-        depth = member(cause, "depth");
         if (depth != NULL && depth->type == JSON_NUMBER) {
             facts->depth = atoll(depth->u.number.bytes);
         }
@@ -1290,7 +1298,7 @@ static void complete_lane(Store *store, const char *brain, const Lane *lane, con
         if (strcmp(rows[i].event_id, lane->event_id) != 0) {
             continue;
         }
-        memset(&facts, 0, sizeof(facts));
+        payload_clear(&facts);
         if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
             parse_payload(rows[i].payload, &facts) != 0) {
             free(recips);
@@ -1385,7 +1393,7 @@ static int drain(Store *store, const char *brain)
             Payload facts;
             int rank = 0;
 
-            memset(&facts, 0, sizeof(facts));
+            payload_clear(&facts);
             (void)parse_payload(rows[order[slot]].payload, &facts);
             rank = origin_rank(facts.origin);
             payload_free(&facts);
@@ -1393,7 +1401,7 @@ static int drain(Store *store, const char *brain)
                 Payload prev;
                 int prev_rank = 0;
 
-                memset(&prev, 0, sizeof(prev));
+                payload_clear(&prev);
                 (void)parse_payload(rows[order[slot - 1U]].payload, &prev);
                 prev_rank = origin_rank(prev.origin);
                 payload_free(&prev);
@@ -1419,7 +1427,7 @@ static int drain(Store *store, const char *brain)
             bool changed = false;
             bool drop = false;
 
-            memset(&facts, 0, sizeof(facts));
+            payload_clear(&facts);
             if (parse_recipients(row->recipients, &recips, &nr) != 0 ||
                 parse_payload(row->payload, &facts) != 0) {
                 free(recips);
@@ -1733,7 +1741,7 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
         if (strcmp(rows[i].event_id, event_id) != 0) {
             continue;
         }
-        memset(&facts, 0, sizeof(facts));
+        payload_clear(&facts);
         if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
             parse_payload(rows[i].payload, &facts) != 0) {
             free(recips);

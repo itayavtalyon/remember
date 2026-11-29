@@ -333,4 +333,4 @@ void run_env_free(RunEnv *env)
     free(env->stdin_json);
     memset(env, 0, sizeof(*env));
 }
-// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion)
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion,readability-function-cognitive-complexity)

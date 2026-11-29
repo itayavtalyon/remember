@@ -37,8 +37,8 @@ typedef int (*DispatchStartFn)(DispatchJob *job, int *handle, void *ctx);
 typedef int (*DispatchPollFn)(int handle, DispatchJob *job, void *ctx);
 
 void dispatch_set_spawn(DispatchStartFn start, DispatchPollFn poll, void *ctx);
-void dispatch_set_clock(long long (*now_s)(void *ctx),
-                        void (*sleep_until)(void *ctx, long long unix_s), void *ctx);
+void dispatch_set_clock(long long (*now_fn)(void *ctx),
+                        void (*sleep_fn)(void *ctx, long long unix_s), void *ctx);
 void dispatch_set_kill(int (*fn)(pid_t pid, int sig));
 
 /* The next drain records this many starts and then returns without writing
