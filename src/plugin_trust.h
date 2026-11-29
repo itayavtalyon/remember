@@ -143,6 +143,11 @@ void plugin_trust_installed_free(PluginTrustInstalled *installed);
 PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
                                                const char *search_path);
 
+/* The same check. plugins_dir NULL or empty is <data dir>/plugins. A set path is the install
+   folder from RememberEnv.plugins_dir (plan 34). */
+PluginTrustStatus plugin_trust_check_installed_in(const char *data_dir, const char *plugins_dir,
+                                                  const char *name, const char *search_path);
+
 /*
  * Hash the code, ask the host (the body of H-9.4, H-9.6: for an update only the needs the old
  * record lacks), and only after a yes store the record, replacing the one of that name. This is

@@ -92,6 +92,7 @@ typedef enum {
     DIAG_WARN_PLUGIN_UNTRUSTED,         /* C-17, plan 33: the code changed, so it did not run */
     DIAG_WARN_PLUGIN_MISSING,           /* C-19, plan 34 */
     DIAG_WARN_PLUGIN_LOOP_HALTED,       /* H-5.6, plan 34 clears it; plan 35 raises it */
+    DIAG_WARN_PLUGIN_NOT_INSTALLED,     /* plan 34: plugin remove of a name that is not installed */
     DIAG_WARN_COUNT
 } DiagWarning;
 
@@ -267,6 +268,9 @@ int diag_plugin_missing(const char *name);
 
 /* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */
 int diag_plugin_loop_halted(const char *name, const char *event_id);
+
+/* Placeholder until the copywriter words it (COPY-PENDING P34-01). Exit 0; --strict makes it 4. */
+int diag_plugin_not_installed(const char *name);
 
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it
    (decision:open-2026-11-18-plan32-sweep-failed-copy). path is the brain's path. */

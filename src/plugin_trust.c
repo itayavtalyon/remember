@@ -1725,8 +1725,9 @@ PluginTrustStatus plugin_trust_load_folder(const char *folder, const char *name,
     return load_from_folder(copy, name, kind, search_path, out);
 }
 
-PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
-                                               const char *search_path)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) data dir, plugins dir, name, PATH
+static PluginTrustStatus check_named(const char *data_dir, const char *plugins_dir,
+                                     const char *name, const char *search_path)
 {
     char *file = plugin_trust_file_path(data_dir);
     TrustDoc doc;
@@ -1750,12 +1751,16 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
     }
     at = doc_find(&doc, name);
     if (at == doc.count || doc.entries == NULL) {
+        /* doc_clear zeros count, so the miss has to be decided before that. */
+        PluginTrustStatus missing = (at == doc.count) ? PLUGIN_TRUST_UNTRUSTED : PLUGIN_TRUST_OOM;
+
         doc_clear(&doc);
-        return at == doc.count ? PLUGIN_TRUST_UNTRUSTED : PLUGIN_TRUST_OOM;
+        return missing;
     }
     {
         /* A dev plugin is the folder the record names, not <data>/plugins/<name>
-           (plan 34, R2.19). */
+           (plan 34, R2.19). Any other install lives in plugins_dir, or in
+           <data dir>/plugins when that is NULL. */
         PluginTrustKind kind = doc.entries[at].kind;
         bool dev = doc.entries[at].dev;
         char *dev_folder =
@@ -1766,6 +1771,9 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
             status = dev_folder != NULL
                          ? load_from_folder(dev_folder, name, kind, search_path, &installed)
                          : PLUGIN_TRUST_OOM;
+        } else if (plugins_dir != NULL && plugins_dir[0] != '\0') {
+            status =
+                load_from_folder(join_path(plugins_dir, name), name, kind, search_path, &installed);
         } else {
             status = plugin_trust_load_installed(data_dir, name, kind, search_path, &installed);
         }
@@ -1778,6 +1786,19 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
     }
     plugin_trust_installed_free(&installed);
     return status;
+}
+
+PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
+                                               const char *search_path)
+{
+    return check_named(data_dir, NULL, name, search_path);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) data dir, plugins dir, name, PATH
+PluginTrustStatus plugin_trust_check_installed_in(const char *data_dir, const char *plugins_dir,
+                                                  const char *name, const char *search_path)
+{
+    return check_named(data_dir, plugins_dir, name, search_path);
 }
 
 static void doc_drop(TrustDoc *doc, size_t at)

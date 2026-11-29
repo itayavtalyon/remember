@@ -2,7 +2,7 @@
 
 Plans 25 and 26 were split on 2026-11-11. The sentences stay in this file. The new plans quote the lines they print. A row that still says "Plan 25" or "Plan 26" means the sentence, not the deleted file.
 
-Nothing in this file is pending. Itay approved `ANSWERS-FINAL.md` (25 Oct 2026, 20:50 UTC+2), including the Story Weaver wording (K-1). An implementer prints these lines and does not invent another.
+Nothing above the last section is pending. Itay approved `ANSWERS-FINAL.md` (25 Oct 2026, 20:50 UTC+2), including the Story Weaver wording (K-1). An implementer prints those lines and does not invent another. The last section, **Plan 34 pending copy**, is the exception: those lines are placeholders for the copywriter. They are not approved.
 
 A plain line includes the printer prefix. JSON `message` is the text after that prefix, up to the fix. `fix` is the last next-action sentence. A warning has no `fix`. Keys and values go in double quotes. Commands go in single quotes.
 
@@ -383,3 +383,26 @@ Plan 30 approved 2026-11-22 (`decision:open-2026-11-17-plan30-plugin-keys-copy`,
 Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
+
+## Plan 34 pending copy
+
+These are the user-facing strings plan 34 prints that are not an approved row above. Each id is the handoff name. "Where" is the command and the stream. "Placeholder" is the text the code prints today. A warning's plain line is `remember: warning: <message> <fix>`. An error's plain line is `remember: <message> <fix>`, and a message with no final period gets one before the fix.
+
+| Id | Where | Placeholder |
+|---|---|---|
+| P34-01 | `plugin remove` of a name with no install folder and no trust record. Stderr. Code `plugin_not_installed`. Exit 0; exit 4 under `--strict`. | message `"<name>" isn't installed, so there was nothing to remove.` fix `Run 'remember plugin list' to see installed plugins.` |
+| P34-02 | `plugin list`, plain stdout, one line per plugin. `--json` is the object, not this line. | `<name>  <version or ->  <enabled or disabled>  <index><  dev><  missing>` The index word is `missing` when the plugin is enabled and its folder is present, and `disabled` otherwise. `  dev` is appended for a dev plugin. `  missing` is appended when the folder is absent. Example of an enabled installed plugin: `wake  0.1.0  enabled  missing` |
+| P34-03 | `plugin show NAME`, plain stdout, one line. | `<name>  <version or ->  <trusted or untrusted>  <index>` The index word is the same rule as P34-02. Example: `wake  0.1.0  trusted  missing` |
+| P34-04 | `plugin status`, plain stdout. | No summary line. The command prints warnings only (`plugin_missing`, `plugin_loop_halted`). `--json` is `plugin.status.result`. |
+| P34-05 | `plugin log`, plain stdout, a record whose event is not `skipped_source`. The `skipped_source` line is the approved D-14 text and is not pending. | `<when>  <event> <plugin>/<action>` `<when>` is the human date. An empty field is an empty word. Example: `2026-11-29 15:04  memory.created wake/run` |
+| P34-06 | `plugin add`, `plugin trust`, `plugin remove`, when `trust.json` is locked. Stderr. Code `busy`. | message `trust.json is busy.` fix `Wait a moment and try again.` |
+| P34-07 | Same commands, when `trust.json` cannot be read. Stderr. Code `cannot_open`. | message `can't read trust.json.` fix `Fix the file or delete it; remember starts a new one.` |
+| P34-08 | Same commands, when `trust.json` cannot be written. Stderr. Code `io_error`. | message `can't write trust.json.` fix `Check the disk, then try again.` |
+| P34-09 | Same commands, when the plugin folder cannot be hashed. Stderr. Code `invalid_argument`. | message `the plugin's code can't be checked.` fix `Check that the plugin folder and its command can be read.` |
+| P34-10 | `plugin add`, when the copy into the plugins folder fails. Stderr. Code `io_error`. The fix is that code's catalog fix. | message `can't copy the plugin folder` fix `Check the disk or drive, then try again.` |
+| P34-11 | `plugin add` and `plugin hook`, when the plugins folder cannot be created. Stderr. Code `io_error`. Catalog fix. | message `can't create the plugins folder` fix `Check the disk or drive, then try again.` |
+| P34-12 | `plugin add --dev`, when the source directory cannot be read. Stderr. Code `cannot_open`. Catalog fix. | message `can't read the plugin directory` fix `Check that the folder exists and that you can read and write it.` |
+| P34-13 | `plugin add`, when `plugin.json` cannot be read. Stderr. Code `cannot_open`. Catalog fix. | message `can't read plugin.json` fix `Check that the folder exists and that you can read and write it.` |
+| P34-14 | `plugin hook`, when `plugin.json` cannot be written. Stderr. Code `io_error`. Catalog fix. | message `can't write plugin.json` fix `Check the disk or drive, then try again.` |
+| P34-15 | `plugin enable`, when `<brain>.d/plugins/<name>/index.json` cannot be updated. Stderr. Code `io_error`. Catalog fix. | message `can't update index.json` fix `Check the disk or drive, then try again.` |
+| P34-16 | `plugin status --ack`, when `<brain>.d/loop-halted.json` cannot be updated. Stderr. Code `io_error`. Catalog fix. | message `can't update the halt record` fix `Check the disk or drive, then try again.` |

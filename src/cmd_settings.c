@@ -2,6 +2,7 @@
 
 #include "appio.h"
 #include "cli.h"
+#include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -2411,12 +2412,21 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     if (strcmp(key, enabled) != 0) {
         return 0;
     }
-    /* No data dir means no folder to check: untrusted, never a pass. */
+    /* No data dir means no folder to check: untrusted, never a pass. The folder is
+       RememberEnv.plugins_dir, or <data dir>/plugins. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
-    status = util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0
-                 ? PLUGIN_TRUST_UNTRUSTED
-                 : plugin_trust_check_installed(dir, name, search_path);
+    if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0) {
+        status = PLUGIN_TRUST_UNTRUSTED;
+    } else {
+        char plugins[REMEMBER_PATH_MAX];
+        int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+
+        /* resolved < 0 is a path that does not fit; the registry load already reported it.
+           No folder means untrusted. */
+        status = resolved != 0 ? PLUGIN_TRUST_UNTRUSTED
+                               : plugin_trust_check_installed_in(dir, plugins, name, search_path);
+    }
     if (status == PLUGIN_TRUST_OK) {
         return 0;
     }

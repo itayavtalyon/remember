@@ -119,16 +119,44 @@ static RememberEnv host_now(void)
     return env;
 }
 
+int plugin_resolve_plugins_dir(char *out, size_t cap)
+{
+    const char *override = NULL;
+    char data[REMEMBER_PATH_MAX];
+    char err[ERR_CAP];
+
+    if (g_host != NULL && g_host->plugins_dir != NULL && g_host->plugins_dir[0] != '\0') {
+        override = g_host->plugins_dir;
+    }
+    if (override != NULL) {
+        if (strlen(override) >= cap) {
+            return -1;
+        }
+        memcpy(out, override, strlen(override) + 1U);
+        return 0;
+    }
+    err[0] = '\0';
+    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+        return 1;
+    }
+    if (snprintf(out, cap, "%s/plugins", data) >= (int)cap) {
+        return -1;
+    }
+    return 0;
+}
+
 static int data_paths(char *data, size_t data_cap, char *plugins, size_t plugins_cap)
 {
     char err[ERR_CAP];
+    int resolved = 0;
 
     err[0] = '\0';
     if (util_resolve_data_dir(data, data_cap, err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return -1;
     }
-    if (snprintf(plugins, plugins_cap, "%s/plugins", data) >= (int)plugins_cap) {
+    resolved = plugin_resolve_plugins_dir(plugins, plugins_cap);
+    if (resolved != 0) {
         err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
         return -1;
     }
@@ -878,7 +906,15 @@ static int set_enabled(Store *store, const char *data, const char *name, bool on
     items[0] = on ? "true" : "false";
     (void)snprintf(key, sizeof(key), "plugin.%s.enabled", name);
     if (on && strcmp(name, PLUGIN_HYBRID_NAME) != 0) {
-        PluginTrustStatus ts = plugin_trust_check_installed(data, name, getenv("PATH"));
+        char plugins[REMEMBER_PATH_MAX];
+        int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+        PluginTrustStatus ts = PLUGIN_TRUST_UNTRUSTED;
+
+        /* A path that does not resolve was already reported while loading the registry.
+           With no folder, the plugin is not trusted. */
+        if (resolved == 0) {
+            ts = plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
+        }
 
         if (ts == PLUGIN_TRUST_OOM) {
             err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
@@ -1131,7 +1167,8 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
         plugin_manifest_free(man);
         return rc;
     }
-    if (dev && !terminal_now()) {
+    /* A host confirm callback is enough. A terminal is required only when none is set. */
+    if (dev && host_now().confirm == NULL && !terminal_now()) {
         rc = diag_plugin_approval(PLUGIN_TRUST_NO_CALLBACK, PLUGIN_TRUST_KIND_PLUGIN, man->name,
                                   "remember plugin add --dev");
         plugin_manifest_free(man);
@@ -2308,7 +2345,7 @@ static int cmd_show(Store *store, bool json, int argc, const char **argv)
     }
     trusted = strcmp(name, PLUGIN_HYBRID_NAME) == 0
                   ? PLUGIN_TRUST_OK
-                  : plugin_trust_check_installed(data, name, getenv("PATH"));
+                  : plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
     if (json) {
         if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), plug->name) != 0 ||
             fprintf(app_out(), ",\"enabled\":%s,\"dev\":%s,\"trusted\":%s,\"index\":\"%s\"}",
@@ -2337,7 +2374,7 @@ static int ensure_plugin(const Store *store, const char *data, const char *name)
     if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
         return 0;
     }
-    if (snprintf(plugins, sizeof(plugins), "%s/plugins", data) >= (int)sizeof(plugins)) {
+    if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
         return -1;
     }
     folder = sided(plugins, "/");
@@ -2477,7 +2514,15 @@ static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return REMEMBER_ERR;
     }
-    folder = sided(data, "/plugins/");
+    {
+        char plugins[REMEMBER_PATH_MAX];
+
+        if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
+            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
+            return REMEMBER_ERR;
+        }
+        folder = sided(plugins, "/");
+    }
     if (folder != NULL) {
         char *full = sided(folder, name);
 
@@ -2672,14 +2717,38 @@ static int cmd_remove(Store *store, bool json, int argc, const char **argv)
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return REMEMBER_ERR;
     }
-    folder = sided(data, "/plugins/");
-    if (folder != NULL) {
-        char *full = sided(folder, name);
+    {
+        char plugins[REMEMBER_PATH_MAX];
 
-        free(folder);
-        folder = full;
+        if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
+            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
+            return REMEMBER_ERR;
+        }
+        folder = sided(plugins, "/");
+        if (folder != NULL) {
+            char *full = sided(folder, name);
+
+            free(folder);
+            folder = full;
+        }
+        found = folder != NULL && fileio_is_dir(folder);
+        if (!found) {
+            /* No copied folder. A trust record (including a dev install) still counts as
+               installed. No record is the warning, and the command exits 0. */
+            PluginTrustStatus have =
+                plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
+
+            if (have == PLUGIN_TRUST_OOM) {
+                free(folder);
+                err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+                return REMEMBER_ERR;
+            }
+            if (have == PLUGIN_TRUST_UNTRUSTED) {
+                free(folder);
+                return diag_plugin_not_installed(name) != 0 ? REMEMBER_ERR : 0;
+            }
+        }
     }
-    found = folder != NULL && fileio_is_dir(folder);
     st = plugin_trust_forget(data, name);
     if (st != PLUGIN_TRUST_OK) {
         free(folder);
@@ -2689,8 +2758,6 @@ static int cmd_remove(Store *store, bool json, int argc, const char **argv)
         fileio_remove_tree(folder);
     }
     free(folder);
-    /* forget of a missing record is OK. A name that was never installed still exits 0. Callers
-       that need a miss use show. */
     count = wipe ? delete_data_dirs(name) : data_dirs(name, NULL);
     return print_removed(json, name, count, wipe);
 }

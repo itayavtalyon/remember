@@ -3,6 +3,7 @@
 #include "appio.h"
 #include "brain_note.h"
 #include "cli.h"
+#include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -721,13 +722,18 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
-        return 0;
-    }
-    /* Dev folders append after load_manifests, which replaces mans. */
-    if (snprintf(dir, sizeof(dir), "%s/plugins", data) >= (int)sizeof(dir)) {
-        err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
-        return REMEMBER_ERR;
+    /* Dev folders append after load_manifests, which replaces mans. The install folder is
+       RememberEnv.plugins_dir, or <data dir>/plugins when that is unset. */
+    {
+        int resolved = plugin_resolve_plugins_dir(dir, sizeof(dir));
+
+        if (resolved < 0) {
+            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
+            return REMEMBER_ERR;
+        }
+        if (resolved > 0) {
+            return 0;
+        }
     }
     st = plugin_settings_load_manifests(dir, reg, mans, &sys_errno);
     if (st == PLUGIN_SETTINGS_OOM) {
@@ -746,6 +752,9 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
                              "plugins.");
         free(msg);
         return REMEMBER_ERR;
+    }
+    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+        return 0;
     }
     return load_dev_plugins(data, reg, mans);
 }

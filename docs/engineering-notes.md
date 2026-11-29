@@ -239,8 +239,8 @@ Rules:
 
 ## Plugin commands (plan 34; `specs/PLUGIN-CLI.md`)
 
-- `cmd_plugin.c` is the CLI. Install copies into `<data dir>/plugins/<name>/` after the confirm, hashing that folder so the trust record's path and the hash are the same directory; a denied confirm puts the previous folder back. `--dev` does not copy: the record's `path` is the folder, and `plugin_trust_check_installed` loads it from there.
-- `RememberEnv` has no `plugins_dir` (plan 29). The search path is the daemon directory when plan 40 sets it, then `<data dir>/plugins`. `hybrid` is always listed and is not a directory.
+- `cmd_plugin.c` is the CLI. Install copies into `<plugins dir>/<name>/` after the confirm, hashing that folder so the trust record's path and the hash are the same directory; a denied confirm puts the previous folder back. The plugins directory is `RememberEnv.plugins_dir` when set, otherwise `<data dir>/plugins` (`plugin_resolve_plugins_dir`). `--dev` does not copy: the record's `path` is the folder, and `plugin_trust_check_installed` loads it from there. `--dev` uses the host confirm callback when one is set, and requires a terminal only when the callback is NULL.
+- The search path is the daemon directory when plan 40 sets it, then that plugins directory. `hybrid` is always listed and is not a directory. `plugin remove` of a name with no folder and no trust record warns `plugin_not_installed` and exits 0 (exit 4 under `--strict`).
 - `plugin_trust_allow` still is the only function that records trust. `plugin_trust_forget` is the remove path; it uses the same lock and rename.
 - `working_directory` is an optional action field. A hook writes an absolute path (a `~` is expanded when the file is written). The trust check uses it as that command's `cwd`.
 - The run log is `<brain>.d/hooks.log`, mode 0600, rotated at 5 MB with three older files, and lines older than 30 days are dropped on append. `plugin log --follow --json` writes one `remember-message` per line and is not wrapped in a second envelope (`app_mark_document`).

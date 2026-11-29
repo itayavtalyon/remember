@@ -19,6 +19,11 @@ int plugin_hooks_log_append(const char *brain_path, const char *line);
    for longer than the call: it is read when the command runs. */
 void cmd_plugin_set_host(const RememberEnv *env);
 
+/* The install folder. RememberEnv.plugins_dir when that is set, otherwise <data dir>/plugins.
+   0 and out is filled. 1 when there is no data dir and no override (out unchanged). -1 on error
+   (a message was printed). */
+int plugin_resolve_plugins_dir(char *out, size_t cap);
+
 /* -1: ask isatty. 0 or 1: force the --dev terminal check (tests). */
 void cmd_plugin_set_terminal(int force);
 

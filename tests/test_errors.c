@@ -273,7 +273,7 @@ static const char *const k_warning_codes[] = {
     "setting_import_skipped", "schema_too_new_read_only", "brain_id_cloned",
     "brain_missing",          "plugin_unsupported",       "sweep_failed",
     "brains_json_unreadable", "plugin_untrusted",         "plugin_missing",
-    "plugin_loop_halted",
+    "plugin_loop_halted",     "plugin_not_installed",
 };
 
 TEST(warning_catalog_round_trips_every_code)

@@ -197,6 +197,7 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "plugin_untrusted",
     [DIAG_WARN_PLUGIN_MISSING] = "plugin_missing",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "plugin_loop_halted",
+    [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "plugin_not_installed",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -218,6 +219,7 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "warning: ",
     [DIAG_WARN_PLUGIN_MISSING] = "warning: ",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
@@ -798,6 +800,20 @@ int diag_plugin_missing(const char *name)
     }
     free(message);
     free(fix);
+    return rc;
+}
+
+int diag_plugin_not_installed(const char *name)
+{
+    char *message = fmt_alloc("\"%s\" isn't installed, so there was nothing to remove.", name);
+    const char *fix = "Run 'remember plugin list' to see installed plugins.";
+    int rc = -1;
+
+    if (message != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_NOT_INSTALLED,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
     return rc;
 }
 

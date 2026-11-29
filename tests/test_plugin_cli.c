@@ -903,11 +903,11 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
     ASSERT_EQ_INT(mkdir(nested, 0700), 0);
     (void)snprintf(link, sizeof(link), "%s/nested/note.txt", dir);
     harness_write_file(link, "hello\n");
+    /* A host callback is enough for --dev. A terminal is required only when no callback is set. */
     allow_yes();
     cmd_plugin_set_terminal(0);
     rc = run_at(&home, false, dev, 4, &out, &err);
-    ASSERT_EQ_INT(rc, 5);
-    ASSERT_STR_CONTAINS(err, "no terminal to ask you in");
+    ASSERT_EQ_INT(rc, 0);
     free(out);
     free(err);
     cmd_plugin_set_terminal(1);
@@ -956,6 +956,22 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         ASSERT_EQ_INT(rc, 5);
         free(out);
         free(err);
+        {
+            char devdir[256];
+            const char *devnone[] = {"plugin", "add", "--dev", devdir};
+
+            (void)snprintf(devdir, sizeof(devdir), "%s/devnone", home.root);
+            write_plugin(devdir,
+                         "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"lonely\","
+                         "\"plugin_version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":"
+                         "\"run\",\"events\":[\"memory.created\"],\"run\":{\"command\":[\"/bin/"
+                         "echo\"]}}]}");
+            rc = run_at(&home, false, devnone, 4, &out, &err);
+            ASSERT_EQ_INT(rc, 5);
+            ASSERT_STR_CONTAINS(err, "no terminal to ask you in");
+            free(out);
+            free(err);
+        }
     }
 
     /* A real terminal callback reads the typed name from stdin. */
@@ -1798,6 +1814,99 @@ TEST(plugin_edges_for_copy_trust_and_remove)
     home_end(&home);
 }
 
+TEST(plugin_plugins_dir_and_missing_remove)
+{
+    Home home = home_begin();
+    RememberEnv env;
+    char slot[256];
+    char src[256];
+    char installed[300];
+    char *data = NULL;
+    char *stock = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"plugin", "add", src};
+    const char *missing[] = {"plugin", "remove", "nosuch"};
+    const char *rm[] = {"plugin", "remove", "wake"};
+    int rc = 0;
+
+    (void)snprintf(slot, sizeof(slot), "%s/slot", home.root);
+    ASSERT_EQ_INT(mkdir(slot, 0700), 0);
+    (void)snprintf(src, sizeof(src), "%s/src", home.root);
+    write_plugin(src, WAKE_DOC);
+    memset(&env, 0, sizeof(env));
+    env.confirm = yes_confirm;
+    env.plugins_dir = slot;
+    cmd_plugin_set_host(&env);
+    rc = run_at(&home, false, add, 3, &out, &err);
+    ASSERT_EQ_INT(rc, 0);
+    free(out);
+    free(err);
+    (void)snprintf(installed, sizeof(installed), "%s/wake/plugin.json", slot);
+    ASSERT_EQ_INT(access(installed, F_OK), 0);
+    data = data_dir_of(&home);
+    stock = harness_side_path(data, "/plugins/wake/plugin.json");
+    ASSERT_TRUE(access(stock, F_OK) != 0);
+    free(stock);
+    {
+        PluginTrustStatus trusted =
+            plugin_trust_check_installed_in(data, slot, "wake", getenv("PATH"));
+        PluginTrustStatus absent =
+            plugin_trust_check_installed_in(data, slot, "nosuch", getenv("PATH"));
+
+        ASSERT_EQ_INT((int)trusted, (int)PLUGIN_TRUST_OK);
+        ASSERT_EQ_INT((int)absent, (int)PLUGIN_TRUST_UNTRUSTED);
+    }
+    free(data);
+
+    rc = run_at(&home, false, missing, 3, &out, &err);
+    ASSERT_EQ_INT(rc, 0);
+    ASSERT_STR_CONTAINS(err, "isn't installed, so there was nothing to remove.");
+    ASSERT_TRUE(strstr(out, "Removed") == NULL);
+    free(out);
+    free(err);
+
+    rc = run_at(&home, false, rm, 3, &out, &err);
+    ASSERT_EQ_INT(rc, 0);
+    ASSERT_STR_CONTAINS(out, "Removed \"wake\".");
+    free(out);
+    free(err);
+    ASSERT_TRUE(access(installed, F_OK) != 0);
+
+    /* A plugins dir that does not fit the buffer, then no data dir at all. */
+    {
+        char *huge = (char *)malloc(4096U + 2U);
+        char small[8];
+        RememberEnv long_env;
+        const char *list[] = {"plugin", "list"};
+
+        ASSERT_TRUE(huge != NULL);
+        memset(huge, 'p', 4096U);
+        huge[0] = '/';
+        huge[4096U] = '\0';
+        memset(&long_env, 0, sizeof(long_env));
+        long_env.plugins_dir = huge;
+        cmd_plugin_set_host(&long_env);
+        ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), -1);
+        rc = run_at(&home, false, list, 2, &out, &err);
+        ASSERT_EQ_INT(rc, 1);
+        ASSERT_STR_CONTAINS(err, "too long");
+        free(out);
+        free(err);
+        free(huge);
+
+        cmd_plugin_set_host(NULL);
+        unsetenv("XDG_DATA_HOME");
+        unsetenv("HOME");
+        ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), 1);
+        rc = run_at(&home, false, list, 2, &out, &err);
+        ASSERT_EQ_INT(rc, 1);
+        free(out);
+        free(err);
+    }
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
     RUN_TEST(plugin_search_dirs_orders_the_daemon_dir_first);
@@ -1825,6 +1934,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_log_human_json_stderr_and_since);
     RUN_TEST(plugin_load_dev_and_trust_edges);
     RUN_TEST(plugin_edges_for_copy_trust_and_remove);
+    RUN_TEST(plugin_plugins_dir_and_missing_remove);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result,readability-implicit-bool-conversion)

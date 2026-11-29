@@ -91,7 +91,9 @@ Built from the written plan, `specs/PLUGIN-PROTOCOL.md` §10, log 010 H-10, H-15
 
 Plan corrections (the plan text above stands as written):
 
-- `RememberEnv.plugins_dir` does not exist (plan 29). The plugins directory is `<data dir>/plugins`, the same directory plan 30 and plan 33 already use. `plugin_search_dirs` takes the daemon directory and that plugins directory.
+- `RememberEnv.plugins_dir` is the install folder. NULL or empty still resolves to `<data dir>/plugins`. `plugin_search_dirs` takes the daemon directory and that plugins directory. Trust stays in `<data dir>/trust.json`.
+- `plugin add --dev` uses the host confirm callback when `RememberEnv.confirm` is set. It requires a terminal only when that callback is NULL.
+- `plugin remove` of a name with no install folder and no trust record warns `plugin_not_installed` on stderr and exits 0. It does not print C-37. `--strict` makes that warning exit 4. The sentence is P34-01 in `COPY-PENDING.md`.
 - `plugin_trust_allow` stays the only function that records trust. `plugin_trust_forget` drops a record; `plugin remove` needs it.
 - A dev plugin is not under `plugins/<name>/`. `plugin_trust_check_installed` loads `plugin.json` from the record's `path` when `dev` is true, and `plugin_settings_load_dev` registers its keys on the next command.
 - `working_directory` is a known optional action field. Plan 25's parser warned it as unknown; a hook could not store the directory the trust check reads (`decision:2026-11-23-plan33-argv-cwd`).
