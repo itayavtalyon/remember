@@ -83,6 +83,9 @@ static const char *const k_error_codes[] = {
     "hook_approval_required",
     "plugin_approval_denied",
     "plugin_untrusted",
+    "plugin_exists",
+    "plugin_manifest_invalid",
+    "plugin_unsupported",
 };
 
 /* error.fix and retryable per code, in catalog order (decision:plan21-error-fix-drafts-c42,
@@ -136,6 +139,9 @@ static const ExpectedFix k_error_fixes[] = {
     {"Run 'remember plugin trust' with the plugin's name to review the changes and allow it "
      "again.",
      "false"},
+    {"Give your plugin another name in its plugin.json.", "false"},
+    {"Fix plugin.json and try again.", "false"},
+    {"Use a build of remember that can start programs.", "false"},
 };
 
 /* Unit tests pick the mode per call. JSON mode buffers the notice for the
@@ -266,7 +272,8 @@ static const char *const k_warning_codes[] = {
     "setting_invalid",        "flag_meaning_changed",     "unknown_field",
     "setting_import_skipped", "schema_too_new_read_only", "brain_id_cloned",
     "brain_missing",          "plugin_unsupported",       "sweep_failed",
-    "brains_json_unreadable", "plugin_untrusted",
+    "brains_json_unreadable", "plugin_untrusted",         "plugin_missing",
+    "plugin_loop_halted",
 };
 
 TEST(warning_catalog_round_trips_every_code)

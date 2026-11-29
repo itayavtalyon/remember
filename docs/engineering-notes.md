@@ -237,9 +237,18 @@ Rules:
 - `plugin_settings_load` reads `plugin.json` through `fileio_read_regular` with the 64 KiB cap, parses with plan 25's parser, and registers only a manifest with no error. It keeps no state. Plan 33 reads the same files for trust and must not re-read them for keys.
 - The registry is built on every store open, so every command allocates before it runs. A test that counts allocation faults per command sees that.
 
+## Plugin commands (plan 34; `specs/PLUGIN-CLI.md`)
+
+- `cmd_plugin.c` is the CLI. Install copies into `<data dir>/plugins/<name>/` after the confirm, hashing that folder so the trust record's path and the hash are the same directory; a denied confirm puts the previous folder back. `--dev` does not copy: the record's `path` is the folder, and `plugin_trust_check_installed` loads it from there.
+- `RememberEnv` has no `plugins_dir` (plan 29). The search path is the daemon directory when plan 40 sets it, then `<data dir>/plugins`. `hybrid` is always listed and is not a directory.
+- `plugin_trust_allow` still is the only function that records trust. `plugin_trust_forget` is the remove path; it uses the same lock and rename.
+- `working_directory` is an optional action field. A hook writes an absolute path (a `~` is expanded when the file is written). The trust check uses it as that command's `cwd`.
+- The run log is `<brain>.d/hooks.log`, mode 0600, rotated at 5 MB with three older files, and lines older than 30 days are dropped on append. `plugin log --follow --json` writes one `remember-message` per line and is not wrapped in a second envelope (`app_mark_document`).
+- `plugin enable` clears `disabled_reason` `crash_loop` in `<brain>.d/plugins/<name>/index.json` when that value is there. The rest of `index.json` is plan 36's. A halt `plugin status --ack` clears is a row in `<brain>.d/loop-halted.json`; list and status print `plugin_loop_halted`. Plan 35 prints that warning on later commands and is the writer of new rows.
+
 ## Plugin trust (plan 33; `specs/PLUGIN-TRUST.md`)
 
-- `plugin_trust.c` is hashing, the document and the confirm call. It prints nothing. `diag_plugin_approval` (exit 5 or 1) and `diag_plugin_untrusted_error` / `_warning` print, in `diag.c`, because the ASan store-test binary does not link `diag.c`. `plugin_trust_allow` is the only writer of `trust.json`: hash, ask, then write under the lock. A caller that wants to record trust has no other door.
+- `plugin_trust.c` is hashing, the document and the confirm call. It prints nothing. `diag_plugin_approval` (exit 5 or 1) and `diag_plugin_untrusted_error` / `_warning` print, in `diag.c`, because the ASan store-test binary does not link `diag.c`. `plugin_trust_allow` is the only writer that records trust: hash, ask, then write under the lock. `plugin_trust_forget` (plan 34) drops one record under that same lock. A caller that wants to record trust has no other door.
 - The data dir is an argument, not `RememberEnv.data_dir`: that field arrives with plan 29. Callers pass `env->data_dir` then. `plugin_trust_confirm` and `plugin_trust_allow` take the kind, because the NULL-callback code differs for a plugin and a hook.
 - SHA-256 stays inside `normalize.c`: `hash_stream_*` is the incremental form (caller-alloc, `hash_stream_size`), `body_hash_hex` is built on it. The folder is walked with `openat`/`fstatat(AT_SYMLINK_NOFOLLOW)` from a descriptor, depth 16, recursion capped by that depth (`NOLINT(misc-no-recursion)`).
 - The record is rebuilt from the code on every check and compared field by field. Nothing in `trust.json` is ever opened: its paths are only compared as text, so a hand-edited path cannot point a check at a harmless file.

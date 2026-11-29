@@ -1636,7 +1636,10 @@ static bool fill_subject(PluginTrustInstalled *installed)
         for (size_t j = 0; j < entry->run.argc; j++) {
             argv[j] = entry->run.argv[j];
         }
-        installed->commands[i] = (PluginTrustCommand){.argv = argv, .argc = entry->run.argc};
+        installed->commands[i] = (PluginTrustCommand){
+            .argv = argv,
+            .argc = entry->run.argc,
+            .cwd = entry->working_directory[0] != '\0' ? entry->working_directory : NULL};
         installed->subject.ncommands = i + 1U;
         for (size_t j = 0; j < entry->nneeds; j++) {
             if (!has_need(installed->needs, installed->subject.nneeds, entry->needs[j])) {
@@ -1648,13 +1651,10 @@ static bool fill_subject(PluginTrustInstalled *installed)
     return true;
 }
 
-// cppcheck-suppress staticFunction ; public API (plugin_trust.h); plans 34 and 35 call it
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the name, the kind, the PATH
-PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
-                                              PluginTrustKind kind, const char *search_path,
-                                              PluginTrustInstalled *out)
+/* folder becomes out->folder. out is zeroed here. */
+static PluginTrustStatus load_from_folder(char *folder, const char *name, PluginTrustKind kind,
+                                          const char *search_path, PluginTrustInstalled *out)
 {
-    char *plugins = join_path(data_dir, "plugins");
     char *json_path = NULL;
     char *bytes = NULL;
     size_t len = 0;
@@ -1662,9 +1662,8 @@ PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *
     PluginParseStatus parsed = PLUGIN_PARSE_SYNTAX;
 
     memset(out, 0, sizeof(*out));
-    out->folder = plugins != NULL ? join_path(plugins, name) : NULL;
-    free(plugins);
-    json_path = out->folder != NULL ? join_path(out->folder, "plugin.json") : NULL;
+    out->folder = folder;
+    json_path = folder != NULL ? join_path(folder, "plugin.json") : NULL;
     if (json_path == NULL) {
         plugin_trust_installed_free(out);
         return PLUGIN_TRUST_OOM;
@@ -1699,6 +1698,33 @@ PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *
     return PLUGIN_TRUST_OK;
 }
 
+// cppcheck-suppress staticFunction ; public API (plugin_trust.h); plans 34 and 35 call it
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the name, the kind, the PATH
+PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
+                                              PluginTrustKind kind, const char *search_path,
+                                              PluginTrustInstalled *out)
+{
+    char *plugins = join_path(data_dir, "plugins");
+    char *folder = plugins != NULL ? join_path(plugins, name) : NULL;
+
+    free(plugins);
+    return load_from_folder(folder, name, kind, search_path, out);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the folder, then the name
+PluginTrustStatus plugin_trust_load_folder(const char *folder, const char *name,
+                                           PluginTrustKind kind, const char *search_path,
+                                           PluginTrustInstalled *out)
+{
+    char *copy = folder != NULL ? dup_text(folder) : NULL;
+
+    if (folder != NULL && copy == NULL) {
+        memset(out, 0, sizeof(*out));
+        return PLUGIN_TRUST_OOM;
+    }
+    return load_from_folder(copy, name, kind, search_path, out);
+}
+
 PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
                                                const char *search_path)
 {
@@ -1707,6 +1733,8 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
     PluginTrustInstalled installed;
     PluginTrustStatus status = PLUGIN_TRUST_OK;
     size_t at = 0;
+
+    memset(&installed, 0, sizeof(installed));
 
     if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
         free(file);
@@ -1721,16 +1749,130 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
         return status;
     }
     at = doc_find(&doc, name);
-    if (at == doc.count) {
+    if (at == doc.count || doc.entries == NULL) {
         doc_clear(&doc);
-        return PLUGIN_TRUST_UNTRUSTED;
+        return at == doc.count ? PLUGIN_TRUST_UNTRUSTED : PLUGIN_TRUST_OOM;
     }
-    status =
-        plugin_trust_load_installed(data_dir, name, doc.entries[at].kind, search_path, &installed);
-    doc_clear(&doc);
+    {
+        /* A dev plugin is the folder the record names, not <data>/plugins/<name>
+           (plan 34, R2.19). */
+        PluginTrustKind kind = doc.entries[at].kind;
+        bool dev = doc.entries[at].dev;
+        char *dev_folder =
+            (dev && doc.entries[at].path != NULL) ? dup_text(doc.entries[at].path) : NULL;
+
+        doc_clear(&doc);
+        if (dev) {
+            status = dev_folder != NULL
+                         ? load_from_folder(dev_folder, name, kind, search_path, &installed)
+                         : PLUGIN_TRUST_OOM;
+        } else {
+            status = plugin_trust_load_installed(data_dir, name, kind, search_path, &installed);
+        }
+        if (status == PLUGIN_TRUST_OK) {
+            installed.subject.dev = dev;
+        }
+    }
     if (status == PLUGIN_TRUST_OK) {
         status = plugin_trust_check(data_dir, &installed.subject);
     }
     plugin_trust_installed_free(&installed);
     return status;
+}
+
+static void doc_drop(TrustDoc *doc, size_t at)
+{
+    record_clear(&doc->entries[at]);
+    if (at + 1U < doc->count) {
+        memmove(&doc->entries[at], &doc->entries[at + 1U],
+                (doc->count - at - 1U) * sizeof(*doc->entries));
+    }
+    doc->count--;
+    if (doc->count < doc->cap) {
+        memset(&doc->entries[doc->count], 0, sizeof(*doc->entries));
+    }
+}
+
+/* cppcheck-suppress staticFunction ; public API (plugin_trust.h); plan 34 calls it */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, then the name
+PluginTrustStatus plugin_trust_forget(const char *data_dir, const char *name)
+{
+    char *file = plugin_trust_file_path(data_dir);
+    TrustDoc doc;
+    PluginTrustStatus status = PLUGIN_TRUST_OOM;
+    int lock = FILEIO_LOCK_IO;
+
+    memset(&doc, 0, sizeof(doc));
+    if (file == NULL) {
+        return PLUGIN_TRUST_OOM;
+    }
+    lock = lock_trust(file);
+    if (lock < 0) {
+        free(file);
+        if (lock == LOCK_OOM) {
+            return PLUGIN_TRUST_OOM;
+        }
+        return lock == FILEIO_LOCK_BUSY ? PLUGIN_TRUST_BUSY : PLUGIN_TRUST_IO;
+    }
+    status = load_doc(file, &doc);
+    if (status == PLUGIN_TRUST_OK) {
+        size_t at = doc_find(&doc, name);
+
+        if (at < doc.count) {
+            doc_drop(&doc, at);
+            status = store_doc(file, &doc);
+        }
+    }
+    doc_clear(&doc);
+    (void)close(lock);
+    free(file);
+    return status;
+}
+
+/* cppcheck-suppress staticFunction ; public API (plugin_trust.h); plan 34 calls it */
+size_t plugin_trust_dev_folders(const char *data_dir, char ***out)
+{
+    char *file = plugin_trust_file_path(data_dir);
+    TrustDoc doc;
+    char **list = NULL;
+    size_t n = 0;
+    size_t i = 0;
+
+    if (out == NULL) {
+        free(file);
+        return 0U;
+    }
+    *out = NULL;
+    if (file == NULL) {
+        return (size_t)-1;
+    }
+    if (load_doc(file, &doc) != PLUGIN_TRUST_OK) {
+        free(file);
+        return 0U;
+    }
+    free(file);
+    list = (char **)malloc((doc.count > 0U ? doc.count : 1U) * sizeof(*list));
+    if (list == NULL) {
+        doc_clear(&doc);
+        return (size_t)-1;
+    }
+    memset((void *)list, 0, (doc.count > 0U ? doc.count : 1U) * sizeof(*list));
+    for (i = 0; i < doc.count; i++) {
+        if (!doc.entries[i].dev || doc.entries[i].path == NULL) {
+            continue;
+        }
+        list[n] = dup_text(doc.entries[i].path);
+        if (list[n] == NULL) {
+            while (n > 0U) {
+                free(list[--n]);
+            }
+            free((void *)list);
+            doc_clear(&doc);
+            return (size_t)-1;
+        }
+        n++;
+    }
+    doc_clear(&doc);
+    *out = list;
+    return n;
 }

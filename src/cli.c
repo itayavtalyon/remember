@@ -103,6 +103,9 @@ static const CommandEntry k_commands[] = {
      .command = CLI_CMD_EXPORT,
      .summary = "Write the brain to a JSON, Markdown, or CSV file"},
     {.name = "settings", .command = CLI_CMD_SETTINGS, .summary = "Show or change a setting"},
+    {.name = "plugin",
+     .command = CLI_CMD_PLUGIN,
+     .summary = "Install, list, trust, and turn plugins and hooks on or off"},
 };
 
 enum { COMMAND_COUNT = (int)(sizeof(k_commands) / sizeof(k_commands[0])) };
@@ -177,6 +180,16 @@ static const SubcommandEntry k_subcommands[CLI_SUB_COUNT] = {
     [CLI_SUB_DEVICE_NEW] = {.name = "new", .parent = CLI_CMD_DEVICE},
     [CLI_SUB_CONFLICT_ACCEPT] = {.name = "accept", .parent = CLI_CMD_CONFLICT},
     [CLI_SUB_REPAIR_SEARCH_INDEX] = {.name = "search-index", .parent = CLI_CMD_REPAIR},
+    [CLI_SUB_PLUGIN_ADD] = {.name = "add", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_HOOK] = {.name = "hook", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_LIST] = {.name = "list", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_SHOW] = {.name = "show", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_STATUS] = {.name = "status", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_ENABLE] = {.name = "enable", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_DISABLE] = {.name = "disable", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_TRUST] = {.name = "trust", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_REMOVE] = {.name = "remove", .parent = CLI_CMD_PLUGIN},
+    [CLI_SUB_PLUGIN_LOG] = {.name = "log", .parent = CLI_CMD_PLUGIN},
 };
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the noun, then its argv

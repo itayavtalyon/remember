@@ -58,7 +58,8 @@ static const char *const k_root_known[] = {
     "filters",     "settings",     "run",          "permissions",    "filter"};
 static const char *const k_root_misplaced[] = {"run", "permissions", "filter"};
 static const char k_llong_max[] = "9223372036854775807";
-static const char *const k_action_known[] = {"name", "events", "filter", "run", "permissions"};
+static const char *const k_action_known[] = {"name", "events",      "filter",
+                                             "run",  "permissions", "working_directory"};
 static const char *const k_filter_known[] = {
     "name", "point", "priority", "budget", "cold_start_grace", "run", "permissions"};
 static const char *const k_action_run_known[] = {"process", "command", "timeout"};
@@ -1430,6 +1431,14 @@ static void parse_action(PluginManifest *man, const JsonValue *value, const char
     if (item != NULL) {
         child_path(child, path, "run");
         parse_run(man, item, child, &entry->run, false);
+    }
+    item = member_value(obj, "working_directory");
+    if (item != NULL) {
+        child_path(child, path, "working_directory");
+        if (!string_into(item, entry->working_directory, sizeof(entry->working_directory)) ||
+            entry->working_directory[0] == '\0') {
+            err_must_be(man, "R2.5", child, "a path");
+        }
     }
     item = member_value(obj, "permissions");
     if (item != NULL) {

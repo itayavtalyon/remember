@@ -130,6 +130,12 @@ typedef struct PluginTrustInstalled {
 PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
                                               PluginTrustKind kind, const char *search_path,
                                               PluginTrustInstalled *out);
+
+/* The same load, of an explicit folder (plan 34 --dev: the folder is not under plugins/).
+   folder is copied. The manifest's name must be name. */
+PluginTrustStatus plugin_trust_load_folder(const char *folder, const char *name,
+                                           PluginTrustKind kind, const char *search_path,
+                                           PluginTrustInstalled *out);
 void plugin_trust_installed_free(PluginTrustInstalled *installed);
 
 /* plugin_trust_check of the installed plugin called name, of the kind its record says (a hook's
@@ -146,5 +152,14 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
  */
 PluginTrustStatus plugin_trust_allow(const char *data_dir, const RememberEnv *env,
                                      const PluginTrustSubject *subject, const char *now);
+
+/* Drop the record of name. No record is OK and writes nothing. This and plugin_trust_allow are
+   the writers of trust.json (plan 34 removes an install). */
+PluginTrustStatus plugin_trust_forget(const char *data_dir, const char *name);
+
+/* Dev plugins, the folders used in place (plan 34). *out is a heap array of heap paths; the
+   caller frees each string and the array. Returns the count, or (size_t)-1 on OOM (*out NULL).
+   An absent or unreadable file is zero folders. */
+size_t plugin_trust_dev_folders(const char *data_dir, char ***out);
 
 #endif /* REMEMBER_PLUGIN_TRUST_H */
