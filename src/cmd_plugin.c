@@ -612,8 +612,7 @@ static int ack_halt(const char *brain, const char *name)
         kept++;
     }
     rc = write_halts(path, names, events, kept);
-    free(names);
-    free(events);
+    free_halts(names, events, kept);
     free(path);
     return rc;
 }
@@ -663,8 +662,7 @@ int plugin_loop_halt_add(const char *brain, const char *name, const char *event_
         char **ne = (char **)realloc(events, (n + 1U) * sizeof(*ne));
 
         if (nn == NULL || ne == NULL) {
-            free(nn != NULL ? nn : names);
-            free(ne != NULL ? ne : events);
+            free_halts(nn != NULL ? nn : names, ne != NULL ? ne : events, n);
             free(path);
             return -1;
         }
@@ -675,8 +673,7 @@ int plugin_loop_halt_add(const char *brain, const char *name, const char *event_
         if (names[n] == NULL || events[n] == NULL) {
             free(names[n]);
             free(events[n]);
-            free(names);
-            free(events);
+            free_halts(names, events, n);
             free(path);
             return -1;
         }
@@ -724,8 +721,7 @@ int plugin_loop_halt_clear_event(const char *brain, const char *event_id)
         kept++;
     }
     rc = write_halts(path, names, events, kept);
-    free(names);
-    free(events);
+    free_halts(names, events, kept);
     free(path);
     return rc;
 }

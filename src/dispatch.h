@@ -4,6 +4,7 @@
 #include "store.h"
 
 #include <stdbool.h>
+#include <stddef.h> // IWYU pragma: keep
 #include <sys/types.h>
 
 /*
