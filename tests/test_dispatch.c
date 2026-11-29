@@ -165,7 +165,7 @@ static int record_kill(pid_t pid, int sig)
 static char *home_begin(char **db)
 {
     char pattern[] = "/tmp/dispatch-XXXXXX";
-    char *made = mkdtemp(pattern);
+    const char *made = mkdtemp(pattern);
     char *root = NULL;
 
     ASSERT_TRUE(made != NULL);
@@ -176,6 +176,15 @@ static char *home_begin(char **db)
     *db = make_temp_db_path();
     ASSERT_TRUE(*db != NULL);
     return root;
+}
+
+/* cppcheck does not see open_memstream write through run_at's out pointer, so a
+   second free of the same local looks like a double free. Nulling makes the
+   next free a free of NULL until run_at stores a new buffer. */
+static void drop_capture(char **text)
+{
+    free(*text);
+    *text = NULL;
 }
 
 static int run_at(const char *db, bool strict, const char *const *args, size_t n, char **out,
@@ -221,11 +230,11 @@ static void enable_and_add(const char *db, const char *body)
     const char *add[] = {"add", "--tag", "UNIQUETAG", body};
 
     ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, add, 4, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
 }
 
 static void use_spy(void)
@@ -282,8 +291,8 @@ TEST(one_entry_in_order)
     install_echo();
     enable_and_add(db, "first body");
     ASSERT_EQ_INT(run_at(db, false, second, 2, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     use_spy();
     s = open_db(db);
     ASSERT_EQ_INT(dispatch_run(s), 0);
@@ -365,22 +374,22 @@ TEST(preflight_missing_c20_mismatch_c17_strict_4)
         const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
 
         ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_STR_CONTAINS(err, "did not start");
     ASSERT_STR_CONTAINS(err, "doesn't exist");
     ASSERT_STR_CONTAINS(err, "plugin show hooker");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     {
         const char *again[] = {"add", "saved again"};
 
         ASSERT_EQ_INT(run_at(db, true, again, 2, &out, &err), 4);
     }
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -402,16 +411,16 @@ TEST(dispatch_start_failure_c21)
         const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
 
         ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     dispatch_set_cli(true);
     dispatch_set_detach_fails(true);
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_STR_CONTAINS(err, "dispatcher couldn't start");
     ASSERT_STR_CONTAINS(err, "[P35-02]");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(dispatch_real_forks(), 0);
     spy_reset();
     harness_remove_tree(root);
@@ -437,8 +446,8 @@ TEST(remember_call_dispatch_once_no_fork)
         const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
 
         ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     memset(&env, 0, sizeof(env));
     env.dispatch = (void (*)(void *, const char *))NULL;
@@ -447,8 +456,8 @@ TEST(remember_call_dispatch_once_no_fork)
     dispatch_reset_forks();
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_EQ_INT(dispatch_real_forks(), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     (void)calls;
     spy_reset();
     harness_remove_tree(root);
@@ -473,24 +482,24 @@ TEST(depth_blocks_delete_expired_purge_import_sweep)
     setenv("REMEMBER_HOOK_DEPTH", "1", 1);
     ASSERT_EQ_INT(run_at(db, false, purge, 2, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "can't run \"purge\"");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, expired, 2, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "delete --expired");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, import, 3, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "import");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, sweep, 2, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "brain sweep");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     unsetenv("REMEMBER_HOOK_DEPTH");
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -558,13 +567,13 @@ TEST(rerun_timeout_c30_failure_c31)
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(err, "failed");
         ASSERT_STR_CONTAINS(err, "plugin log hooker");
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     ASSERT_EQ_INT(run_at(db, false, bad, 4, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "nothing to rerun");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     free(id);
     spy_reset();
     harness_remove_tree(root);
@@ -656,8 +665,8 @@ TEST(remember_call_invokes_the_host_once)
         const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
 
         ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     memset(&env, 0, sizeof(env));
     env.dispatch = host_dispatch;
@@ -666,8 +675,8 @@ TEST(remember_call_invokes_the_host_once)
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_EQ_INT(g_host_calls, 1);
     ASSERT_EQ_INT((int)dispatch_real_forks(), 0);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -714,8 +723,8 @@ TEST(chain_100_halts_and_rerun_resets_depth)
         ASSERT_EQ_INT(run_at(db, false, get, 2, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "was stopped after 100 hook runs");
         ASSERT_STR_CONTAINS(err, "plugin rerun hooker");
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox;");
     ASSERT_TRUE(id != NULL);
@@ -724,8 +733,8 @@ TEST(chain_100_halts_and_rerun_resets_depth)
         const char *rerun[] = {"plugin", "rerun", "hooker", id};
 
         ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     ASSERT_EQ_INT(g_spy.calls, 1);
     ASSERT_STREQ(g_spy.depths[0], "1");
@@ -844,12 +853,12 @@ TEST(dispatch_command_drains_and_rejects_an_argument)
     use_spy();
     ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
     ASSERT_TRUE(g_spy.calls >= 1);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, bad, 2, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "takes no arguments");
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -904,8 +913,8 @@ TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted)
         ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "didn't answer in time");
         ASSERT_STR_CONTAINS(err, "[P35-03]");
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     manifest = harness_hooker_manifest_path();
     harness_write_file(manifest,
@@ -918,8 +927,8 @@ TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted)
 
         ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "changed since you allowed it");
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     index = harness_side_path(db, ".d/plugins/hooker/index.json");
     {
@@ -962,11 +971,11 @@ TEST(two_settings_sort_and_the_cli_detaches)
         const char *body[] = {"add", "with settings"};
 
         ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
         ASSERT_EQ_INT(run_at(db, false, body, 2, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_capture(&out);
+        drop_capture(&err);
     }
     use_spy();
     {
@@ -983,8 +992,8 @@ TEST(two_settings_sort_and_the_cli_detaches)
     dispatch_reset_forks();
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_TRUE(dispatch_real_forks() >= 1);
-    free(out);
-    free(err);
+    drop_capture(&out);
+    drop_capture(&err);
     free(manifest);
     spy_reset();
     harness_remove_tree(root);
@@ -1304,6 +1313,7 @@ TEST(cli_timeout_signal_stderr_cap_and_a_bad_exec)
         harness_write_file(src, "#include <signal.h>\n#include <unistd.h>\nint main(void) {"
                                 "kill(getpid(), 15); return 0; }\n");
         snprintf(build, sizeof(build), "clang -o %s %s", bin, src);
+        // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe)
         ASSERT_EQ_INT(system(build), 0);
         snprintf(doc, sizeof(doc),
                  "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","

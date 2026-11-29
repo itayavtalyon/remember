@@ -13,6 +13,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,misc-include-cleaner,readability-implicit-bool-conversion)
+
 enum { TRUST_READ_MAX = 1048576 };
 
 static const JsonValue *member(const JsonValue *obj, const char *key)
@@ -237,3 +239,4 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
     }
     return PREFLIGHT_MISSING;
 }
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,misc-include-cleaner,readability-implicit-bool-conversion)

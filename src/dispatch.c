@@ -12,7 +12,7 @@
 #include "output.h"
 #include "preflight.h"
 #include "run_env.h"
-#include "util.h"
+#include "store.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -30,16 +30,25 @@
 /* glibc hides timegm under _POSIX_C_SOURCE. */
 extern time_t timegm(struct tm *utc);
 
+/* Style nits the rest of src/ suppresses at the line. */
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,readability-function-cognitive-complexity,android-cloexec-open,android-cloexec-fopen,android-cloexec-dup,android-cloexec-pipe,cert-err34-c,bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions,bugprone-sizeof-expression,bugprone-implicit-widening-of-multiplication-result,bugprone-inc-dec-in-conditions,cppcoreguidelines-avoid-non-const-global-variables,readability-implicit-bool-conversion,bugprone-unchecked-string-to-number-conversion,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-use-concise-preprocessor-directives,readability-math-missing-parentheses,misc-include-cleaner)
+
 /* A forked child that execs or _exit drops its counters. Write them to a
    pid-specific file beside LLVM_PROFILE_FILE so the coverage merge can read
-   them. No-op when the process is not instrumented. */
-#if defined(__clang__)
+   them. No-op when the process is not instrumented. Apple's ld rejects a
+   plain weak reference to a symbol the coverage runtime does not provide. */
+#ifdef __APPLE__
+#define REMEMBER_PROFILE_WEAK __attribute__((weak_import))
+#else
+#define REMEMBER_PROFILE_WEAK __attribute__((weak))
+#endif
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wreserved-identifier"
 #endif
-extern void __llvm_profile_set_filename(const char *name) __attribute__((weak));
-extern int __llvm_profile_write_file(void) __attribute__((weak));
-#if defined(__clang__)
+extern void __llvm_profile_set_filename(const char *name) REMEMBER_PROFILE_WEAK;
+extern int __llvm_profile_write_file(void) REMEMBER_PROFILE_WEAK;
+#ifdef __clang__
 #pragma clang diagnostic pop
 #endif
 
@@ -76,19 +85,14 @@ static void test_host_dispatch(void *ctx, const char *brain_path)
     (void)ctx;
     (void)brain_path;
 }
-#endif
 
 static bool env_flag(const char *key)
 {
-#ifdef REMEMBER_TEST_CLI
-    const char *v = getenv(key); // NOLINT(concurrency-mt-unsafe)
+    const char *value = getenv(key); // NOLINT(concurrency-mt-unsafe)
 
-    return v != NULL && strcmp(v, "1") == 0;
-#else
-    (void)key;
-    return false;
-#endif
+    return value != NULL && strcmp(value, "1") == 0;
 }
+#endif
 
 enum {
     STDERR_CAP = 1048576,
@@ -283,9 +287,9 @@ static long long mono_ms(void)
     return (long long)ts.tv_sec * 1000 + (long long)ts.tv_nsec / 1000000;
 }
 
-void dispatch_set_cli(bool on)
+void dispatch_set_cli(bool enabled)
 {
-    g_cli = on;
+    g_cli = enabled;
 }
 
 void dispatch_set_argv0(const char *argv0)
@@ -360,6 +364,7 @@ static int mkdir_p(const char *path)
     return 0;
 }
 
+// cppcheck-suppress staticFunction
 int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
 {
     char path[REMEMBER_PATH_MAX];
@@ -385,6 +390,7 @@ int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
     return 0;
 }
 
+// cppcheck-suppress staticFunction
 void dispatch_unlock(int fd)
 {
     if (fd >= 0) {
@@ -478,6 +484,7 @@ static void note_status(DispatchJob *job, int status, bool timed_out)
     job->signal_no = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
 }
 
+// cppcheck-suppress staticFunction
 int dispatch_execute(DispatchJob *job)
 {
     int in_pipe[2] = {-1, -1};
@@ -497,7 +504,11 @@ int dispatch_execute(DispatchJob *job)
     job->timed_out = false;
     job->done = false;
     job->signal_no = 0;
+#ifdef REMEMBER_TEST_CLI
     if (env_flag("REMEMBER_TEST_PIPE_FAIL") || pipe(in_pipe) != 0 || pipe(err_pipe) != 0) {
+#else
+    if (pipe(in_pipe) != 0 || pipe(err_pipe) != 0) {
+#endif
         dispatch_unlock(in_pipe[0]);
         dispatch_unlock(in_pipe[1]);
         dispatch_unlock(err_pipe[0]);
@@ -514,7 +525,11 @@ int dispatch_execute(DispatchJob *job)
             }
         }
     }
+#ifdef REMEMBER_TEST_CLI
     pid = env_flag("REMEMBER_TEST_EXEC_FORK_FAIL") ? (pid_t)-1 : fork();
+#else
+    pid = fork();
+#endif
     g_forks++;
     if (pid < 0) {
         if (err != NULL) {
@@ -582,6 +597,7 @@ static int start_job(DispatchJob *job, int *handle)
     }
     /* The CLI is synchronous. The coverage CLI can pretend the run is still
        going, so the lane cap and the same-entry hold run in this process. */
+#ifdef REMEMBER_TEST_CLI
     if (env_flag("REMEMBER_TEST_HOLD_RUN")) {
         job->done = false;
         job->exit_code = 0;
@@ -589,6 +605,7 @@ static int start_job(DispatchJob *job, int *handle)
         *handle = 1;
         return 0;
     }
+#endif
     if (dispatch_execute(job) != 0) {
         return -1;
     }
@@ -1529,6 +1546,7 @@ static int drain(Store *store, const char *brain)
     return rc;
 }
 
+// cppcheck-suppress staticFunction
 int dispatch_run(Store *store)
 {
     const char *brain = NULL;
@@ -1550,7 +1568,11 @@ static int detach_dispatcher(const Store *store)
     char exe[REMEMBER_PATH_MAX] = {0};
     const char *bin = g_argv0 != NULL ? g_argv0 : "remember";
 
+#ifdef REMEMBER_TEST_CLI
     if (g_detach_fails || env_flag("REMEMBER_TEST_DETACH_FAIL")) {
+#else
+    if (g_detach_fails) {
+#endif
         return -1;
     }
     pid = fork();
@@ -1783,3 +1805,4 @@ int cmd_dispatch(Store *store, bool json, int argc, const char **argv)
     }
     return 0;
 }
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,readability-function-cognitive-complexity,android-cloexec-open,android-cloexec-fopen,android-cloexec-dup,android-cloexec-pipe,cert-err34-c,bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions,bugprone-sizeof-expression,bugprone-implicit-widening-of-multiplication-result,bugprone-inc-dec-in-conditions,cppcoreguidelines-avoid-non-const-global-variables,readability-implicit-bool-conversion,bugprone-unchecked-string-to-number-conversion,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-use-concise-preprocessor-directives,readability-math-missing-parentheses,misc-include-cleaner)

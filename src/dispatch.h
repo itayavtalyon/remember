@@ -12,7 +12,7 @@
  * remember_run never forks: a host with a NULL callback leaves the rows.
  */
 
-void dispatch_set_cli(bool on);
+void dispatch_set_cli(bool enabled);
 void dispatch_set_argv0(const char *argv0);
 
 /* One once-process. argv and envp are NULL-terminated. The real starter is
@@ -30,7 +30,7 @@ typedef struct DispatchJob {
     int signal_no;
     bool timed_out;
     bool done;
-    char pad_[10];
+    char pad_[10]; /* NOLINT(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers) */
 } DispatchJob;
 
 typedef int (*DispatchStartFn)(DispatchJob *job, int *handle, void *ctx);

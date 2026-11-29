@@ -4,7 +4,7 @@
 #include "plugin_manifest.h"
 #include "store.h"
 
-#include <stddef.h>
+#include <stdbool.h>
 
 /*
  * The environment and stdin of one once-run (plan 35, H-5.2, R3.6, R3.10).
@@ -34,7 +34,7 @@ typedef struct {
     Store *store;
     long long depth;
     bool reset_chain; /* plugin rerun: depth 1 and an empty chain */
-    char pad_[7];
+    char pad_[7];     /* NOLINT(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers) */
 } RunEnvIn;
 
 typedef struct {

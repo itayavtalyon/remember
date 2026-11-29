@@ -10,6 +10,7 @@
 #include "dispatch.h"
 #include "events.h"
 #include "exit_codes.h"
+#include "normalize.h"
 #include "output.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"

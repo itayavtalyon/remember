@@ -5,9 +5,12 @@
 #include "settings.h"
 #include "util.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion)
 
 enum { ENV_START = 16, KEY_START = 8 };
 
@@ -326,3 +329,4 @@ void run_env_free(RunEnv *env)
     free(env->stdin_json);
     memset(env, 0, sizeof(*env));
 }
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion)

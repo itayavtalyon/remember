@@ -882,6 +882,7 @@ int diag_plugin_not_rerunnable(const char *name, const char *event_id)
     return rc;
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters,readability-implicit-bool-conversion)
 int diag_plugin_preflight_failed(const char *kind_word, const char *name, const char *path,
                                  bool missing)
 {
@@ -900,6 +901,7 @@ int diag_plugin_preflight_failed(const char *kind_word, const char *name, const 
     free(fix);
     return rc;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters,readability-implicit-bool-conversion)
 
 int diag_plugin_dispatch_failed(void)
 {

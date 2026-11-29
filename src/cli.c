@@ -267,6 +267,7 @@ CliSub cli_subcommand(CliCommand cmd, int argc, const char *const *argv)
     return CLI_SUB_UNKNOWN;
 }
 
+// cppcheck-suppress staticFunction
 const char *cli_subcommand_name(CliSub sub)
 {
     if (sub <= CLI_SUB_UNKNOWN || sub >= CLI_SUB_COUNT) {
