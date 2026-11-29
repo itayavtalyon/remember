@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 /* Plan 34 (specs/PLUGIN-CLI.md). */
-// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result)
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result,readability-implicit-bool-conversion)
 
 static bool yes_confirm(void *ctx, const char *kind, const char *name, const char *body)
 {
@@ -337,8 +337,6 @@ TEST(plugin_add_update_confirms_and_rehashes)
     const char *args[] = {"plugin", "add", dir};
     char *out = NULL;
     char *err = NULL;
-    char *trust1 = NULL;
-    char *trust2 = NULL;
     char *trust_path = NULL;
     int rc = 0;
 
@@ -355,6 +353,8 @@ TEST(plugin_add_update_confirms_and_rehashes)
     /* XDG_DATA_HOME/remember/trust.json */
     {
         char built[512];
+        char *trust1 = NULL;
+        char *trust2 = NULL;
         size_t len = 0;
 
         (void)snprintf(built, sizeof(built), "%s/remember/trust.json", home.root);
@@ -702,6 +702,12 @@ TEST(plugin_log_stdin_wait_times_out_and_stops_on_eof)
 
     ASSERT_TRUE(saved >= 0);
     ASSERT_EQ_INT(pipe(fds), 0);
+    if (saved < 0 || fds[0] < 0) {
+        if (saved >= 0) {
+            ASSERT_EQ_INT(close(saved), 0);
+        }
+        return;
+    }
     ASSERT_EQ_INT(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
     rc = plugin_log_stdin_wait(0);
     ASSERT_EQ_INT(rc, 1);
@@ -957,22 +963,24 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
     saved = dup(STDIN_FILENO);
     ASSERT_TRUE(saved >= 0);
     ASSERT_EQ_INT(pipe(fds), 0);
-    ASSERT_EQ_INT(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
-    ASSERT_EQ_INT((int)write(fds[1], "ranker\n", 7), 7);
-    {
-        char plain[256];
-        const char *again[] = {"plugin", "add", plain};
+    if (saved >= 0 && fds[0] >= 0) {
+        ASSERT_EQ_INT(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
+        ASSERT_EQ_INT((int)write(fds[1], "ranker\n", 7), 7);
+        {
+            char plain[256];
+            const char *again[] = {"plugin", "add", plain};
 
-        (void)snprintf(plain, sizeof(plain), "%s/plain", home.root);
-        rc = run_at(&home, false, again, 3, &out, &err);
-        ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+            (void)snprintf(plain, sizeof(plain), "%s/plain", home.root);
+            rc = run_at(&home, false, again, 3, &out, &err);
+            ASSERT_EQ_INT(rc, 0);
+            free(out);
+            free(err);
+        }
+        ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+        ASSERT_EQ_INT(close(saved), 0);
+        ASSERT_EQ_INT(close(fds[0]), 0);
+        ASSERT_EQ_INT(close(fds[1]), 0);
     }
-    ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
-    ASSERT_EQ_INT(close(saved), 0);
-    ASSERT_EQ_INT(close(fds[0]), 0);
-    ASSERT_EQ_INT(close(fds[1]), 0);
 
     allow_no();
     cmd_plugin_set_terminal(-1);
@@ -1399,15 +1407,17 @@ TEST(plugin_log_human_json_stderr_and_since)
 
         ASSERT_TRUE(saved >= 0);
         ASSERT_TRUE(nullfd >= 0);
-        ASSERT_EQ_INT(dup2(nullfd, STDIN_FILENO), STDIN_FILENO);
-        plugin_log_set_follow_rounds(-1);
-        rc = run_at(&home, false, follow, 4, &out, &err);
-        ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
-        ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
-        ASSERT_EQ_INT(close(saved), 0);
-        ASSERT_EQ_INT(close(nullfd), 0);
+        if (saved >= 0 && nullfd >= 0) {
+            ASSERT_EQ_INT(dup2(nullfd, STDIN_FILENO), STDIN_FILENO);
+            plugin_log_set_follow_rounds(-1);
+            rc = run_at(&home, false, follow, 4, &out, &err);
+            ASSERT_EQ_INT(rc, 0);
+            free(out);
+            free(err);
+            ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+            ASSERT_EQ_INT(close(saved), 0);
+            ASSERT_EQ_INT(close(nullfd), 0);
+        }
     }
     free(log);
     free(slot);
@@ -1634,6 +1644,8 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         ASSERT_EQ_INT(rc, 0);
         free(out);
         free(err);
+        out = NULL;
+        err = NULL;
         (void)snprintf(userdb, sizeof(userdb), "%s/user.db", data);
         ASSERT_EQ_INT(chmod(userdb, 0), 0);
         rc = run_at(&home, false, on, 3, &out, &err);
@@ -1815,4 +1827,4 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_edges_for_copy_trust_and_remove);
 }
 
-// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result)
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result,readability-implicit-bool-conversion)
