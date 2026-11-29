@@ -2689,13 +2689,8 @@ static int cmd_remove(Store *store, bool json, int argc, const char **argv)
         fileio_remove_tree(folder);
     }
     free(folder);
-    if (!found && st == PLUGIN_TRUST_OK) {
-        /* forget of a missing record is OK. If the folder was also missing, nothing was removed
-           unless a trust record was deleted. A second forget is not detectable here. Treat a
-           missing folder as removed when forget succeeded: the record is gone either way. A name
-           that was never installed still exits 0 after a no-op forget. Callers that need a miss
-           use show. */
-    }
+    /* forget of a missing record is OK. A name that was never installed still exits 0. Callers
+       that need a miss use show. */
     count = wipe ? delete_data_dirs(name) : data_dirs(name, NULL);
     return print_removed(json, name, count, wipe);
 }
