@@ -2416,14 +2416,14 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
        RememberEnv.plugins_dir, or <data dir>/plugins. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
-    if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0) {
-        status = PLUGIN_TRUST_UNTRUSTED;
-    } else {
+    {
         char plugins[REMEMBER_PATH_MAX];
-        int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+        int resolved = 1;
 
-        /* resolved < 0 is a path that does not fit; the registry load already reported it.
-           No folder means untrusted. */
+        plugins[0] = '\0';
+        if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) == 0) {
+            resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+        }
         status = resolved != 0 ? PLUGIN_TRUST_UNTRUSTED
                                : plugin_trust_check_installed_in(dir, plugins, name, search_path);
     }

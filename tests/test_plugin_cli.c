@@ -1842,6 +1842,8 @@ TEST(plugin_plugins_dir_and_missing_remove)
     ASSERT_EQ_INT(rc, 0);
     free(out);
     free(err);
+    out = NULL;
+    err = NULL;
     (void)snprintf(installed, sizeof(installed), "%s/wake/plugin.json", slot);
     ASSERT_EQ_INT(access(installed, F_OK), 0);
     data = data_dir_of(&home);
@@ -1865,6 +1867,8 @@ TEST(plugin_plugins_dir_and_missing_remove)
     ASSERT_TRUE(strstr(out, "Removed") == NULL);
     free(out);
     free(err);
+    out = NULL;
+    err = NULL;
 
     rc = run_at(&home, false, rm, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
@@ -1872,38 +1876,45 @@ TEST(plugin_plugins_dir_and_missing_remove)
     free(out);
     free(err);
     ASSERT_TRUE(access(installed, F_OK) != 0);
+    home_end(&home);
+}
 
-    /* A plugins dir that does not fit the buffer, then no data dir at all. */
-    {
-        char *huge = (char *)malloc(4096U + 2U);
-        char small[8];
-        RememberEnv long_env;
-        const char *list[] = {"plugin", "list"};
+TEST(plugin_resolve_plugins_dir_edges)
+{
+    Home home = home_begin();
+    RememberEnv env;
+    char huge[4097];
+    char small[8];
+    char *out = NULL;
+    char *err = NULL;
+    const char *list[] = {"plugin", "list"};
+    const char *set[] = {"settings", "set", "plugin.hybrid.enabled", "true"};
+    int rc = 0;
 
-        ASSERT_TRUE(huge != NULL);
-        memset(huge, 'p', 4096U);
-        huge[0] = '/';
-        huge[4096U] = '\0';
-        memset(&long_env, 0, sizeof(long_env));
-        long_env.plugins_dir = huge;
-        cmd_plugin_set_host(&long_env);
-        ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), -1);
-        rc = run_at(&home, false, list, 2, &out, &err);
-        ASSERT_EQ_INT(rc, 1);
-        ASSERT_STR_CONTAINS(err, "too long");
-        free(out);
-        free(err);
-        free(huge);
+    memset(huge, 'p', 4096U);
+    huge[0] = '/';
+    huge[4096U] = '\0';
+    memset(&env, 0, sizeof(env));
+    env.plugins_dir = huge;
+    cmd_plugin_set_host(&env);
+    ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), -1);
+    rc = run_at(&home, false, list, 2, &out, &err);
+    ASSERT_EQ_INT(rc, 1);
+    ASSERT_STR_CONTAINS(err, "too long");
+    free(out);
+    free(err);
+    out = NULL;
+    err = NULL;
 
-        cmd_plugin_set_host(NULL);
-        unsetenv("XDG_DATA_HOME");
-        unsetenv("HOME");
-        ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), 1);
-        rc = run_at(&home, false, list, 2, &out, &err);
-        ASSERT_EQ_INT(rc, 1);
-        free(out);
-        free(err);
-    }
+    /* No data dir: the resolver reports that, and a settings write cannot proceed. */
+    cmd_plugin_set_host(NULL);
+    unsetenv("XDG_DATA_HOME");
+    unsetenv("HOME");
+    ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), 1);
+    rc = run_at(&home, false, set, 4, &out, &err);
+    ASSERT_EQ_INT(rc, 1);
+    free(out);
+    free(err);
     home_end(&home);
 }
 
@@ -1935,6 +1946,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_load_dev_and_trust_edges);
     RUN_TEST(plugin_edges_for_copy_trust_and_remove);
     RUN_TEST(plugin_plugins_dir_and_missing_remove);
+    RUN_TEST(plugin_resolve_plugins_dir_edges);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result,readability-implicit-bool-conversion)
