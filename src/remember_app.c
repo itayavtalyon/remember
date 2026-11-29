@@ -1060,6 +1060,7 @@ static int run_sweep_all(const CliArgs *args)
     return rc;
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) allow-list check on every command
 static int run(const CliArgs *args)
 {
     if (args->error != CLI_ERR_OK) {

@@ -216,11 +216,14 @@ static _Noreturn void child_run(ChildPipes pipes, const char *stdin_data, char *
     /* Existing tests assert outbox rows are still there when the command
        returns. The product CLI detaches a dispatcher; the test CLI does not
        unless REMEMBER_TEST_DISPATCH=1. Production builds ignore the variable. */
-    if (getenv("REMEMBER_TEST_DISPATCH") != NULL &&
-        strcmp(getenv("REMEMBER_TEST_DISPATCH"), "1") == 0) {
-        (void)unsetenv("REMEMBER_TEST_NO_DISPATCH");
-    } else {
-        (void)setenv("REMEMBER_TEST_NO_DISPATCH", "1", 1);
+    {
+        const char *dispatch = getenv("REMEMBER_TEST_DISPATCH"); // NOLINT(concurrency-mt-unsafe)
+
+        if (dispatch != NULL && strcmp(dispatch, "1") == 0) {
+            (void)unsetenv("REMEMBER_TEST_NO_DISPATCH"); // NOLINT(concurrency-mt-unsafe)
+        } else {
+            (void)setenv("REMEMBER_TEST_NO_DISPATCH", "1", 1); // NOLINT(concurrency-mt-unsafe)
+        }
     }
     execv(g_remember_bin, argv);
     _exit(EXIT_SPAWN_FAIL);

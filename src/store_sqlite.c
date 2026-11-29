@@ -5116,6 +5116,7 @@ static void outbox_row_clear(StoreOutboxRow *row)
     memset(row, 0, sizeof(*row));
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
 {
     static const char k_sql[] = "SELECT rowid, event_id, type, payload, recipients, created_at "
@@ -5158,6 +5159,7 @@ StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
         rows[count].type = dup_or_empty(sqlite3_column_text(stmt, 2));
         rows[count].payload = dup_or_empty(sqlite3_column_text(stmt, 3));
         rows[count].recipients = dup_or_empty(sqlite3_column_text(stmt, 4));
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
         rows[count].created_at = dup_or_empty(sqlite3_column_text(stmt, 5));
         if (rows[count].event_id == NULL || rows[count].type == NULL ||
             rows[count].payload == NULL || rows[count].recipients == NULL ||

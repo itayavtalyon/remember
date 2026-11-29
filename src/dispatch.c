@@ -35,19 +35,15 @@ extern time_t timegm(struct tm *utc);
 
 /* A forked child that execs or _exit drops its counters. Write them to a
    pid-specific file beside LLVM_PROFILE_FILE so the coverage merge can read
-   them. No-op when the process is not instrumented. Apple's ld rejects a
-   plain weak reference to a symbol the coverage runtime does not provide. */
-#ifdef __APPLE__
-#define REMEMBER_PROFILE_WEAK __attribute__((weak_import))
-#else
-#define REMEMBER_PROFILE_WEAK __attribute__((weak))
-#endif
+   them. The profile symbols exist only in a coverage build. A normal link,
+   including macOS, must not reference them. */
+#ifdef REMEMBER_COVERAGE
 #ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wreserved-identifier"
 #endif
-extern void __llvm_profile_set_filename(const char *name) REMEMBER_PROFILE_WEAK;
-extern int __llvm_profile_write_file(void) REMEMBER_PROFILE_WEAK;
+extern void __llvm_profile_set_filename(const char *name);
+extern int __llvm_profile_write_file(void);
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
@@ -58,9 +54,6 @@ static void flush_child_profile(void)
     char name[1024];
     char *mark = NULL;
 
-    if (__llvm_profile_set_filename == NULL || __llvm_profile_write_file == NULL) {
-        return;
-    }
     tmpl = getenv("LLVM_PROFILE_FILE"); // NOLINT(concurrency-mt-unsafe)
     if (tmpl == NULL || snprintf(name, sizeof(name), "%s", tmpl) >= (int)sizeof(name)) {
         return;
@@ -78,6 +71,9 @@ static void flush_child_profile(void)
     __llvm_profile_set_filename(name);
     (void)__llvm_profile_write_file();
 }
+#else
+static void flush_child_profile(void) {}
+#endif
 
 #ifdef REMEMBER_TEST_CLI
 static void test_host_dispatch(void *ctx, const char *brain_path)
@@ -304,11 +300,11 @@ void dispatch_set_spawn(DispatchStartFn start, DispatchPollFn poll, void *ctx)
     g_spawn_ctx = ctx;
 }
 
-void dispatch_set_clock(long long (*now)(void *ctx), void (*sleep_fn)(void *ctx, long long unix_s),
-                        void *ctx)
+void dispatch_set_clock(long long (*now_s)(void *ctx),
+                        void (*sleep_until)(void *ctx, long long unix_s), void *ctx)
 {
-    g_now = now;
-    g_sleep = sleep_fn;
+    g_now = now_s;
+    g_sleep = sleep_until;
     g_clock_ctx = ctx;
 }
 
@@ -563,13 +559,17 @@ int dispatch_execute(DispatchJob *job)
             break;
         }
         pr = poll(&pfd, 1, slice);
-        if (pr > 0) {
+        {
             char buf[3000];
-            ssize_t n = read(err_pipe[0], buf, sizeof(buf));
+            ssize_t n = 0;
 
-            if (n > 0) {
-                (void)capped_write(err, &wrote, buf, (size_t)n);
+            buf[0] = '\0';
+            if (pr > 0) {
+                n = read(err_pipe[0], buf, sizeof(buf));
             }
+            /* A short or failed read still calls the writer. A negative count
+               is an empty chunk, so the call has one line for every poll. */
+            (void)capped_write(err, &wrote, buf, n > 0 ? (size_t)n : 0);
         }
         if (waitpid(pid, &status, WNOHANG) == pid) {
             reaped = true;
@@ -590,22 +590,31 @@ int dispatch_execute(DispatchJob *job)
     return 0;
 }
 
+#ifdef REMEMBER_TEST_CLI
+/* The coverage CLI pretends a run is still going, so the lane cap and the
+   same-entry hold run in this process. It goes through g_start so that return
+   is executed by the remember binary the coverage gate counts. */
+static int hold_start(DispatchJob *job, int *handle, void *ctx)
+{
+    (void)ctx;
+    job->done = false;
+    job->exit_code = 0;
+    job->timed_out = false;
+    *handle = 1;
+    return 0;
+}
+#endif
+
 static int start_job(DispatchJob *job, int *handle)
 {
+#ifdef REMEMBER_TEST_CLI
+    if (g_start == NULL && env_flag("REMEMBER_TEST_HOLD_RUN")) {
+        g_start = hold_start;
+    }
+#endif
     if (g_start != NULL) {
         return g_start(job, handle, g_spawn_ctx);
     }
-    /* The CLI is synchronous. The coverage CLI can pretend the run is still
-       going, so the lane cap and the same-entry hold run in this process. */
-#ifdef REMEMBER_TEST_CLI
-    if (env_flag("REMEMBER_TEST_HOLD_RUN")) {
-        job->done = false;
-        job->exit_code = 0;
-        job->timed_out = false;
-        *handle = 1;
-        return 0;
-    }
-#endif
     if (dispatch_execute(job) != 0) {
         return -1;
     }
@@ -757,8 +766,15 @@ static char *recipients_json(const Recip *rows, size_t n)
 
 static void payload_free(Payload *facts)
 {
-    free(facts->chain_json);
+    char *chain = NULL;
+
+    if (facts == NULL) {
+        return;
+    }
+    chain = facts->chain_json;
     facts->chain_json = NULL;
+    // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage) every caller zeroes the struct first
+    free(chain);
 }
 
 static int parse_payload(const char *json, Payload *facts)
@@ -1320,7 +1336,7 @@ static int drain(Store *store, const char *brain)
     if (dispatch_lock(brain, 2000, &lock_fd) != 0) {
         return 0; /* another dispatcher holds it */
     }
-    (void)mkdir_p_out(brain);
+    mkdir_p_out(brain);
     sweep_old_logs(brain);
     for (;;) {
         StoreOutboxRow *rows = NULL;
@@ -1639,6 +1655,7 @@ static int detach_dispatcher(const Store *store)
     }
 #endif
     flush_child_profile();
+    // NOLINTNEXTLINE(clang-analyzer-optin.taint.GenericTaint) brain is the open store path
     execl(bin, bin, "--db", brain, "dispatch", (char *)NULL);
     flush_child_profile();
     _exit(127);

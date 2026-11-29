@@ -180,6 +180,7 @@ function(remember_apply_coverage target)
     if(REMEMBER_ENABLE_COVERAGE)
         target_compile_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping)
         target_link_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping)
+        target_compile_definitions(${target} PRIVATE REMEMBER_COVERAGE)
     endif()
 endfunction()
 

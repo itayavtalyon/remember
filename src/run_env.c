@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion)
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,misc-include-cleaner,readability-implicit-bool-conversion,readability-function-cognitive-complexity)
 
 enum { ENV_START = 16, KEY_START = 8 };
 
@@ -37,7 +37,7 @@ static int env_put(RunEnv *out, size_t *n, size_t *cap, const char *key, const c
     if (*n + 1U >= *cap) {
         size_t ncap = *cap == 0U ? (size_t)ENV_START : *cap * 2U;
 
-        grown = (char **)realloc(out->envp, ncap * sizeof(*grown));
+        grown = (char **)realloc((void *)out->envp, ncap * sizeof(*grown));
         if (grown == NULL) {
             return -1;
         }
@@ -255,7 +255,7 @@ int run_env_make(const RunEnvIn *in, RunEnv *out)
     size_t n = 0;
     size_t cap = 0;
     char *settings = NULL;
-    const char *chain = "[]";
+    const char *chain = NULL;
     const char *path = NULL;
     long long depth = 1;
     int rc = 0;
@@ -267,9 +267,13 @@ int run_env_make(const RunEnvIn *in, RunEnv *out)
     if (in == NULL) {
         return -1;
     }
-    depth = in->reset_chain ? 1 : (in->depth > 0 ? in->depth : 1);
-    chain = in->reset_chain || in->chain_json == NULL || in->chain_json[0] == '\0' ? "[]"
-                                                                                   : in->chain_json;
+    chain = "[]";
+    if (!in->reset_chain && in->chain_json != NULL && in->chain_json[0] != '\0') {
+        chain = in->chain_json;
+    }
+    if (!in->reset_chain && in->depth > 0) {
+        depth = in->depth;
+    }
     settings = settings_json(in);
     if (settings == NULL) {
         return -1;
@@ -324,7 +328,7 @@ void run_env_free(RunEnv *env)
         for (i = 0; env->envp[i] != NULL; i++) {
             free(env->envp[i]);
         }
-        free(env->envp);
+        free((void *)env->envp);
     }
     free(env->stdin_json);
     memset(env, 0, sizeof(*env));

@@ -772,12 +772,13 @@ int plugin_index_set_untrusted(const char *brain, const char *name)
     tmp = sided(path, ".tmp");
     fp = tmp != NULL ? fopen(tmp, "w") : NULL;
     if (fp != NULL && fputs("{\"disabled_reason\":\"untrusted\"}\n", fp) >= 0 && fflush(fp) == 0 &&
-        fchmod(fileno(fp), 0600) == 0 && fclose(fp) == 0) {
-        fp = NULL;
-        if (rename(tmp, path) == 0) {
+        fchmod(fileno(fp), 0600) == 0) {
+        if (fclose(fp) == 0 && rename(tmp, path) == 0) {
             rc = 0;
         }
-    } else if (fp != NULL) {
+        fp = NULL;
+    }
+    if (fp != NULL) {
         (void)fclose(fp);
     }
     if (tmp != NULL) {
