@@ -1,0 +1,38 @@
+#ifndef REMEMBER_CMD_PLUGIN_H
+#define REMEMBER_CMD_PLUGIN_H
+
+#include "remember_env.h"
+
+#include <stddef.h>
+
+/* The plugin search path (plan 34). Writes the non-empty directories into out, in order:
+   the daemon's plugin dir when it is set (plan 40; NULL here), then plugins_dir.
+   The built-in plugin is not a directory. Returns how many were written. */
+size_t plugin_search_dirs(const char *daemon_dir, const char *plugins_dir, const char **out,
+                          size_t cap);
+
+/* Append one JSON line to <brain>.d/hooks.log (mode 0600). Rotates at 5 MB, keeps 3 files,
+   and drops lines older than 30 days. 0, or -1. */
+int plugin_hooks_log_append(const char *brain_path, const char *line);
+
+/* The host confirm cmd_plugin uses. NULL restores the terminal rule. The pointer is not copied
+   for longer than the call: it is read when the command runs. */
+void cmd_plugin_set_host(const RememberEnv *env);
+
+/* The install folder. RememberEnv.plugins_dir when that is set, otherwise <data dir>/plugins.
+   0 and out is filled. 1 when there is no data dir and no override (out unchanged). -1 on error
+   (a message was printed). */
+int plugin_resolve_plugins_dir(char *out, size_t cap);
+
+/* -1: ask isatty. 0 or 1: force the --dev terminal check (tests). */
+void cmd_plugin_set_terminal(int force);
+
+/* How many extra times `plugin log --follow` waits for more input before it stops.
+   -1 is the real wait on stdin. A test sets 1 so the follow loop runs once more. */
+void plugin_log_set_follow_rounds(int rounds);
+
+/* 1: stdin is still open and idle, so follow should keep going. 0: stop.
+   ms is the poll budget. */
+int plugin_log_stdin_wait(int ms);
+
+#endif /* REMEMBER_CMD_PLUGIN_H */

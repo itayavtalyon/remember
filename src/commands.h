@@ -52,5 +52,11 @@ int settings_import_warn_skips(const SettingsRegistry *reg, const SettingImportR
                                bool settings_alone);
 /* "setting.get" when rest starts with get, otherwise "unknown". */
 const char *cmd_settings_reply(int rest_argc, const char **rest_argv);
+int cmd_plugin(Store *s, bool json, int rest_argc, const char **rest_argv);
+/* 0 when the subcommand is one this plan ships. Else prints usage and returns -1,
+   before a brain is opened. */
+int cmd_plugin_reject_args(int rest_argc, const char **rest_argv);
+/* "plugin.<verb>" of the reply type. */
+const char *cmd_plugin_reply(int rest_argc, const char **rest_argv);
 
 #endif /* REMEMBER_COMMANDS_H */

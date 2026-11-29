@@ -64,16 +64,16 @@ When a plan ships a planned row, it changes that row's plan to `main` in the sam
 | `remember settings import` | `FILE`, `--dry-run`, `--scope`, HOOKS | read-write | - | - | main | Subcommand of `settings`. |
 | `remember brain sweep` | `--all` | read-write | - | - | main | Subcommand of `brain`, which owns `brains.json` (`decision:2026-11-18-sweep-under-brain`). Not a flag: no existing verb sweeps on request. |
 | `remember dispatch` | none | read-write | - | - | 35 | New top-level verb, approved in `decision:2026-11-18-dispatch-user-facing`. It drains the outbox of one brain, which no noun owns. |
-| `remember plugin add` | `DIR`, `--dev` | read-write | - | - | 34 | New noun `plugin`, approved in `decision:2026-11-18-top-level-approvals`. |
-| `remember plugin hook` | `NAME --command PATH [ARG...] --event EVENT`..., the filter options, `--timeout`, `--cwd`, `--disabled` | read-write | - | - | 34 | Subcommand of `plugin`: a hook is a one-action plugin (`decision:2026-11-18-hook-under-plugin`). |
-| `remember plugin list` | none | read | - | - | 34 | Subcommand of `plugin` (`decision:2026-11-18-plugin-reads-stay`). |
-| `remember plugin show` | `NAME` | read | - | - | 34 | Subcommand of `plugin`. Manifest and settings, not runtime state. |
-| `remember plugin status` | `[NAME]`, `--ack NAME` | read-write | - | - | 34 | Subcommand of `plugin`. Runtime state; `--ack` clears a halt, so the row is read-write. |
-| `remember plugin enable` | `NAME`, `--scope brain` | read-write | - | - | 34 | Subcommand of `plugin`. Not `settings set`: it also clears a crash loop and starts a backfill (`decision:2026-11-18-plugin-enable-stays`). It asks nothing (`decision:2026-11-20-plugin-enable-asks-nothing`). |
-| `remember plugin disable` | `NAME`, `--scope brain` | read-write | - | - | 34 | Subcommand of `plugin`, the pair of `enable`. |
-| `remember plugin trust` | `NAME` | read-write | - | - | 34 | Subcommand of `plugin`. Not a flag of `enable`: enable asks nothing (`decision:2026-11-20-plugin-enable-asks-nothing`), so the trust confirmation needs its own command. |
-| `remember plugin remove` | `NAME`, `--delete-data` | read-write | - | - | 34 | Subcommand of `plugin`. Not `disable`: it deletes the install and the trust record; `--delete-data` also deletes the plugin's data. |
-| `remember plugin log` | `NAME`, `--follow`, `--since DURATION` | read | - | - | 34 | Subcommand of `plugin`. Not `status`: it reads the run log, not the current state. |
+| `remember plugin add` | `DIR`, `--dev` | read-write | - | - | main | New noun `plugin`, approved in `decision:2026-11-18-top-level-approvals`. |
+| `remember plugin hook` | `NAME --command PATH [ARG...] --event EVENT`..., the filter options, `--timeout`, `--cwd`, `--disabled` | read-write | - | - | main | Subcommand of `plugin`: a hook is a one-action plugin (`decision:2026-11-18-hook-under-plugin`). |
+| `remember plugin list` | none | read | - | - | main | Subcommand of `plugin` (`decision:2026-11-18-plugin-reads-stay`). |
+| `remember plugin show` | `NAME` | read | - | - | main | Subcommand of `plugin`. Manifest and settings, not runtime state. |
+| `remember plugin status` | `[NAME]`, `--ack NAME` | read-write | - | - | main | Subcommand of `plugin`. Runtime state; `--ack` clears a halt, so the row is read-write. |
+| `remember plugin enable` | `NAME`, `--scope brain` | read-write | - | - | main | Subcommand of `plugin`. Not `settings set`: it also clears a crash loop and starts a backfill (`decision:2026-11-18-plugin-enable-stays`). It asks nothing (`decision:2026-11-20-plugin-enable-asks-nothing`). |
+| `remember plugin disable` | `NAME`, `--scope brain` | read-write | - | - | main | Subcommand of `plugin`, the pair of `enable`. |
+| `remember plugin trust` | `NAME` | read-write | - | - | main | Subcommand of `plugin`. Not a flag of `enable`: enable asks nothing (`decision:2026-11-20-plugin-enable-asks-nothing`), so the trust confirmation needs its own command. |
+| `remember plugin remove` | `NAME`, `--delete-data` | read-write | - | - | main | Subcommand of `plugin`. Not `disable`: it deletes the install and the trust record; `--delete-data` also deletes the plugin's data. |
+| `remember plugin log` | `NAME`, `--follow`, `--since DURATION` | read | - | - | main | Subcommand of `plugin`. Not `status`: it reads the run log, not the current state. |
 | `remember plugin rerun` | `NAME EVENT_ID` | read-write | - | - | 35 | Subcommand of `plugin`. Not a flag of `status` (a read) or `test` (runs outside the outbox) (`decision:2026-11-18-plugin-rerun-stays`). |
 | `remember plugin reindex` | `NAME`, `--full` | read-write | - | - | 36 | Subcommand of `plugin`. Not a flag of `enable`: it rebuilds an enabled plugin's index on request. |
 | `remember plugin test` | `NAME\|DIR`, `--entry`, `--event`, `--query`, `--dry-run` | read-write | - | - | 38 | Subcommand of `plugin`. Not `rerun`: it runs an entry, or a folder's fixtures, in the foreground and outside the outbox. |

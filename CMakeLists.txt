@@ -130,6 +130,7 @@ set_property(SOURCE
     src/plugin_manifest.c
     src/plugin_settings.c
     src/plugin_trust.c
+    src/cmd_plugin.c
     src/import_read.c
     src/import_validate.c
     src/cmd_settings.c
@@ -281,6 +282,7 @@ set(REMEMBER_LIB_SOURCES
     src/plugin_manifest.c
     src/plugin_settings.c
     src/plugin_trust.c
+    src/cmd_plugin.c
     src/import_read.c
     src/import_validate.c
     src/cmd_settings.c
@@ -377,6 +379,7 @@ set(REMEMBER_TEST_SOURCES
     tests/test_plugins.c
     tests/test_plugin_settings.c
     tests/test_plugin_trust.c
+    tests/test_plugin_cli.c
     tests/test_events.c
     tests/test_sweep.c
     tests/test_brain_list.c

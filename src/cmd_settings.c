@@ -2,6 +2,7 @@
 
 #include "appio.h"
 #include "cli.h"
+#include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -2399,8 +2400,6 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
 {
     char name[PLUGIN_NAME_BUF];
     char enabled[SETTING_KEY_MAX + 1];
-    char dir[REMEMBER_PATH_MAX];
-    char err[PREPARE_ERR_CAP];
     const char *search_path = NULL;
     PluginTrustStatus status = PLUGIN_TRUST_OK;
 
@@ -2411,12 +2410,23 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     if (strcmp(key, enabled) != 0) {
         return 0;
     }
-    /* No data dir means no folder to check: untrusted, never a pass. */
+    /* No data dir means no folder to check: untrusted, never a pass. The folder is
+       RememberEnv.plugins_dir, or <data dir>/plugins. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
-    status = util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0
-                 ? PLUGIN_TRUST_UNTRUSTED
-                 : plugin_trust_check_installed(dir, name, search_path);
+    {
+        char dir[REMEMBER_PATH_MAX];
+        char err[PREPARE_ERR_CAP];
+        char plugins[REMEMBER_PATH_MAX];
+        int resolved = 1;
+
+        plugins[0] = '\0';
+        if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) == 0) {
+            resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+        }
+        status = resolved != 0 ? PLUGIN_TRUST_UNTRUSTED
+                               : plugin_trust_check_installed_in(dir, plugins, name, search_path);
+    }
     if (status == PLUGIN_TRUST_OK) {
         return 0;
     }

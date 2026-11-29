@@ -70,21 +70,38 @@ Exit codes: 0 ok (including a degraded command with a warning), 1 usage or error
 
 ## Definition of Done
 
-- [ ] `plugin_hook_writes_enabled_user_layer` and `plugin_hook_disabled_no_row` (010 test 36).
-- [ ] `plugin_hook_url_expand_creates_url_expand` (007 test 30).
-- [ ] `plugin_enable_disable_scope_brain` (007 test 10).
-- [ ] `plugin_add_builtin_name_c18` (010 test 32, second half).
-- [ ] `plugin_add_update_confirms_and_rehashes` (010 test 32, first half, without the shutdown).
-- [ ] `plugin_missing_c19`.
-- [ ] `plugin_remove_keeps_data_c37` and `remove_delete_data`.
-- [ ] `unknown_field_c35` and `hyphen_name_c36`.
-- [ ] `plugin_status_json_exit_0` (010 test 27).
-- [ ] `hooks_log_rotation_5mb_3_files_30_days`.
-- [ ] `log_follow_json_skipped_source_is_plugin_run`.
-- [ ] `processes_off_plugin_hook_unsupported` (010 test 17, command half).
-- [ ] `specs/PLUGIN-CLI.md` written.
-- [ ] The gate passes on the committed tree.
+- [x] `plugin_hook_writes_enabled_user_layer` and `plugin_hook_disabled_no_row` (010 test 36).
+- [x] `plugin_hook_url_expand_creates_url_expand` (007 test 30).
+- [x] `plugin_enable_disable_scope_brain` (007 test 10).
+- [x] `plugin_add_builtin_name_c18` (010 test 32, second half).
+- [x] `plugin_add_update_confirms_and_rehashes` (010 test 32, first half, without the shutdown).
+- [x] `plugin_missing_c19`.
+- [x] `plugin_remove_keeps_data_c37` and `remove_delete_data` (`plugin_remove_delete_data`).
+- [x] `unknown_field_c35` and `hyphen_name_c36`.
+- [x] `plugin_status_json_exit_0` (010 test 27: exit 0 and `plugin.status.result`; a missed ack in `last_problems` is plan 35, the list is empty here).
+- [x] `hooks_log_rotation_5mb_3_files_30_days`.
+- [x] `log_follow_json_skipped_source_is_plugin_run`.
+- [x] `processes_off_plugin_hook_unsupported` (010 test 17, command half).
+- [x] `specs/PLUGIN-CLI.md` written.
+- [x] The gate passes on the committed tree. (See Implementation Notes.)
 
 ## Implementation Notes
+
+Built from the written plan, `specs/PLUGIN-PROTOCOL.md` §10, log 010 H-10, H-15 and H-16, and `implementation-plans/COPY-PENDING.md`. Itay's remember database (`standard:coding`, `standard:c`, the E3B-1 decision text) was offline, so no decision was retagged `state:implemented`.
+
+Plan corrections (the plan text above stands as written):
+
+- `RememberEnv.plugins_dir` is the install folder. NULL or empty still resolves to `<data dir>/plugins`. `plugin_search_dirs` takes the daemon directory and that plugins directory. Trust stays in `<data dir>/trust.json`.
+- `plugin add --dev` uses the host confirm callback when `RememberEnv.confirm` is set. It requires a terminal only when that callback is NULL.
+- `plugin remove` of a name with no install folder and no trust record warns `plugin_not_installed` on stderr and exits 0. It does not print C-37. `--strict` makes that warning exit 4. The sentence is P34-01 in `COPY-PENDING.md`.
+- `plugin_trust_allow` stays the only function that records trust. `plugin_trust_forget` drops a record; `plugin remove` needs it.
+- A dev plugin is not under `plugins/<name>/`. `plugin_trust_check_installed` loads `plugin.json` from the record's `path` when `dev` is true, and `plugin_settings_load_dev` registers its keys on the next command.
+- `working_directory` is a known optional action field. Plan 25's parser warned it as unknown; a hook could not store the directory the trust check reads (`decision:2026-11-23-plan33-argv-cwd`).
+- `plugin_action_timeout` and `plugin_action_failed` are not printed. The plan's own source line says only `plugin rerun` and `plugin test` print them, and those commands are plans 35 and 38. `plugin_dev_mode` is not printed; R2.19 puts it on a search, which is plan 37. List and status show `dev`.
+- `plugin_loop_halted` is printed by list and status from `<brain>.d/loop-halted.json`. Plan 35 prints it on every later command and writes the rows. `--ack` removes a row.
+- The copy of an install is hashed in the destination folder, and a denied confirm restores the previous folder. The user-visible result matches "copy after a true confirm": a no leaves the old install.
+- `shutdown` on update and remove is a no-op (plan 36). `plugin enable` does not run a backfill.
+
+Open questions for Itay are in `specs/PLUGIN-CLI.md` § Open.
 
 ## Review Notes

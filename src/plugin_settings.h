@@ -59,4 +59,10 @@ PluginSettingsStatus plugin_settings_load(const char *plugins_dir, SettingsRegis
 PluginSettingsStatus plugin_settings_load_manifests(const char *plugins_dir, SettingsRegistry *reg,
                                                     PluginManifestList *out, int *sys_errno);
 
+/* One plugin folder used in place (plan 34 --dev). The folder's own name need not be the
+   manifest name. A manifest that does not parse, or a name already registered, is skipped.
+   *out, when not NULL, gains the manifest. OOM is the only failure. */
+PluginSettingsStatus plugin_settings_load_dev(const char *folder, SettingsRegistry *reg,
+                                              PluginManifestList *out);
+
 #endif /* REMEMBER_PLUGIN_SETTINGS_H */
