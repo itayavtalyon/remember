@@ -2400,8 +2400,6 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
 {
     char name[PLUGIN_NAME_BUF];
     char enabled[SETTING_KEY_MAX + 1];
-    char dir[REMEMBER_PATH_MAX];
-    char err[PREPARE_ERR_CAP];
     const char *search_path = NULL;
     PluginTrustStatus status = PLUGIN_TRUST_OK;
 
@@ -2417,6 +2415,8 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
     {
+        char dir[REMEMBER_PATH_MAX];
+        char err[PREPARE_ERR_CAP];
         char plugins[REMEMBER_PATH_MAX];
         int resolved = 1;
 
