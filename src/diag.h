@@ -269,7 +269,7 @@ int diag_plugin_missing(const char *name);
 /* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */
 int diag_plugin_loop_halted(const char *name, const char *event_id);
 
-/* Placeholder until the copywriter words it (COPY-PENDING P34-01). Exit 0; --strict makes it 4. */
+/* P34-01. Exit 0; --strict makes it 4. */
 int diag_plugin_not_installed(const char *name);
 
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it

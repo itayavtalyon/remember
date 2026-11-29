@@ -285,17 +285,18 @@ static int trust_failed(PluginTrustStatus st, PluginTrustKind kind, const char *
         return REMEMBER_ERR;
     }
     if (st == PLUGIN_TRUST_BUSY) {
-        (void)diag_error_fix(DIAG_BUSY, "trust.json is busy.", "Wait a moment and try again.");
+        (void)diag_error_fix(DIAG_BUSY, "trust.json is locked by another process.",
+                             "Wait a moment and try again.");
         return REMEMBER_ERR;
     }
     if (st == PLUGIN_TRUST_UNREADABLE) {
         (void)diag_error_fix(DIAG_CANNOT_OPEN, "can't read trust.json.",
-                             "Fix the file or delete it; remember starts a new one.");
+                             "Fix the file or delete it so remember can start a new one.");
         return REMEMBER_ERR;
     }
     if (st == PLUGIN_TRUST_IO) {
         (void)diag_error_fix(DIAG_IO_ERROR, "can't write trust.json.",
-                             "Check the disk, then try again.");
+                             "Check the disk or drive, then try again.");
         return REMEMBER_ERR;
     }
     (void)diag_error_fix(DIAG_INVALID_ARGUMENT, "the plugin's code can't be checked.",
@@ -950,7 +951,7 @@ static int set_enabled(Store *store, const char *data, const char *name, bool on
         return st == SETTING_ERR_UNKNOWN ? REMEMBER_NOT_FOUND : REMEMBER_ERR;
     }
     if (on && clear_reason(store_path(store), name, "crash_loop") != 0) {
-        err_msg(DIAG_IO_ERROR, "can't update index.json");
+        err_msg(DIAG_IO_ERROR, "can't update index.json.");
         return REMEMBER_ERR;
     }
     return 0;
@@ -1072,7 +1073,7 @@ static int read_manifest_file(const char *path, PluginManifest **man, char **byt
     *man = NULL;
     *bytes = NULL;
     if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, bytes, &len, &err) != 0) {
-        err_msg(DIAG_CANNOT_OPEN, "can't read plugin.json");
+        err_msg(DIAG_CANNOT_OPEN, "can't read plugin.json.");
         return REMEMBER_ERR;
     }
     parsed = plugin_manifest_parse(*bytes, len, man);
@@ -1176,7 +1177,7 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
     }
     if (mkdir_ok(plugins) != 0) {
         plugin_manifest_free(man);
-        err_msg(DIAG_IO_ERROR, "can't create the plugins folder");
+        err_msg(DIAG_IO_ERROR, "can't create the plugins folder.");
         return REMEMBER_ERR;
     }
     if (dev) {
@@ -1184,7 +1185,7 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
 
         if (real == NULL) {
             plugin_manifest_free(man);
-            err_msg(DIAG_CANNOT_OPEN, "can't read the plugin directory");
+            err_msg(DIAG_CANNOT_OPEN, "can't read the plugin folder.");
             return REMEMBER_ERR;
         }
         rc = finish_install(store, data, real, man, PLUGIN_TRUST_KIND_PLUGIN, true, true,
@@ -1215,7 +1216,7 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
         slot_rollback(&slot);
         free(dest);
         plugin_manifest_free(man);
-        err_msg(DIAG_IO_ERROR, "can't copy the plugin folder");
+        err_msg(DIAG_IO_ERROR, "can't copy the plugin folder.");
         return REMEMBER_ERR;
     }
     rc = finish_install(store, data, dest, man, PLUGIN_TRUST_KIND_PLUGIN, false, true,
@@ -1635,7 +1636,7 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
     }
     if (mkdir_ok(plugins) != 0) {
         free(text);
-        err_msg(DIAG_IO_ERROR, "can't create the plugins folder");
+        err_msg(DIAG_IO_ERROR, "can't create the plugins folder.");
         return REMEMBER_ERR;
     }
     dest = sided(plugins, "/");
@@ -1652,7 +1653,7 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
         free(text);
         free(dest);
         free(file);
-        err_msg(DIAG_IO_ERROR, "can't write plugin.json");
+        err_msg(DIAG_IO_ERROR, "can't write plugin.json.");
         return REMEMBER_ERR;
     }
     free(text);
@@ -1993,9 +1994,15 @@ static int collect(Store *store, const char *plugins, Plug **out, size_t *n)
     return 0;
 }
 
+/* JSON index.state stays missing|disabled (P34-02). The plain line uses index_plain. */
 static const char *index_word(const Plug *plug)
 {
     return plug->enabled && !plug->missing ? "missing" : "disabled";
+}
+
+static const char *index_plain(const Plug *plug)
+{
+    return plug->enabled && !plug->missing ? "no index" : "index off";
 }
 
 static void format_timeout(long long ms, char *buf, size_t cap)
@@ -2114,7 +2121,7 @@ static int list_plugins(Store *store, bool json)
 
             if (fprintf(app_out(), "%s  %s  %s  %s%s%s\n", plug->name,
                         plug->version != NULL ? plug->version : "-",
-                        plug->enabled ? "enabled" : "disabled", index_word(plug),
+                        plug->enabled ? "enabled" : "disabled", index_plain(plug),
                         plug->dev ? "  dev" : "", plug->missing ? "  missing" : "") < 0) {
                 plugs_free(items, n);
                 return REMEMBER_ERR;
@@ -2272,7 +2279,7 @@ static int cmd_status(Store *store, bool json, int argc, const char **argv)
         }
     }
     if (ack != NULL && ack_halt(store_path(store), ack) != 0) {
-        err_msg(DIAG_IO_ERROR, "can't update the halt record");
+        err_msg(DIAG_IO_ERROR, "can't update the halt record.");
         return REMEMBER_ERR;
     }
     if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0 ||
@@ -2357,7 +2364,7 @@ static int cmd_show(Store *store, bool json, int argc, const char **argv)
     } else if (fprintf(app_out(), "%s  %s  %s  %s\n", plug->name,
                        plug->version != NULL ? plug->version : "-",
                        trusted == PLUGIN_TRUST_OK ? "trusted" : "untrusted",
-                       index_word(plug)) < 0) {
+                       index_plain(plug)) < 0) {
         plugs_free(items, n);
         return REMEMBER_ERR;
     }

@@ -418,6 +418,7 @@ TEST(plugin_missing_c19)
     ASSERT_STR_CONTAINS(err, "plugin \"wake\" is turned on for this brain but isn't installed.");
     ASSERT_STR_CONTAINS(err, "The brain's setting \"plugin.wake.enabled\" is still there.");
     ASSERT_STR_CONTAINS(out, "wake");
+    ASSERT_STR_CONTAINS(out, "index off");
     ASSERT_STR_CONTAINS(out, "missing");
     free(out);
     free(err);
@@ -785,6 +786,7 @@ TEST(plugin_list_show_status_and_json)
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "ranker");
     ASSERT_STR_CONTAINS(out, "enabled");
+    ASSERT_STR_CONTAINS(out, "no index");
     free(out);
     free(err);
     rc = run_at(&home, true, list, 2, &out, &err);
@@ -798,6 +800,7 @@ TEST(plugin_list_show_status_and_json)
     rc = run_at(&home, false, show, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "trusted");
+    ASSERT_STR_CONTAINS(out, "no index");
     free(out);
     free(err);
     rc = run_at(&home, true, show, 3, &out, &err);
@@ -1127,7 +1130,8 @@ TEST(plugin_trust_file_busy_and_unwritable)
         kill(holder, SIGTERM);
         (void)waitpid(holder, NULL, 0);
         ASSERT_EQ_INT(rc, 1);
-        ASSERT_STR_CONTAINS(err, "trust.json is busy");
+        ASSERT_STR_CONTAINS(err, "trust.json is locked by another process.");
+        ASSERT_STR_CONTAINS(err, "Wait a moment and try again.");
         free(out);
         free(err);
     }
@@ -1141,7 +1145,8 @@ TEST(plugin_trust_file_busy_and_unwritable)
         (void)snprintf(other, sizeof(other), "%s/other", home.root);
         rc = run_at(&home, false, second, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
-        ASSERT_STR_CONTAINS(err, "can't read trust.json");
+        ASSERT_STR_CONTAINS(err, "can't read trust.json.");
+        ASSERT_STR_CONTAINS(err, "Fix the file or delete it so remember can start a new one.");
         free(out);
         free(err);
     }
@@ -1154,7 +1159,8 @@ TEST(plugin_trust_file_busy_and_unwritable)
         ASSERT_EQ_INT(mkdir(lock_path, 0700), 0);
         rc = run_at(&home, false, rm, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
-        ASSERT_STR_CONTAINS(err, "can't write trust.json");
+        ASSERT_STR_CONTAINS(err, "can't write trust.json.");
+        ASSERT_STR_CONTAINS(err, "Check the disk or drive, then try again.");
         free(out);
         free(err);
     }
