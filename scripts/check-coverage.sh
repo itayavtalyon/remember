@@ -192,6 +192,7 @@ DEFENSIVE = re.compile(
     |^\s*run_env_free\s*\(
     |^\s*release_job\s*\(
     |^\s*free_argv\s*\(
+    |^\s*free_halts\s*\(              # plan 35: halt-file OOM tails
     |^\s*store_outbox_free\s*\(
     |^\s*outbox_row_clear\s*\(
     |^\s*_exit\s*\(
