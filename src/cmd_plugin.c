@@ -382,9 +382,9 @@ static int clear_reason(const char *brain, const char *name, const char *only)
             if (tmp != NULL) {
                 FILE *fp = fopen(tmp, "w");
 
-                if (fp != NULL && fwrite(rewritten, 1U, n, fp) == n) {
+                if (fp != NULL && fwrite(rewritten, 1U, n, fp) == n && fflush(fp) == 0 &&
+                    fchmod(fileno(fp), 0600) == 0) {
                     (void)fclose(fp);
-                    (void)chmod(tmp, 0600);
                     (void)rename(tmp, path);
                 } else if (fp != NULL) {
                     (void)fclose(fp);
@@ -529,11 +529,10 @@ static int write_halts(const char *path, char **names, char **events, size_t n)
         free(tmp);
         return -1;
     }
-    if (fclose(fp) == 0) {
-        (void)chmod(tmp, 0600);
-        if (rename(tmp, path) == 0) {
-            rc = 0;
-        }
+    if (fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
+        (void)fclose(fp);
+    } else if (fclose(fp) == 0 && rename(tmp, path) == 0) {
+        rc = 0;
     }
     (void)unlink(tmp);
     free(tmp);
@@ -650,7 +649,7 @@ static int purge_old(const char *path, time_t now)
     }
     p = bytes;
     while (p < bytes + len) {
-        const char *nl = memchr(p, '\n', (size_t)(bytes + len - p));
+        const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
         size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
         char *line = (char *)malloc(n + 1U);
 
@@ -704,13 +703,12 @@ static int purge_old(const char *path, time_t now)
             free(out);
             return -1;
         }
-        if (fwrite(out, 1U, used, fp) != used) {
+        if (fwrite(out, 1U, used, fp) != used || fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
             (void)fclose(fp);
             free(out);
             return -1;
         }
         (void)fclose(fp);
-        (void)chmod(path, 0600);
     }
     free(out);
     return 0;
@@ -1558,12 +1556,11 @@ static int write_bytes(const char *path, const char *text)
     if (fp == NULL) {
         return -1;
     }
-    if (fwrite(text, 1U, n, fp) != n) {
+    if (fwrite(text, 1U, n, fp) != n || fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
         (void)fclose(fp);
         return -1;
     }
     (void)fclose(fp);
-    (void)chmod(path, 0600);
     return 0;
 }
 
@@ -2903,7 +2900,7 @@ static int scan_file(const char *path, const char *plugin, time_t cutoff, bool u
     }
     p = bytes;
     while (p < bytes + len) {
-        const char *nl = memchr(p, '\n', (size_t)(bytes + len - p));
+        const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
         size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
         JsonValue *obj = NULL;
 
@@ -3035,7 +3032,7 @@ static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool 
             const char *p = bytes;
 
             while (p < bytes + len) {
-                const char *nl = memchr(p, '\n', (size_t)(bytes + len - p));
+                const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
                 size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
 
                 if (*seen >= *shown && json && follow) {
