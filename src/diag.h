@@ -290,10 +290,10 @@ int diag_plugin_not_rerunnable(const char *name, const char *event_id);
 int diag_plugin_preflight_failed(const char *kind_word, const char *name, const char *path,
                                  bool missing);
 
-/* C-21. The fix is pending copy (P35-02): the approved sentence has no next step. */
+/* C-21. The fix is the approved P35-02 sentence. */
 int diag_plugin_dispatch_failed(void);
 
-/* C-30. name is plugin/action. The fix is pending copy (P35-03). */
+/* C-30. name is plugin/action. The fix is the approved P35-03 sentence. */
 int diag_plugin_action_timeout(const char *name);
 
 /* C-31. name is the plugin. */

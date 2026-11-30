@@ -67,7 +67,7 @@ static void print_general_help(void)
         "  export      Write the brain to a JSON, Markdown, or CSV file\n"
         "  settings    Show or change a setting\n"
         "  plugin      Install, list, trust, and turn plugins and hooks on or off\n"
-        "  dispatch    [P35-01]\n"
+        "  dispatch    Deliver queued plugin and hook events\n"
         "  help        Show this help (help <command> for a command)\n"
         "  version     Show version\n"
         "\n"

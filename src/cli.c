@@ -106,7 +106,9 @@ static const CommandEntry k_commands[] = {
     {.name = "plugin",
      .command = CLI_CMD_PLUGIN,
      .summary = "Install, list, trust, and turn plugins and hooks on or off"},
-    {.name = "dispatch", .command = CLI_CMD_DISPATCH, .summary = "[P35-01]"},
+    {.name = "dispatch",
+     .command = CLI_CMD_DISPATCH,
+     .summary = "Deliver queued plugin and hook events"},
 };
 
 enum { COMMAND_COUNT = (int)(sizeof(k_commands) / sizeof(k_commands[0])) };
@@ -135,12 +137,12 @@ static CliCommand command_from_name(const char *name)
 
 /* H-5.5. New commands stay false because a missing designated entry is zero. */
 static const bool k_allowed_in_run[] = {
-    [CLI_CMD_ADD] = true,       [CLI_CMD_UPDATE] = true,  [CLI_CMD_DELETE] = true,
-    [CLI_CMD_GET] = true,       [CLI_CMD_LIST] = true,    [CLI_CMD_SEARCH] = true,
-    [CLI_CMD_TAGS] = true,      [CLI_CMD_RELATED] = true, [CLI_CMD_EXPORT] = true,
-    [CLI_CMD_CONFLICTS] = true, [CLI_CMD_DEVICE] = true,  [CLI_CMD_SETTINGS] = true,
-    [CLI_CMD_BRAIN] = true,     [CLI_CMD_LINK] = true,    [CLI_CMD_UNLINK] = true,
-    [CLI_CMD_REKEY] = true,
+    [CLI_CMD_HELP] = true,    [CLI_CMD_VERSION] = true,  [CLI_CMD_ADD] = true,
+    [CLI_CMD_UPDATE] = true,  [CLI_CMD_DELETE] = true,   [CLI_CMD_GET] = true,
+    [CLI_CMD_LIST] = true,    [CLI_CMD_SEARCH] = true,   [CLI_CMD_TAGS] = true,
+    [CLI_CMD_RELATED] = true, [CLI_CMD_EXPORT] = true,   [CLI_CMD_CONFLICTS] = true,
+    [CLI_CMD_DEVICE] = true,  [CLI_CMD_SETTINGS] = true, [CLI_CMD_BRAIN] = true,
+    [CLI_CMD_LINK] = true,    [CLI_CMD_UNLINK] = true,   [CLI_CMD_REKEY] = true,
 };
 
 bool cli_allowed_in_run(CliCommand command, int argc, const char *const *argv)

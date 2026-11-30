@@ -72,11 +72,13 @@ Built from this plan, log 010 H-4.4 to H-6 and H-5, `specs/OUTBOX-DELIVERY.md`, 
 - `RememberEnv.plugins_dir` (plan 34) is the install folder the pre-flight and the run load. A dev record still uses the record's `path`.
 - `backoff_s` and `next_retry_at` are fields of the recipient object. The v6 `outbox` table gains no column.
 - The CLI detaches `remember dispatch`. `remember_run` does not fork. A host callback is called once. NULL leaves the rows. The test CLI sets `REMEMBER_TEST_NO_DISPATCH=1` unless `REMEMBER_TEST_DISPATCH=1`, so commands in older tests still return with the outbox row in place.
-- While a dispatcher waits for `next_retry_at` it drops `<brain>.d/outbox.lock`. A new write's dispatcher takes the lock and drains new rows. Nothing signals the sleeper before the retry time.
-- The allow list is `k_allowed_in_run` in `src/cli.c`. Help, version, `device new`, and every command not named there are refused with `plugin_run_forbidden`.
-- C-21 and C-30 have no next step in the approved sentence. Their `fix` values are P35-02 and P35-03. The `dispatch` help summary is P35-01.
-- Persistent actions are left `pending` (plan 36). Stdin is the stored payload plus `plugin`, `entry`, `data_dir` and `settings`. R3.7's field filter is not applied.
-- `plugin rerun` of a name with more than one failed or halted recipient on that event runs the first.
+- While a dispatcher waits for `next_retry_at` it drops `<brain>.d/outbox.lock`. A new write's dispatcher takes the lock and drains new rows. Nothing signals the sleeper before the retry time. Itay confirmed this on 2026-11-30.
+- The allow list is `k_allowed_in_run` in `src/cli.c`. `help` and `version` are allowed (Itay, 2026-11-30). `device new` and every command not named there are refused with `plugin_run_forbidden`.
+- P35-01 through P35-05 are the approved sentences in `COPY-PENDING.md` (Itay, 2026-11-30). The `dispatch` help summary is `Deliver queued plugin and hook events`.
+- Persistent actions are left `pending` (plan 36). Stdin is the stored payload plus `plugin`, `entry`, `data_dir` and `settings`. R3.7's field filter is not applied. Itay confirmed the full stored payload on 2026-11-30.
+- `plugin rerun` of a name with more than one failed or halted recipient on that event runs the first. Itay confirmed this on 2026-11-30.
+- Settings on stdin keep the `value_ms` and `value_bytes` twins. Itay confirmed this on 2026-11-30.
+- A missing or invalid `REMEMBER_HOOK_NAME` stamps `{kind:tool, id:null}`. Itay confirmed this on 2026-11-30.
 - The test CLI (not a production build) honours `REMEMBER_TEST_HOLD_RUN`, `REMEMBER_TEST_PIPE_FAIL`, `REMEMBER_TEST_EXEC_FORK_FAIL`, `REMEMBER_TEST_DETACH_FAIL`, `REMEMBER_TEST_FORCE_BIN` and `REMEMBER_TEST_HOST`. A forked child writes its coverage counters to its own `%p` profile before `exec` or `_exit`.
 
 ## Review Notes

@@ -425,7 +425,7 @@ TEST(dispatch_start_failure_c21)
     dispatch_set_detach_fails(true);
     ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
     ASSERT_STR_CONTAINS(err, "dispatcher couldn't start");
-    ASSERT_STR_CONTAINS(err, "[P35-02]");
+    ASSERT_STR_CONTAINS(err, "Run 'remember dispatch' to deliver the queued events.");
     drop_capture(&out);
     drop_capture(&err);
     ASSERT_EQ_INT(dispatch_real_forks(), 0);
@@ -482,6 +482,8 @@ TEST(depth_blocks_delete_expired_purge_import_sweep)
     const char *expired[] = {"delete", "--expired"};
     const char *import[] = {"import", "--from-json", "/no/such.json"};
     const char *sweep[] = {"brain", "sweep"};
+    const char *help[] = {"help"};
+    const char *version[] = {"version"};
     const char *add[] = {"add", "allowed"};
 
     spy_reset();
@@ -501,6 +503,14 @@ TEST(depth_blocks_delete_expired_purge_import_sweep)
     drop_capture(&err);
     ASSERT_EQ_INT(run_at(db, false, sweep, 2, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "brain sweep");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, help, 1, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "Deliver queued plugin and hook events");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, version, 1, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "remember ");
     drop_capture(&out);
     drop_capture(&err);
     unsetenv("REMEMBER_HOOK_DEPTH");
@@ -919,7 +929,8 @@ TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted)
 
         ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "didn't answer in time");
-        ASSERT_STR_CONTAINS(err, "[P35-03]");
+        ASSERT_STR_CONTAINS(err, "Raise the action timeout in plugin.json, then run "
+                                 "'remember plugin rerun' again.");
         drop_capture(&out);
         drop_capture(&err);
     }

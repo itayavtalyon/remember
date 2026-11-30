@@ -909,7 +909,7 @@ int diag_plugin_dispatch_failed(void)
         DIAG_WARN_PLUGIN_DISPATCH_FAILED,
         (DiagSplit){.message = "the write was saved, but its hooks and plugins didn't run because "
                                "the dispatcher couldn't start.",
-                    .fix = "[P35-02]"},
+                    .fix = "Run 'remember dispatch' to deliver the queued events."},
         NULL, 0U);
 }
 
@@ -920,9 +920,12 @@ int diag_plugin_action_timeout(const char *name)
     int rc = -1;
 
     if (message != NULL) {
-        rc =
-            diag_warning_split_detail(DIAG_WARN_PLUGIN_ACTION_TIMEOUT,
-                                      (DiagSplit){.message = message, .fix = "[P35-03]"}, NULL, 0U);
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_ACTION_TIMEOUT,
+                                       (DiagSplit){.message = message,
+                                                   .fix = "Raise the action timeout in "
+                                                          "plugin.json, then run 'remember plugin "
+                                                          "rerun' again."},
+                                       NULL, 0U);
     }
     free(message);
     return rc;

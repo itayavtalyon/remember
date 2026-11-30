@@ -250,7 +250,7 @@ Rules:
 
 - `dispatch.c` drains the outbox. `preflight.c` checks the command and the trust record. `run_env.c` builds the once-process env and stdin. SQL stays in `store_sqlite.c` (`store_outbox_list`, `store_outbox_set_recipients`, `store_outbox_delete`). Backoff and `next_retry_at` live on the recipient object. The v6 table gains no column.
 - Spawn goes through `dispatch_set_spawn`. The real fork is `dispatch_execute`. The CLI (`remember_main`) may double-fork `remember dispatch`. `remember_run` never forks: a host callback is called once, and a NULL callback leaves the rows. The test CLI skips the detach unless `REMEMBER_TEST_DISPATCH=1`, so older tests still see the outbox row when the command returns.
-- A chain of 100 writes `<brain>.d/loop-halted.json` through `plugin_loop_halt_add`, the same file plan 34 reads and `--ack` clears. `plugin rerun` runs one failed or halted recipient in the foreground with the chain reset.
+- A chain of 100 writes `<brain>.d/loop-halted.json` through `plugin_loop_halt_add`, the same file plan 34 reads and `--ack` clears. `plugin rerun` runs the first failed or halted recipient in the foreground with the chain reset. Inside a run, `help` and `version` are allowed; the rest of `k_allowed_in_run` is unchanged.
 
 ## Plugin trust (plan 33; `specs/PLUGIN-TRUST.md`)
 

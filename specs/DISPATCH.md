@@ -14,7 +14,7 @@ Then:
 
 - A host `RememberEnv.dispatch` is called once with the brain path. The process does not fork.
 - A NULL callback in a host leaves the rows for the next CLI command or `remember brain sweep`.
-- The CLI double-forks `remember dispatch` (`setsid`, stdio to `/dev/null`) when a recipient is still `pending`. If that start fails, the command warns `plugin_dispatch_failed` (C-21). The `fix` of that warning is pending copy (P35-02).
+- The CLI double-forks `remember dispatch` (`setsid`, stdio to `/dev/null`) when a recipient is still `pending`. If that start fails, the command warns `plugin_dispatch_failed` (C-21). The `fix` is `Run 'remember dispatch' to deliver the queued events.` (P35-02, Itay 2026-11-30).
 
 `remember dispatch` itself drains in the foreground. It does not start a second dispatcher for the rows it already drained.
 
@@ -42,7 +42,7 @@ A write made by that process is a normal write. Its actor is `{kind: tool, id: R
 
 `decision:g-23`, `decision:g2-07`, H-5.5. One table, `k_allowed_in_run` in `src/cli.c`. A command with no `true` entry is not allowed. When `REMEMBER_HOOK_DEPTH` is 1 or more:
 
-- Allowed: `add`, `update` (including restore, `--undelete`), `delete` of one locator, `link`, `unlink`, `rekey`, and the reads `get`, `list`, `search`, `tags`, `related`, `export`, `conflicts`, `device` (not `device new`), `settings`, and `brain list`.
+- Allowed: `help`, `version`, `add`, `update` (including restore, `--undelete`), `delete` of one locator, `link`, `unlink`, `rekey`, and the reads `get`, `list`, `search`, `tags`, `related`, `export`, `conflicts`, `device` (not `device new`), `settings`, and `brain list`. `help` and `version` were added 2026-11-30 (Itay, PR #93).
 - `delete --expired` is not allowed. `settings set`, `reset` and `import` still fail with `setting_from_hook` inside the command.
 - Everything else, including every `plugin` subcommand, `purge`, `import`, `brain sweep`, `repair` and `conflict accept`, fails with exit 1 `plugin_run_forbidden` and the C-01 sentence.
 
@@ -52,7 +52,7 @@ A write made by that process is a normal write. Its actor is `{kind: tool, id: R
 
 When `cause.chain` has 100 entries the recipient is `halted`, the plugin stays enabled, and `<brain>.d/loop-halted.json` gains `{name, event_id}`. Later commands that open that brain print the locked `plugin_loop_halted` line. `plugin list` and `plugin status` already printed it; they still do, once. `plugin status --ack` removes the row. So does a rerun of that name, and deleting the outbox row as `dropped_stale`.
 
-`remember plugin rerun NAME EVENT_ID` runs one `failed` or `halted` recipient of that event in the foreground, with depth 1 and an empty chain, and waits. A timeout warns `plugin_action_timeout` (the `fix` is pending copy, P35-03). A non-zero exit warns `plugin_action_failed` (C-31). No other command prints those two. Nothing to rerun exits 1 `plugin_not_rerunnable` (C-22). The command exits 0 when it ran the recipient. `--strict` makes a warning exit 4.
+`remember plugin rerun NAME EVENT_ID` runs the first `failed` or `halted` recipient of that event in the foreground, with depth 1 and an empty chain, and waits (Itay, 2026-11-30: the first match, when several exist). A timeout warns `plugin_action_timeout`. The `fix` is `Raise the action timeout in plugin.json, then run 'remember plugin rerun' again.` (P35-03). A non-zero exit warns `plugin_action_failed` (C-31). No other command prints those two. Nothing to rerun exits 1 `plugin_not_rerunnable` (C-22). The command exits 0 when it ran the recipient. `--strict` makes a warning exit 4.
 
 ## Not here
 
