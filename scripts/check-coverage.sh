@@ -187,6 +187,18 @@ DEFENSIVE = re.compile(
     |^\s*plugin_manifest_free\s*\(        # plan 34: manifest error tails
     |^\s*plugin_trust_installed_free\s*\(
     |^\s*plugin_settings_unregister\s*\(
+    |^\s*preflight_close\s*\(             # plan 35: preflight error tails
+    |^\s*payload_free\s*\(
+    |^\s*run_env_free\s*\(
+    |^\s*release_job\s*\(
+    |^\s*free_argv\s*\(
+    |^\s*free_halts\s*\(              # plan 35: halt-file OOM tails
+    |^\s*store_outbox_free\s*\(
+    |^\s*outbox_row_clear\s*\(
+    |^\s*_exit\s*\(
+    |^\s*rc\s*=\s*-1\s*;                  # error flag before a -1 return
+    |^\s*step\s*=\s*SQLITE_NOMEM\s*;
+    |^\s*return\s+PREFLIGHT_
     |^\s*jsonread_free\s*\(
     |^\s*plugs_free\s*\(
     |^\s*slot_rollback\s*\(

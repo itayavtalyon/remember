@@ -162,7 +162,8 @@ bool hook_depth_blocks(void);
 /* CLI writer. kind NULL means human. id NULL means JSON null.
    Allowed kinds: human, agent, tool, share. Not sync. Not import.
    When hook_depth_blocks and either field was passed (non-NULL), returns
-   ACTOR_HOOK and writes nothing. */
+   ACTOR_HOOK and writes nothing. With neither field, a run stamps
+   {kind: tool, id: REMEMBER_HOOK_NAME} (H-5.4). */
 ActorStatus actor_from_cli(Actor flags, char *out, size_t cap);
 
 /* Bucket prefix (007 ST-5.4): at most 32 code points before the ':'. */

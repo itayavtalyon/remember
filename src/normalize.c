@@ -690,6 +690,7 @@ static void actor_write(char *out, const char *kind, const char *id)
     *p = '\0';
 }
 
+// cppcheck-suppress staticFunction
 ActorStatus actor_json(Actor actor, char *out, size_t cap)
 {
     if (out == NULL || cap < (size_t)ACTOR_JSON_CAP) {
@@ -840,8 +841,23 @@ ActorStatus actor_from_cli(Actor flags, char *out, size_t cap)
 {
     const char *kind = (flags.kind != NULL) ? flags.kind : "human";
 
-    if (hook_depth_blocks() && (flags.kind != NULL || flags.id != NULL)) {
-        return ACTOR_HOOK;
+    /* A plugin write is {kind: tool, id: plugin/<name>/<entry>} (H-5.4). --as and --actor
+       are rejected. A missing or unusable REMEMBER_HOOK_NAME leaves the id null. */
+    if (hook_depth_blocks()) {
+        const char *name = getenv("REMEMBER_HOOK_NAME"); // NOLINT(concurrency-mt-unsafe)
+        Actor tool = {.kind = "tool", .id = NULL};
+
+        if (flags.kind != NULL || flags.id != NULL) {
+            return ACTOR_HOOK;
+        }
+        if (name != NULL && name[0] != '\0') {
+            tool.id = name;
+        }
+        if (actor_json(tool, out, cap) != ACTOR_OK) {
+            tool.id = NULL;
+            return actor_json((Actor){.kind = "tool", .id = NULL}, out, cap);
+        }
+        return ACTOR_OK;
     }
     if (!actor_kind_is_cli(kind)) {
         return ACTOR_BAD_KIND;

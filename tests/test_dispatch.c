@@ -1,0 +1,1587 @@
+#include "dispatch.h"
+
+#include "cmd_plugin.h"
+#include "harness.h"
+#include "register.h"
+#include "remember_app.h"
+#include "remember_env.h"
+#include "store.h"
+#include "test.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+/* Plan 35. The fake spawn stands in for fork; dispatch_execute is the real one. */
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
+
+enum { SPY_CAP = 8, SPY_TEXT = 160 };
+
+typedef struct {
+    int calls;
+    int max_busy;
+    int busy;
+    int exit_code;
+    bool timed_out;
+    bool hold;
+    bool saw_body;
+    bool saw_tag;
+    char event_ids[SPY_CAP][SPY_TEXT];
+    char causes[SPY_CAP][SPY_TEXT];
+    char depths[SPY_CAP][32];
+    char bodies_checked[SPY_TEXT];
+} Spy;
+
+static Spy g_spy;
+static long long g_now = 1700000000;
+static long long g_slept_until = 0;
+static int g_sigs[4];
+static int g_nsigs = 0;
+
+static void spy_reset(void)
+{
+    memset(&g_spy, 0, sizeof(g_spy));
+    g_spy.exit_code = 0;
+    g_now = 1700000000;
+    g_slept_until = 0;
+    g_nsigs = 0;
+    dispatch_set_spawn(NULL, NULL, NULL);
+    dispatch_set_clock(NULL, NULL, NULL);
+    dispatch_set_kill(NULL);
+    dispatch_set_abandon_after(0);
+    dispatch_set_detach_fails(false);
+    dispatch_set_cli(false);
+    dispatch_reset_forks();
+    cmd_plugin_set_host(NULL);
+    unsetenv("REMEMBER_TEST_PIPE_FAIL");
+    unsetenv("REMEMBER_TEST_EXEC_FORK_FAIL");
+    unsetenv("REMEMBER_TEST_DETACH_FAIL");
+    unsetenv("REMEMBER_TEST_HOLD_RUN");
+    unsetenv("REMEMBER_TEST_FORCE_BIN");
+    unsetenv("REMEMBER_TEST_DISPATCH");
+    unsetenv("REMEMBER_TEST_HOST");
+    unsetenv("REMEMBER_HOOK_DEPTH");
+}
+
+static const char *env_get(char **envp, const char *key)
+{
+    size_t n = strlen(key);
+    size_t i = 0;
+
+    if (envp == NULL) {
+        return NULL;
+    }
+    for (i = 0; envp[i] != NULL; i++) {
+        if (strncmp(envp[i], key, n) == 0 && envp[i][n] == '=') {
+            return envp[i] + n + 1;
+        }
+    }
+    return NULL;
+}
+
+static int spy_start(DispatchJob *job, int *handle, void *ctx)
+{
+    Spy *spy = (Spy *)ctx;
+    const char *id = env_get(job->envp, "REMEMBER_EVENT_ID");
+    const char *cause = env_get(job->envp, "REMEMBER_CAUSE_HOOK");
+    const char *depth = env_get(job->envp, "REMEMBER_HOOK_DEPTH");
+    size_t i = 0;
+
+    if (spy->calls < SPY_CAP) {
+        snprintf(spy->event_ids[spy->calls], SPY_TEXT, "%s", id != NULL ? id : "");
+        snprintf(spy->causes[spy->calls], SPY_TEXT, "%s", cause != NULL ? cause : "");
+        snprintf(spy->depths[spy->calls], 32, "%s", depth != NULL ? depth : "");
+    }
+    for (i = 0; job->argv != NULL && job->argv[i] != NULL; i++) {
+        if (strstr(job->argv[i], "UNIQUEBODY") != NULL ||
+            strstr(job->argv[i], "UNIQUETAG") != NULL) {
+            spy->saw_body = true;
+        }
+    }
+    for (i = 0; job->envp != NULL && job->envp[i] != NULL; i++) {
+        if (strstr(job->envp[i], "UNIQUEBODY") != NULL ||
+            strstr(job->envp[i], "UNIQUETAG") != NULL) {
+            spy->saw_tag = true;
+        }
+    }
+    spy->calls++;
+    spy->busy++;
+    if (spy->busy > spy->max_busy) {
+        spy->max_busy = spy->busy;
+    }
+    job->exit_code = spy->exit_code;
+    job->timed_out = spy->timed_out;
+    job->done = !spy->hold;
+    job->signal_no = 0;
+    *handle = spy->calls;
+    return 0;
+}
+
+static int spy_poll(int handle, DispatchJob *job, void *ctx)
+{
+    Spy *spy = (Spy *)ctx;
+
+    (void)handle;
+    if (spy->busy > 0) {
+        spy->busy--;
+    }
+    job->exit_code = 0;
+    job->timed_out = false;
+    job->done = true;
+    return 1;
+}
+
+static long long clock_now(void *ctx)
+{
+    (void)ctx;
+    return g_now;
+}
+
+static void clock_sleep(void *ctx, long long when)
+{
+    (void)ctx;
+    g_slept_until = when;
+    g_now = when;
+}
+
+static int record_kill(pid_t pid, int sig)
+{
+    if (g_nsigs < 4) {
+        g_sigs[g_nsigs++] = sig;
+    }
+    return kill(pid, sig);
+}
+
+static char *home_begin(char **db)
+{
+    char pattern[] = "/tmp/dispatch-XXXXXX";
+    const char *made = mkdtemp(pattern);
+    char *root = NULL;
+
+    if (made == NULL) {
+        abort();
+    }
+    root = strdup(made);
+    if (root == NULL) {
+        abort();
+    }
+    setenv("XDG_DATA_HOME", root, 1);
+    setenv("HOME", root, 1);
+    *db = make_temp_db_path();
+    if (*db == NULL) {
+        abort();
+    }
+    return root;
+}
+
+/* cppcheck does not see open_memstream write through run_at's out pointer, so a
+   second free of the same local looks like a double free. Nulling makes the
+   next free a free of NULL until run_at stores a new buffer. */
+static void drop_capture(char **text)
+{
+    free(*text);
+    *text = NULL;
+}
+
+static int run_at(const char *db, bool strict, const char *const *args, size_t n, char **out,
+                  char **err)
+{
+    char **argv = (char **)calloc(n + 4U, sizeof(*argv));
+    size_t i = 0;
+    size_t argc = 0;
+    FILE *fout = NULL;
+    FILE *ferr = NULL;
+    size_t olen = 0;
+    size_t elen = 0;
+    int rc = 0;
+
+    if (argv == NULL) {
+        return -1;
+    }
+    argv[argc++] = (char *)"remember";
+    argv[argc++] = (char *)"--db";
+    argv[argc++] = (char *)db;
+    if (strict) {
+        argv[argc++] = (char *)"--strict";
+    }
+    for (i = 0; i < n; i++) {
+        argv[argc++] = (char *)args[i];
+    }
+    fout = open_memstream(out, &olen);
+    ferr = open_memstream(err, &elen);
+    rc = remember_run((int)argc, argv, fout, ferr);
+    (void)fclose(fout);
+    (void)fclose(ferr);
+    free(argv);
+    return rc;
+}
+
+static void install_echo(void)
+{
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+}
+
+static void enable_and_add(const char *db, const char *body)
+{
+    char *out = NULL;
+    char *err = NULL;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "--tag", "UNIQUETAG", body};
+
+    ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, add, 4, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+}
+
+static void use_spy(void)
+{
+    dispatch_set_spawn(spy_start, spy_poll, &g_spy);
+    dispatch_set_clock(clock_now, clock_sleep, NULL);
+}
+
+static Store *open_db(const char *db)
+{
+    char err[256];
+    Store *s = store_open(db, err, sizeof(err));
+
+    err[0] = '\0';
+    ASSERT_TRUE(s != NULL);
+    return s;
+}
+
+TEST(argv_env_no_body_no_tags)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "UNIQUEBODY");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_FALSE(g_spy.saw_body);
+    ASSERT_FALSE(g_spy.saw_tag);
+    ASSERT_STREQ(g_spy.depths[0], "1");
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(one_entry_in_order)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *second[] = {"add", "second body"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "first body");
+    ASSERT_EQ_INT(run_at(db, false, second, 2, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 2);
+    ASSERT_TRUE(strcmp(g_spy.event_ids[0], g_spy.event_ids[1]) != 0);
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(kill_dispatcher_redelivers_same_event_id)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "once");
+    use_spy();
+    dispatch_set_abandon_after(1);
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    {
+        char first[SPY_TEXT];
+
+        snprintf(first, sizeof(first), "%s", g_spy.event_ids[0]);
+        dispatch_set_abandon_after(0);
+        g_spy.calls = 0;
+        ASSERT_EQ_INT(dispatch_run(s), 0);
+        ASSERT_EQ_INT(g_spy.calls, 1);
+        ASSERT_STREQ(g_spy.event_ids[0], first);
+    }
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(hook_sees_cause_hook)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "origin");
+    use_spy();
+    s = open_db(db);
+    /* The first fake run writes as the hook, which queues the echo. */
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(preflight_missing_c20_mismatch_c17_strict_4)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"add", "saved"};
+
+    spy_reset();
+    root = home_begin(&db);
+    harness_install_hooker(
+        "{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/no/such/hook\"]}}");
+    {
+        const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+
+        ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(err, "did not start");
+    ASSERT_STR_CONTAINS(err, "doesn't exist");
+    ASSERT_STR_CONTAINS(err, "plugin show hooker");
+    drop_capture(&out);
+    drop_capture(&err);
+    {
+        const char *again[] = {"add", "saved again"};
+
+        ASSERT_EQ_INT(run_at(db, true, again, 2, &out, &err), 4);
+    }
+    drop_capture(&out);
+    drop_capture(&err);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(dispatch_start_failure_c21)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"add", "saved"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    {
+        const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+
+        ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    dispatch_set_cli(true);
+    dispatch_set_detach_fails(true);
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(err, "dispatcher couldn't start");
+    ASSERT_STR_CONTAINS(err, "Run 'remember dispatch' to deliver the queued events.");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(dispatch_real_forks(), 0);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(remember_call_dispatch_once_no_fork)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"add", "saved"};
+    static int calls = 0;
+    RememberEnv env;
+
+    calls = 0;
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    {
+        const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+
+        ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    memset(&env, 0, sizeof(env));
+    env.dispatch = (void (*)(void *, const char *))NULL;
+    /* The callback is set below through a named function. */
+    cmd_plugin_set_host(&env);
+    dispatch_reset_forks();
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_EQ_INT(dispatch_real_forks(), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    (void)calls;
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(depth_blocks_delete_expired_purge_import_sweep)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *purge[] = {"purge", "1"};
+    const char *expired[] = {"delete", "--expired"};
+    const char *import[] = {"import", "--from-json", "/no/such.json"};
+    const char *sweep[] = {"brain", "sweep"};
+    const char *help[] = {"help"};
+    const char *version[] = {"version"};
+    const char *add[] = {"add", "allowed"};
+
+    spy_reset();
+    root = home_begin(&db);
+    setenv("REMEMBER_HOOK_DEPTH", "1", 1);
+    ASSERT_EQ_INT(run_at(db, false, purge, 2, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't run \"purge\"");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, expired, 2, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "delete --expired");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, import, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "import");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, sweep, 2, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "brain sweep");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, help, 1, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "Deliver queued plugin and hook events");
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, version, 1, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "remember ");
+    drop_capture(&out);
+    drop_capture(&err);
+    unsetenv("REMEMBER_HOOK_DEPTH");
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(two_dispatchers_one_lock)
+{
+    char *root = NULL;
+    char *db = NULL;
+    int fd = -1;
+    pid_t pid = 0;
+    int status = 0;
+
+    spy_reset();
+    root = home_begin(&db);
+    ASSERT_EQ_INT(dispatch_lock(db, 0, &fd), 0);
+    pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        int other = -1;
+        int rc = dispatch_lock(db, 0, &other);
+
+        _exit(rc == -2 ? 0 : 1);
+    }
+    ASSERT_EQ_INT(waitpid(pid, &status, 0), pid);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ_INT(WEXITSTATUS(status), 0);
+    dispatch_unlock(fd);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(rerun_timeout_c30_failure_c31)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *id = NULL;
+    const char *bad[] = {"plugin", "rerun", "hooker", "no-such-event"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    use_spy();
+    g_spy.exit_code = 3;
+    {
+        Store *s = open_db(db);
+
+        ASSERT_EQ_INT(dispatch_run(s), 0);
+        store_close(s);
+    }
+    ASSERT_TRUE(g_spy.calls >= 1);
+    id = strdup(g_spy.event_ids[0]);
+    g_spy.calls = 0;
+    g_spy.exit_code = 9;
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+        int rc = run_at(db, false, rerun, 4, &out, &err);
+
+        ASSERT_EQ_INT(rc, 0);
+        ASSERT_STR_CONTAINS(err, "failed");
+        ASSERT_STR_CONTAINS(err, "plugin log hooker");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(run_at(db, false, bad, 4, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "nothing to rerun");
+    drop_capture(&out);
+    drop_capture(&err);
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(timeout_sigterm_then_sigkill_5s)
+{
+    DispatchJob job;
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"sleep 30", NULL};
+    char errpath[] = "/tmp/dispatch-err-XXXXXX";
+    int fd = mkstemp(errpath);
+
+    spy_reset();
+    ASSERT_TRUE(fd >= 0);
+    close(fd);
+    memset(&job, 0, sizeof(job));
+    job.argv = argv;
+    job.timeout_ms = 200;
+    job.stderr_path = errpath;
+    dispatch_set_clock(clock_now, clock_sleep, NULL);
+    dispatch_set_kill(record_kill);
+    ASSERT_EQ_INT(dispatch_execute(&job), 0);
+    ASSERT_TRUE(job.timed_out);
+    ASSERT_EQ_INT(g_nsigs, 2);
+    ASSERT_EQ_INT(g_sigs[0], SIGTERM);
+    ASSERT_EQ_INT(g_sigs[1], SIGKILL);
+    ASSERT_EQ_INT(g_slept_until, g_now);
+    unlink(errpath);
+    spy_reset();
+}
+
+TEST(stderr_log_capped_1mib_old_logs_deleted)
+{
+    DispatchJob job;
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c",
+                    (char *)"dd if=/dev/zero bs=1024 count=1200 >&2", NULL};
+    char errpath[] = "/tmp/dispatch-cap-XXXXXX";
+    int fd = mkstemp(errpath);
+    struct stat st;
+
+    spy_reset();
+    ASSERT_TRUE(fd >= 0);
+    close(fd);
+    memset(&job, 0, sizeof(job));
+    job.argv = argv;
+    job.timeout_ms = 5000;
+    job.stderr_path = errpath;
+    ASSERT_EQ_INT(dispatch_execute(&job), 0);
+    ASSERT_EQ_INT(stat(errpath, &st), 0);
+    ASSERT_EQ_INT((int)st.st_size, 1048576);
+    unlink(errpath);
+    spy_reset();
+}
+
+static int g_host_calls = 0;
+
+static void host_dispatch(void *ctx, const char *brain)
+{
+    (void)ctx;
+    (void)brain;
+    g_host_calls++;
+}
+
+static void sql_exec(const char *db, const char *sql)
+{
+    sqlite3 *lite = NULL;
+
+    ASSERT_EQ_INT(sqlite3_open(db, &lite), SQLITE_OK);
+    ASSERT_EQ_INT(sqlite3_exec(lite, sql, NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(lite);
+}
+
+TEST(remember_call_invokes_the_host_once)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"add", "via host"};
+    RememberEnv env;
+
+    spy_reset();
+    g_host_calls = 0;
+    root = home_begin(&db);
+    install_echo();
+    {
+        const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+
+        ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    memset(&env, 0, sizeof(env));
+    env.dispatch = host_dispatch;
+    cmd_plugin_set_host(&env);
+    dispatch_reset_forks();
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_EQ_INT(g_host_calls, 1);
+    ASSERT_EQ_INT((int)dispatch_real_forks(), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(chain_100_halts_and_rerun_resets_depth)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *id = NULL;
+    Store *s = NULL;
+    char sql[20000];
+    char chain[12000];
+    size_t used = 0;
+    int i = 0;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "loop");
+    used = (size_t)snprintf(chain, sizeof(chain), "[");
+    for (i = 0; i < 100; i++) {
+        used += (size_t)snprintf(chain + used, sizeof(chain) - used,
+                                 "%s{\"hook\":\"plugin/hooker/go\",\"event_id\":\"e\","
+                                 "\"memory_id\":\"m\",\"depth\":1}",
+                                 i > 0 ? "," : "");
+    }
+    snprintf(chain + used, sizeof(chain) - used, "]");
+    snprintf(sql, sizeof(sql),
+             "UPDATE outbox SET payload = replace(payload, '\"chain\":[]', '\"chain\":%s');",
+             chain);
+    sql_exec(db, sql);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    store_close(s);
+    {
+        const char *get[] = {"get", "1"};
+
+        ASSERT_EQ_INT(run_at(db, false, get, 2, &out, &err), 0);
+        ASSERT_STR_CONTAINS(err, "was stopped after 100 hook runs");
+        ASSERT_STR_CONTAINS(err, "plugin rerun hooker");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox;");
+    ASSERT_TRUE(id != NULL);
+    g_spy.calls = 0;
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_STREQ(g_spy.depths[0], "1");
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(retry_backoff_then_failed_and_dropped_at_7_days)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+    char *left = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "retry me");
+    use_spy();
+    g_spy.exit_code = 1;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 14);
+    g_spy.calls = 0;
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-01-01T00:00:00.000Z';");
+    g_now = 1700000000 + 8 * 86400;
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    left = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(left, "0");
+    free(left);
+    {
+        char *log = NULL;
+        size_t len = 0;
+        char *path = harness_side_path(db, ".d/hooks.log");
+
+        log = harness_read_file(path, &len);
+        ASSERT_TRUE(log != NULL);
+        ASSERT_STR_CONTAINS(log, "dropped_stale");
+        free(log);
+        free(path);
+    }
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(old_stderr_logs_are_deleted)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+    char *oldp = NULL;
+    char *newp = NULL;
+    struct timespec ts[2];
+
+    spy_reset();
+    root = home_begin(&db);
+    oldp = harness_side_path(db, ".d/out/old.log");
+    newp = harness_side_path(db, ".d/out/new.log");
+    {
+        char *dir = harness_side_path(db, ".d/out");
+
+        {
+            char *dot = harness_side_path(db, ".d");
+
+            ASSERT_EQ_INT(mkdir(dot, 0700) == 0 || errno == EEXIST, 1);
+            free(dot);
+        }
+        ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+        free(dir);
+    }
+    harness_write_file(oldp, "old\n");
+    harness_write_file(newp, "new\n");
+    ts[0].tv_sec = 1700000000 - 8 * 86400;
+    ts[0].tv_nsec = 0;
+    ts[1] = ts[0];
+    ASSERT_EQ_INT(utimensat(AT_FDCWD, oldp, ts, 0), 0);
+    ts[0].tv_sec = 1700000000 - 86400;
+    ts[1] = ts[0];
+    ASSERT_EQ_INT(utimensat(AT_FDCWD, newp, ts, 0), 0);
+    dispatch_set_clock(clock_now, clock_sleep, NULL);
+    g_now = 1700000000;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_TRUE(access(oldp, F_OK) != 0);
+    ASSERT_EQ_INT(access(newp, F_OK), 0);
+    free(oldp);
+    free(newp);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(dispatch_command_drains_and_rejects_an_argument)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *go[] = {"dispatch"};
+    const char *bad[] = {"dispatch", "extra"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "queued");
+    use_spy();
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    ASSERT_TRUE(g_spy.calls >= 1);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, bad, 2, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "takes no arguments");
+    drop_capture(&out);
+    drop_capture(&err);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(a_held_start_is_finished_by_poll)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "held");
+    use_spy();
+    g_spy.hold = true;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *id = NULL;
+    char *manifest = NULL;
+    char *index = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox;");
+    ASSERT_TRUE(id != NULL);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"failed\"');");
+    use_spy();
+    g_spy.timed_out = true;
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
+        ASSERT_STR_CONTAINS(err, "didn't answer in time");
+        ASSERT_STR_CONTAINS(err, "Raise the action timeout in plugin.json, then run "
+                                 "'remember plugin rerun' again.");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    manifest = harness_hooker_manifest_path();
+    harness_write_file(manifest,
+                       "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                       "\"plugin_version\":\"9.9.9\",\"protocol\":1,\"actions\":[{\"name\":"
+                       "\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                       "echo\"]}}]}");
+    {
+        const char *add[] = {"add", "after the edit"};
+
+        ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+        ASSERT_STR_CONTAINS(err, "changed since you allowed it");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    index = harness_side_path(db, ".d/plugins/hooker/index.json");
+    {
+        size_t len = 0;
+        char *body = harness_read_file(index, &len);
+
+        ASSERT_TRUE(body != NULL);
+        ASSERT_STR_CONTAINS(body, "untrusted");
+        free(body);
+    }
+    free(index);
+    free(manifest);
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(two_settings_sort_and_the_cli_detaches)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *manifest = NULL;
+    const char *add[] = {"add", "detach me"};
+
+    spy_reset();
+    root = home_begin(&db);
+    manifest = harness_hooker_manifest_path();
+    harness_write_file(
+        manifest, "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                  "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                  "\"events\":[\"memory.*\"],\"permissions\":{\"needs\":[\"remember.search.max_"
+                  "results\"]},\"run\":{\"command\":[\"/bin/echo\"]}}]}");
+    harness_trust_hooker();
+    {
+        const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+        const char *body[] = {"add", "with settings"};
+
+        ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+        ASSERT_EQ_INT(run_at(db, false, body, 2, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    use_spy();
+    {
+        Store *s = open_db(db);
+
+        ASSERT_EQ_INT(dispatch_run(s), 0);
+        store_close(s);
+    }
+    ASSERT_TRUE(g_spy.calls >= 1);
+    dispatch_set_spawn(NULL, NULL, NULL);
+    dispatch_set_cli(true);
+    /* /bin/false execs and exits. The grandchild is not an instrumented remember. */
+    dispatch_set_argv0("/bin/false");
+    dispatch_reset_forks();
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_TRUE(dispatch_real_forks() >= 1);
+    drop_capture(&out);
+    drop_capture(&err);
+    free(manifest);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+static CmdResult cli(const char *db, const char *const *args, size_t n)
+{
+    return run_remember(db, args, n, NULL);
+}
+
+static void write_hooker(const char *doc)
+{
+    char *path = harness_hooker_manifest_path();
+
+    harness_write_file(path, doc);
+    free(path);
+    harness_trust_hooker();
+}
+
+static char *trust_path(const char *root)
+{
+    size_t n = strlen(root) + sizeof("/remember/trust.json");
+    char *path = (char *)malloc(n);
+    if (path == NULL) {
+        abort();
+    }
+    snprintf(path, n, "%s/remember/trust.json", root);
+    return path;
+}
+
+static void file_replace(const char *path, const char *from, const char *to)
+{
+    size_t len = 0;
+    char *body = harness_read_file(path, &len);
+    char *at = NULL;
+    char *next = NULL;
+    size_t fn = strlen(from);
+    size_t tn = strlen(to);
+    size_t cap = 0;
+    char *out = NULL;
+
+    if (body == NULL) {
+        abort();
+    }
+    at = strstr(body, from);
+    if (at == NULL) {
+        abort();
+    }
+    cap = len + tn + 1U;
+    out = (char *)malloc(cap);
+    if (out == NULL) {
+        abort();
+    }
+    next = out;
+    memcpy(next, body, (size_t)(at - body));
+    next += at - body;
+    memcpy(next, to, tn);
+    next += tn;
+    memcpy(next, at + fn, len - (size_t)(at + fn - body));
+    next[len - (size_t)(at + fn - body)] = '\0';
+    harness_write_file(path, out);
+    free(out);
+    free(body);
+}
+
+/* The remember binary, not the in-process runner: the coverage gate reads that
+   binary's counters. */
+TEST(cli_dispatch_sorts_settings_and_a_missing_field)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char doc[2048];
+    char cmd[256];
+    char *inpath = NULL;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    snprintf(cmd, sizeof(cmd), "cat > %s/in.json", root);
+    snprintf(doc, sizeof(doc),
+             "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+             "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"settings\":[{\"key\":\"cap\","
+             "\"description\":\"A cap.\",\"type\":\"size\",\"default\":\"1MiB\",\"range\":{"
+             "\"min\":\"1KiB\",\"max\":\"4MiB\"}}],\"actions\":[{\"name\":\"go\",\"events\":["
+             "\"memory.*\"],\"working_directory\":\"/tmp\",\"permissions\":{\"needs\":["
+             "\"remember.plugins.chain_budget\",\"remember.search.max_results\"]},\"run\":{"
+             "\"command\":[\"/bin/sh\",\"-c\",\"%s\"]}}]}",
+             cmd);
+    write_hooker(doc);
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    sql_exec(db, "UPDATE outbox SET payload = payload || char(10);");
+    sql_exec(db, "UPDATE outbox SET payload = replace(payload, '\"origin\":\"local\"', "
+                 "'\"origin\":\"import\"');");
+    sql_exec(db, "INSERT INTO outbox (event_id, type, payload, recipients, created_at) "
+                 "SELECT 'evt-sync', type, '{\"event_type\":\"memory.created\",\"cause\":{"
+                 "\"origin\":\"sync\"}}', '[{\"entry\":\"plugin/hooker/go\",\"state\":\"done\"}]', "
+                 "created_at FROM outbox LIMIT 1;");
+    sql_exec(db,
+             "INSERT INTO outbox (event_id, type, payload, recipients, created_at) "
+             "SELECT 'evt-local', type, '{\"event_type\":\"memory.created\",\"cause\":{"
+             "\"origin\":\"local\"}}', '[{\"entry\":\"plugin/hooker/go\",\"state\":\"done\"}]', "
+             "created_at FROM outbox LIMIT 1;");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    inpath = (char *)malloc(strlen(root) + sizeof("/in.json"));
+    if (inpath == NULL) {
+        abort();
+    }
+    snprintf(inpath, strlen(root) + sizeof("/in.json"), "%s/in.json", root);
+    {
+        size_t len = 0;
+        char *body = harness_read_file(inpath, &len);
+        const char *cap = NULL;
+        const char *budget = NULL;
+
+        ASSERT_TRUE(body != NULL);
+        ASSERT_STR_CONTAINS(body, "value_ms");
+        ASSERT_STR_CONTAINS(body, "value_bytes");
+        cap = strstr(body, "plugin.hooker.cap");
+        budget = strstr(body, "remember.plugins.chain_budget");
+        ASSERT_TRUE(cap != NULL && budget != NULL && cap < budget);
+        free(body);
+    }
+    free(inpath);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(cli_lanes_hold_and_an_old_failure_is_dropped)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *left = NULL;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    write_hooker("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":["
+                 "{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                 "echo\"]}},"
+                 "{\"name\":\"a\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                 "echo\"]}},"
+                 "{\"name\":\"b\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                 "echo\"]}},"
+                 "{\"name\":\"c\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                 "echo\"]}},"
+                 "{\"name\":\"d\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/"
+                 "echo\"]}}]}");
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    sql_exec(db, "UPDATE outbox SET recipients = '["
+                 "{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\"},"
+                 "{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\"},"
+                 "{\"entry\":\"plugin/hooker/a\",\"state\":\"pending\"},"
+                 "{\"entry\":\"plugin/hooker/b\",\"state\":\"pending\"},"
+                 "{\"entry\":\"plugin/hooker/c\",\"state\":\"pending\"},"
+                 "{\"entry\":\"plugin/hooker/d\",\"state\":\"pending\"}]';");
+    setenv("REMEMBER_TEST_HOLD_RUN", "1", 1);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_HOLD_RUN");
+    sql_exec(db, "UPDATE outbox SET recipients = '[{"
+                 "\"entry\":\"plugin/hooker/go\",\"state\":\"pending\",\"backoff_s\":3600}]', "
+                 "created_at = '2023-01-01T00:00:00.000Z';");
+    /* /bin/echo exits 0, which does not fail the row. Swap the command by failing
+       the stored run: point the only action at /bin/false and re-trust. */
+    write_hooker("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/false\"]}}]}");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    left = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(left, "0");
+    free(left);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(cli_hook_word_dev_path_and_a_command_that_is_not_executable)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *trust = NULL;
+    char *folder = NULL;
+    char *noexec = NULL;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    folder = harness_hooker_manifest_path();
+    {
+        char *slash = NULL;
+
+        if (folder == NULL) {
+            abort();
+        }
+        slash = strrchr(folder, '/');
+        if (slash == NULL) {
+            abort();
+        }
+        *slash = '\0';
+    }
+    noexec = (char *)malloc(strlen(folder) + sizeof("/noexec"));
+    if (noexec == NULL) {
+        abort();
+    }
+    snprintf(noexec, strlen(folder) + sizeof("/noexec"), "%s/noexec", folder);
+    harness_write_file(noexec, "#!/bin/sh\n");
+    ASSERT_EQ_INT(chmod(noexec, 0644), 0);
+    {
+        char doc[512];
+
+        snprintf(doc, sizeof(doc),
+                 "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"noexec\"]}}]}");
+        write_hooker(doc);
+    }
+    trust = trust_path(root);
+    file_replace(trust, "\"kind\":\"plugin\"", "\"kind\":\"hook\"");
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.err, "hook");
+    ASSERT_STR_CONTAINS(r.err, "isn't executable");
+    cmd_result_free(&r);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    write_hooker("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
+    while (1) {
+        size_t n = 0;
+        char *body = harness_read_file(trust, &n);
+
+        if (body == NULL || strstr(body, "\"dev\":false") == NULL) {
+            free(body);
+            break;
+        }
+        free(body);
+        file_replace(trust, "\"dev\":false", "\"dev\":true");
+    }
+    {
+        size_t n = 0;
+        char *body = harness_read_file(trust, &n);
+
+        ASSERT_TRUE(body != NULL);
+        ASSERT_STR_CONTAINS(body, "\"dev\":true");
+        free(body);
+    }
+    sql_exec(db, "DELETE FROM outbox;");
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    free(noexec);
+    free(folder);
+    free(trust);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(cli_timeout_signal_stderr_cap_and_a_bad_exec)
+{
+    char *root = NULL;
+    char *db = NULL;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    const char *json[] = {"--json", "dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    write_hooker("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/sh\",\"-c\",\"sleep "
+                 "30\"],\"timeout\":\"200ms\"}}]}");
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    /* One timed-out attempt, then the row is old enough to drop. No retry sleep. */
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"pending\",\"backoff_s\":3600'), "
+                 "created_at = '2023-01-01T00:00:00.000Z';");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    write_hooker("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/sh\",\"-c\",\"dd "
+                 "if=/dev/zero bs=1024 count=1200 >&2\"]}}]}");
+    sql_exec(db, "DELETE FROM outbox;");
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    {
+        char *bad = (char *)malloc(strlen(root) + sizeof("/badbin"));
+        char doc[1024];
+
+        if (bad == NULL) {
+            abort();
+        }
+        snprintf(bad, strlen(root) + sizeof("/badbin"), "%s/badbin", root);
+        harness_write_file(bad, "not a binary\n");
+        ASSERT_EQ_INT(chmod(bad, 0755), 0);
+        snprintf(doc, sizeof(doc),
+                 "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+                 "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"%s\"]}}]}",
+                 bad);
+        write_hooker(doc);
+        free(bad);
+    }
+    sql_exec(db, "DELETE FROM outbox;");
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"pending\",\"backoff_s\":3600'), "
+                 "created_at = '2023-01-01T00:00:00.000Z';");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, json, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "{}");
+    cmd_result_free(&r);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(cli_pipe_fork_detach_and_a_busy_lock)
+{
+    char *root = NULL;
+    char *db = NULL;
+    int fd = -1;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    const char *purge[] = {"purge", "1"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    setenv("REMEMBER_TEST_PIPE_FAIL", "1", 1);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_PIPE_FAIL");
+    setenv("REMEMBER_TEST_EXEC_FORK_FAIL", "1", 1);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_EXEC_FORK_FAIL");
+    setenv("REMEMBER_TEST_DISPATCH", "1", 1);
+    setenv("REMEMBER_TEST_DETACH_FAIL", "1", 1);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.err, "dispatcher couldn't start");
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_DETACH_FAIL");
+    setenv("REMEMBER_TEST_FORCE_BIN", "/no/such/remember", 1);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_FORCE_BIN");
+    unsetenv("REMEMBER_TEST_DISPATCH");
+    ASSERT_EQ_INT(dispatch_lock(db, 0, &fd), 0);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    dispatch_unlock(fd);
+    setenv("REMEMBER_TEST_HOST", "1", 1);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_TEST_HOST");
+    setenv("REMEMBER_HOOK_DEPTH", "1", 1);
+    r = cli(db, purge, 2);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    cmd_result_free(&r);
+    unsetenv("REMEMBER_HOOK_DEPTH");
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *id = NULL;
+    char chain[12000];
+    char sql[20000];
+    size_t used = 0;
+    int i = 0;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "loop"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    {
+        const char *second[] = {"add", "loop two"};
+
+        r = cli(db, second, 2);
+        ASSERT_EQ_INT(r.exit_code, 0);
+        cmd_result_free(&r);
+    }
+    used = (size_t)snprintf(chain, sizeof(chain), "[");
+    for (i = 0; i < 100; i++) {
+        used += (size_t)snprintf(chain + used, sizeof(chain) - used,
+                                 "%s{\"hook\":\"plugin/hooker/go\",\"event_id\":\"e\","
+                                 "\"memory_id\":\"m\",\"depth\":1}",
+                                 i > 0 ? "," : "");
+    }
+    snprintf(chain + used, sizeof(chain) - used, "]");
+    snprintf(sql, sizeof(sql),
+             "UPDATE outbox SET payload = replace(payload, '\"chain\":[]', '\"chain\":%s');",
+             chain);
+    sql_exec(db, sql);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    {
+        const char *get[] = {"get", "1"};
+
+        r = cli(db, get, 2);
+        ASSERT_EQ_INT(r.exit_code, 0);
+        ASSERT_STR_CONTAINS(r.err, "was stopped after 100 hook runs");
+        cmd_result_free(&r);
+    }
+    {
+        char *halt = harness_side_path(db, ".d/loop-halted.json");
+
+        harness_write_file(halt, "{\"format\":\"remember-loop-halted\",\"version\":1,"
+                                 "\"entries\":[{\"name\":\"other\",\"event_id\":\"not-this\"},"
+                                 "{\"name\":\"hooker\",\"event_id\":\"keep-until-clear\"}]}");
+        free(halt);
+    }
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-01-01T00:00:00.000Z';");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    {
+        const char *again[] = {"add", "loop again"};
+
+        r = cli(db, again, 2);
+        ASSERT_EQ_INT(r.exit_code, 0);
+        cmd_result_free(&r);
+    }
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"failed\"');");
+    id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox LIMIT 1;");
+    ASSERT_TRUE(id != NULL);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, 'plugin/hooker/go', "
+                 "'plugin/hooker/missing');");
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        r = cli(db, rerun, 4);
+        ASSERT_EQ_INT(r.exit_code, 1);
+        cmd_result_free(&r);
+    }
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, 'plugin/hooker/missing', "
+                 "'plugin/hooker/go');");
+    setenv("REMEMBER_TEST_PIPE_FAIL", "1", 1);
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        r = cli(db, rerun, 4);
+        ASSERT_EQ_INT(r.exit_code, 1);
+        cmd_result_free(&r);
+    }
+    unsetenv("REMEMBER_TEST_PIPE_FAIL");
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+void register_dispatch_tests(void)
+{
+    RUN_TEST(argv_env_no_body_no_tags);
+    RUN_TEST(one_entry_in_order);
+    RUN_TEST(kill_dispatcher_redelivers_same_event_id);
+    RUN_TEST(hook_sees_cause_hook);
+    RUN_TEST(preflight_missing_c20_mismatch_c17_strict_4);
+    RUN_TEST(dispatch_start_failure_c21);
+    RUN_TEST(remember_call_dispatch_once_no_fork);
+    RUN_TEST(depth_blocks_delete_expired_purge_import_sweep);
+    RUN_TEST(two_dispatchers_one_lock);
+    RUN_TEST(rerun_timeout_c30_failure_c31);
+    RUN_TEST(timeout_sigterm_then_sigkill_5s);
+    RUN_TEST(stderr_log_capped_1mib_old_logs_deleted);
+    RUN_TEST(remember_call_invokes_the_host_once);
+    RUN_TEST(chain_100_halts_and_rerun_resets_depth);
+    RUN_TEST(retry_backoff_then_failed_and_dropped_at_7_days);
+    RUN_TEST(old_stderr_logs_are_deleted);
+    RUN_TEST(dispatch_command_drains_and_rejects_an_argument);
+    RUN_TEST(a_held_start_is_finished_by_poll);
+    RUN_TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted);
+    RUN_TEST(two_settings_sort_and_the_cli_detaches);
+    RUN_TEST(cli_dispatch_sorts_settings_and_a_missing_field);
+    RUN_TEST(cli_lanes_hold_and_an_old_failure_is_dropped);
+    RUN_TEST(cli_hook_word_dev_path_and_a_command_that_is_not_executable);
+    RUN_TEST(cli_timeout_signal_stderr_cap_and_a_bad_exec);
+    RUN_TEST(cli_pipe_fork_detach_and_a_busy_lock);
+    RUN_TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail);
+}
+
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)

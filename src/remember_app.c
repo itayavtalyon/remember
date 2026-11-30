@@ -7,8 +7,10 @@
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
+#include "dispatch.h"
 #include "events.h"
 #include "exit_codes.h"
+#include "normalize.h"
 #include "output.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
@@ -65,6 +67,7 @@ static void print_general_help(void)
         "  export      Write the brain to a JSON, Markdown, or CSV file\n"
         "  settings    Show or change a setting\n"
         "  plugin      Install, list, trust, and turn plugins and hooks on or off\n"
+        "  dispatch    Deliver queued plugin and hook events\n"
         "  help        Show this help (help <command> for a command)\n"
         "  version     Show version\n"
         "\n"
@@ -430,6 +433,7 @@ static void print_command_help(CliCommand topic)
         (void)fprintf(out, "  remember plugin trust NAME\n");
         (void)fprintf(out, "  remember plugin remove NAME [--delete-data]\n");
         (void)fprintf(out, "  remember plugin log NAME [--follow] [--since DURATION]\n");
+        (void)fprintf(out, "  remember plugin rerun NAME EVENT_ID\n");
         (void)fprintf(out, "\n");
     }
     (void)fprintf(out, "Global options: --db PATH, --json, --strict, "
@@ -615,7 +619,7 @@ static const AppCommandClass k_command_class[] = {
     [CLI_CMD_CONFLICT] = APP_CMD_WRITE,   [CLI_CMD_DEVICE] = APP_CMD_READ,
     [CLI_CMD_REPAIR] = APP_CMD_WRITE,     [CLI_CMD_BRAIN] = APP_CMD_WRITE,
     [CLI_CMD_EXPORT] = APP_CMD_READ,      [CLI_CMD_SETTINGS] = APP_CMD_READ,
-    [CLI_CMD_PLUGIN] = APP_CMD_WRITE,
+    [CLI_CMD_PLUGIN] = APP_CMD_WRITE,     [CLI_CMD_DISPATCH] = APP_CMD_WRITE,
 };
 
 /* settings: set, reset and import change settings; every other verb reads. */
@@ -964,6 +968,12 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
     if (s == NULL) {
         return rc;
     }
+    if (args->command != CLI_CMD_PLUGIN ||
+        (cli_subcommand(CLI_CMD_PLUGIN, args->rest_argc, args->rest_argv) != CLI_SUB_PLUGIN_LIST &&
+         cli_subcommand(CLI_CMD_PLUGIN, args->rest_argc, args->rest_argv) !=
+             CLI_SUB_PLUGIN_STATUS)) {
+        plugin_loop_halt_warn(store_path(s));
+    }
     rc = load_registry(&reg, &mans);
     if (rc == 0) {
         store_set_settings_registry(s, reg);
@@ -980,6 +990,10 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
         finish_events(s, &cev, fn_rc);
         if (!is_brain_sweep(args)) {
             sweep_after(s, &mans, &cev, fn_rc);
+        }
+        if (fn_rc == 0 && args->command != CLI_CMD_DISPATCH) {
+            /* A failed start prints plugin_dispatch_failed. Strict turns that into exit 4. */
+            (void)dispatch_after_write(s);
         }
         rc = fn_rc;
     }
@@ -1020,6 +1034,7 @@ static int sweep_listed_brain(const void *ctx, const char *path, size_t *marked)
              : STORE_ERR_INTERNAL;
     if (st == STORE_OK) {
         finish_events(s, &cev, 0);
+        (void)dispatch_after_write(s);
     } else {
         (void)diag_sweep_failed(path);
     }
@@ -1045,11 +1060,20 @@ static int run_sweep_all(const CliArgs *args)
     return rc;
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) allow-list check on every command
 static int run(const CliArgs *args)
 {
     if (args->error != CLI_ERR_OK) {
         print_parse_error(args);
         return REMEMBER_ERR;
+    }
+    if (hook_depth_blocks() &&
+        !cli_allowed_in_run(args->command, args->rest_argc, args->rest_argv)) {
+        char *label = cli_forbidden_label(args->command, args->rest_argc, args->rest_argv);
+        int rc = diag_plugin_run_forbidden(label != NULL ? label : "command");
+
+        free(label);
+        return rc < 0 ? REMEMBER_ERR : rc;
     }
 
     switch (args->command) {
@@ -1132,6 +1156,8 @@ static int run(const CliArgs *args)
             return REMEMBER_ERR;
         }
         return run_with_store(args, cmd_plugin);
+    case CLI_CMD_DISPATCH:
+        return run_with_store(args, cmd_dispatch);
     case CLI_CMD_NONE:
         /* Defensive: parse should set CLI_ERR_MISSING_COMMAND first. */
         err_msg(DIAG_USAGE, cli_error_message(CLI_ERR_MISSING_COMMAND));
@@ -1197,6 +1223,8 @@ static const char *reply_noun_verb(const CliArgs *args)
         return cmd_settings_reply(args->rest_argc, args->rest_argv);
     case CLI_CMD_PLUGIN:
         return cmd_plugin_reply(args->rest_argc, args->rest_argv);
+    case CLI_CMD_DISPATCH:
+        return "dispatch";
     case CLI_CMD_NONE:
     case CLI_CMD_HELP:
     case CLI_CMD_VERSION:
@@ -1371,5 +1399,7 @@ int remember_run(int argc, char *const *argv, FILE *out, FILE *err)
 
 int remember_main(int argc, char *const *argv)
 {
+    dispatch_set_cli(true);
+    dispatch_set_argv0(argc > 0 && argv != NULL ? argv[0] : NULL);
     return remember_run(argc, argv, stdout, stderr);
 }

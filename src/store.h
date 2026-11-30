@@ -1012,6 +1012,24 @@ StoreStatus store_export_snapshot(Store *s, StoreExportBins bins, const char *no
                                   StoreExportSnapshot *out);
 void store_export_snapshot_free(StoreExportSnapshot *snap);
 
+/* One outbox row, in rowid order (plan 35). The strings are heap copies.
+   recipients is the H-4.2 array; the dispatcher stores backoff on each item.
+   The table gains no column. */
+typedef struct {
+    long long rowid;
+    char *event_id;
+    char *type;
+    char *payload;
+    char *recipients;
+    char *created_at;
+} StoreOutboxRow;
+
+/* Every row, oldest rowid first. *out is heap (store_outbox_free). */
+StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n);
+void store_outbox_free(StoreOutboxRow *rows, size_t n);
+StoreStatus store_outbox_set_recipients(Store *s, const char *event_id, const char *recipients);
+StoreStatus store_outbox_delete(Store *s, const char *event_id);
+
 /*
  * Test-only fault injection (compiled when REMEMBER_TEST_HOOKS is defined).
  * fail_after: number of successful allocs/prepares before the next fails;
