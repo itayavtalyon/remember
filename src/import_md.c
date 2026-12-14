@@ -154,11 +154,11 @@ typedef struct {
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } FmLine;
 
-static LineStatus fm_line(Fields *f, const FmLine *ln, char **unknown)
+static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
 {
-    const char *s = ln->text;
-    size_t n = ln->len;
-    int line = ln->line;
+    const char *s = fml->text;
+    size_t n = fml->len;
+    int line = fml->line;
     const char *colon = memchr(s, ':', n);
     const MdName *name = NULL;
     JsonValue *value = NULL;
@@ -389,7 +389,9 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
         n++;
     }
     (void)closedir(d);
-    qsort((void *)names, n, sizeof(*names), cmp_names);
+    if (n > 1U) {
+        qsort((void *)names, n, sizeof(*names), cmp_names);
+    }
     *out = names;
     *nout = n;
     return 0;

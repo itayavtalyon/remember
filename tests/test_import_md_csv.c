@@ -14,6 +14,8 @@
 
 #include "test_alloc.h" /* last: it wraps malloc for the sweeps below */
 
+enum { PATH_BUF = 1100, WANT_BUF = 1200, ROWS_BUF = 2048, MSG_BUF = 256, DIR_MODE = 0700 };
+
 /*
  * Plan 23a: the CSV and Markdown readers and --from-db through the file merge
  * (suite import_formats, registered from test_import_formats.c).
@@ -44,12 +46,17 @@ static void write_bytes(const char *path, const char *text, size_t n)
     /* NOLINTNEXTLINE(android-cloexec-fopen) */
     FILE *f = fopen(path, "wb");
 
+    size_t put = 0;
+    int closed = -1;
+
     if (f == NULL) {
         ASSERT_TRUE(f != NULL);
         return;
     }
-    ASSERT_EQ_INT(fwrite(text, 1, n, f), n);
-    ASSERT_EQ_INT(fclose(f), 0);
+    put = fwrite(text, 1, n, f);
+    closed = fclose(f);
+    ASSERT_EQ_INT(put, n);
+    ASSERT_EQ_INT(closed, 0);
 }
 
 static char *given_brain(void)
@@ -315,8 +322,8 @@ TEST(import_csv_nul_byte_is_import_parse)
 static void then_csv_row_bad(const char *row, const char *message)
 {
     char *dst = given_brain();
-    char text[2048];
-    char want[256];
+    char text[ROWS_BUF];
+    char want[MSG_BUF];
     CmdResult r;
 
     (void)snprintf(text, sizeof text, CSV_HEAD "\r\n" ROW(Q(ID_B), "", Q("good"), "", "", "") "%s",
@@ -448,7 +455,8 @@ TEST(import_csv_leaves_the_destination_device_id_unchanged)
     ASSERT_TRUE(before != NULL && blen > 0U);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
     after = harness_read_file(side, &alen);
-    ASSERT_TRUE(after != NULL && alen == blen && memcmp(after, before, blen) == 0);
+    ASSERT_TRUE(before != NULL && after != NULL && alen == blen &&
+                memcmp(after, before, blen) == 0);
     cmd_result_free(&r);
     free(before);
     free(after);
@@ -467,6 +475,7 @@ TEST(import_csv_leaves_the_destination_device_id_unchanged)
         "000000000001") "\":3},\"deleted_at\":" deleted "}"
 #define POOL_ROW(value, deleted) SETTING_ROW("remember.search.candidate_pool", value, deleted)
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain, the suffix, the text
 static void write_beside(const char *dst, const char *suffix, const char *text)
 {
     char *path = harness_side_path(dst, suffix);
@@ -559,10 +568,10 @@ TEST(import_csv_settings_file_that_cannot_be_read_names_the_path)
 {
     char *dst = given_brain();
     char *settings = harness_side_path(dst, "-s.settings.json");
-    char want[1100];
+    char want[PATH_BUF];
     CmdResult r;
 
-    ASSERT_EQ_INT(mkdir(settings, 0700), 0); /* a folder where the file should be */
+    ASSERT_EQ_INT(mkdir(settings, DIR_MODE), 0); /* a folder where the file should be */
     r = import_one_csv(dst);
     (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": Invalid argument.", settings);
     ASSERT_EQ_INT(r.exit_code, 1);
@@ -625,7 +634,7 @@ static char *given_dir(const char *dst, const char *suffix)
 {
     char *dir = harness_side_path(dst, suffix);
 
-    ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+    ASSERT_EQ_INT(mkdir(dir, DIR_MODE), 0);
     return dir;
 }
 
@@ -633,17 +642,18 @@ static char *given_dir(const char *dst, const char *suffix)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the folder, the name, the text
 static void put(const char *dir, const char *rel, const char *text)
 {
-    char path[1100];
+    char path[PATH_BUF];
     char *slash = NULL;
 
     (void)snprintf(path, sizeof path, "%s/%s", dir, rel);
     slash = strrchr(path, '/');
     *slash = '\0';
-    (void)mkdir(path, 0700);
+    (void)mkdir(path, DIR_MODE);
     *slash = '/';
     write_bytes(path, text, strlen(text));
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain, then the folder
 static CmdResult import_md(const char *dst, const char *dir)
 {
     const char *args[] = {"--json", "import", "--from-md", dir};
@@ -761,7 +771,7 @@ static void then_md_bad(const char *text, int line, const char *message)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-bad");
-    char want[256];
+    char want[MSG_BUF];
     CmdResult r;
 
     put(dir, "memories/good.md", MD_A);
@@ -888,7 +898,7 @@ TEST(import_md_unknown_front_matter_field_warns_once_and_still_imports)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-unk");
-    char want[1200];
+    char want[WANT_BUF];
     CmdResult r;
 
     put(dir, "a.md", "---\nid: \"" ID_A "\"\nsource: \"x\"\nother: 1\n---\nAlpha\n");
@@ -977,7 +987,7 @@ TEST(import_md_settings_json_that_cannot_be_read_names_the_path)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-setdir");
-    char want[1100];
+    char want[PATH_BUF];
     CmdResult r;
 
     put(dir, "settings.json/x", "a folder where the file should be");
@@ -998,7 +1008,7 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
     char *dst = given_brain();
     char *file = harness_side_path(dst, "-file");
     char *gone = harness_side_path(dst, "-gone");
-    char want[1100];
+    char want[PATH_BUF];
     CmdResult r;
 
     write_bytes(file, "x", 1);
@@ -1020,12 +1030,12 @@ TEST(import_md_reads_only_plain_files_named_md)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-plain");
-    char path[1100];
+    char path[PATH_BUF];
     CmdResult r;
 
     put(dir, "a.md", MD_A);
     (void)snprintf(path, sizeof path, "%s/folder.md", dir);
-    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    ASSERT_EQ_INT(mkdir(path, DIR_MODE), 0);
     (void)snprintf(path, sizeof path, "%s/fifo.md", dir);
     ASSERT_EQ_INT(mkfifo(path, 0600), 0);
     (void)snprintf(path, sizeof path, "%s/link.md", dir);
@@ -1044,12 +1054,16 @@ TEST(import_md_nul_byte_in_any_file_is_import_parse)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-nul");
-    char path[1100];
+    char path[PATH_BUF];
     CmdResult r;
 
     put(dir, "a.md", MD_A);
     (void)snprintf(path, sizeof path, "%s/b.md", dir);
-    write_bytes(path, "---\nid: null\n---\nx\0y\n", 20);
+    {
+        static const char nul_file[] = "---\nid: null\n---\nx\0y\n";
+
+        write_bytes(path, nul_file, sizeof nul_file - 1U);
+    }
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
@@ -1063,7 +1077,7 @@ TEST(import_md_origin_is_the_folder_name)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-origin");
-    char slashed[1100];
+    char slashed[PATH_BUF];
     CmdResult r;
 
     put(dir, "memories/a.md", MD_A);
@@ -1167,8 +1181,8 @@ TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-noopen");
-    char sub[1100];
-    char want[1200];
+    char sub[PATH_BUF];
+    char want[WANT_BUF];
     CmdResult r;
 
     if (geteuid() == 0U) {
@@ -1185,7 +1199,7 @@ TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path)
     ASSERT_STR_CONTAINS(r.out, "Permission denied.");
     cmd_result_free(&r);
     then_empty_brain(dst);
-    ASSERT_EQ_INT(chmod(sub, 0700), 0);
+    ASSERT_EQ_INT(chmod(sub, DIR_MODE), 0);
     drop_dir(dir);
     free(dst);
 }
@@ -1194,7 +1208,7 @@ TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-noread");
-    char file[1100];
+    char file[PATH_BUF];
     CmdResult r;
 
     if (geteuid() == 0U) {

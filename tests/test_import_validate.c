@@ -14,10 +14,15 @@
 
 static char *dup_text(const char *text)
 {
-    char *out = (char *)malloc(strlen(text) + 1U);
+    size_t n = strlen(text) + 1U;
+    char *out = (char *)malloc(n);
 
-    ASSERT_TRUE(out != NULL);
-    return strcpy(out, text);
+    if (out == NULL) {
+        ASSERT_TRUE(out != NULL);
+        return NULL;
+    }
+    memcpy(out, text, n);
+    return out;
 }
 
 static void free_memory(ImportMemory *m)
