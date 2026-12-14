@@ -484,7 +484,7 @@ int dispatch_execute(DispatchJob *job)
     int in_fd = -1;
     const char *in_at = NULL;
     size_t in_left = 0;
-    void (*saved_pipe)(int) = SIG_DFL;
+    void (*saved_pipe)(int) = NULL;
 
     if (job == NULL || job->argv == NULL || job->argv[0] == NULL) {
         return -1;
