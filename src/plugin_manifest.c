@@ -218,10 +218,17 @@ static char *vfmt_alloc(const char *fmt, va_list args)
        first; LLVM 22 and aarch64 report nothing. */
     /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
     n = vsnprintf(NULL, 0, fmt, args);
+    if (n < 0) {
+        va_end(again);
+        return NULL;
+    }
     out = (char *)malloc((size_t)n + 1U);
     if (out != NULL) {
         /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
-        (void)vsnprintf(out, (size_t)n + 1U, fmt, again);
+        if (vsnprintf(out, (size_t)n + 1U, fmt, again) != n) {
+            free(out);
+            out = NULL;
+        }
     }
     va_end(again);
     return out;
