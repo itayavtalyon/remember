@@ -229,6 +229,13 @@ target_compile_definitions(sqlite3 PUBLIC
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
     target_compile_definitions(sqlite3 PUBLIC SQLITE_ENABLE_API_ARMOR)
 endif()
+# glibc hides O_NOFOLLOW under pure -std=c11. sqlite3.c then defines it as 0 and
+# ORs that into every unix open, so a Linux brain path follows a final symlink.
+# _POSIX_C_SOURCE makes the real flag visible. Do not define SQLITE_OPEN_NOFOLLOW:
+# that flag also refuses a symlink in an earlier path component (/tmp, /var).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(sqlite3 PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
 target_compile_options(sqlite3 PRIVATE -w)
 # FTS5 BM25 calls log(3); on Linux that lives in libm (not linked by default).
 # PUBLIC so every executable that links sqlite3 also gets -lm.

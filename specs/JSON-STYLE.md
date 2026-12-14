@@ -81,7 +81,7 @@ Each rule states the rule, says why, and gives a correct example (✓) and a wro
 ### 1.2a CLI locators (S-13, #576)
 
 - A memory is found by the positional or by `--key KEY`. The positional accepts a canonical lowercase UUID v7, matched as `id`, or a digit string, matched as `local_id`. The digit string is the integer, so leading zeros are the number, and a value below 1 fails. Any other positional fails with `invalid_argument`. The message is `"<value>" isn't a memory id.` The fix is `Use a number from 'remember list', a UUID, or --key KEY.` The plain line joins them (JE-3.4, K-1 2026-10-25, [JSON-ENVELOPE.md](JSON-ENVELOPE.md)).
-- No memory-locator `--id`, `--local-id`, or `--sync-id` exists. `conflict accept --id` is the conflict-row id. This binary does not read `REMEMBER_SYNC_ID` or `REMEMBER_ID`, and it writes no `sync_id` field (JE-3.8).
+- No memory-locator `--id`, `--local-id`, or `--sync-id` exists. `conflict accept --id` is the conflict-row id. This binary does not read `REMEMBER_SYNC_ID`, and it writes no `sync_id` field (JE-3.8). `REMEMBER_ID` is the hook environment variable ([EVENTS.md](EVENTS.md)), not a memory locator.
 - HTTP and MCP use `id` (`GET /v1/memories/{id}`, `remember_get {"id":"…"}`).
 
 ### 1.3 Timestamps and dates
