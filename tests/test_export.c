@@ -1352,6 +1352,51 @@ TEST(export_csv_manifest_names)
     given_free(&g);
 }
 
+/* A brain with no links has no link array: each memory's links cell is still
+   the empty JSON array (UBSan: no NULL + 0 in the own-links lookup). */
+TEST(export_csv_of_a_brain_with_no_links_writes_empty_links_cells)
+{
+    char *db = make_temp_db_path();
+    char *dir = dir_of_path(db);
+    const char *args[] = {"export", "--format", "csv", "--out", "unset"};
+    char out[TEXT_BUF];
+    char *text = NULL;
+    CmdResult r;
+
+    (void)snprintf(out, sizeof out, "%s/brain.csv", dir);
+    args[4] = out;
+    add_plain(db, "no links here");
+    r = export_run(db, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    text = read_in(dir, "brain.csv");
+    ASSERT_STR_CONTAINS(text, "}\",\"[]\"\r\n");
+    free(text);
+    free(dir);
+    free(db);
+}
+
+/* The same brain as Markdown exports too: exit 0, nothing on stderr. */
+TEST(export_md_of_a_brain_with_no_links_succeeds)
+{
+    char *db = make_temp_db_path();
+    char *dir = dir_of_path(db);
+    const char *args[] = {"export", "--format", "md", "--out", "unset"};
+    char out[TEXT_BUF];
+    CmdResult r;
+
+    (void)snprintf(out, sizeof out, "%s/brain-md", dir);
+    args[4] = out;
+    add_plain(db, "no links here");
+    r = export_run(db, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    free(dir);
+    free(db);
+}
+
 /* E6.6: an existing manifest without --force writes neither file; with
    --force both are replaced. A folder at the manifest path fails even then. */
 TEST(export_csv_existing_manifest)
@@ -1757,6 +1802,8 @@ void register_export_tests(void)
     RUN_TEST(export_csv_every_bin);
     RUN_TEST(export_csv_escapes_formula_cells);
     RUN_TEST(export_csv_manifest_names);
+    RUN_TEST(export_csv_of_a_brain_with_no_links_writes_empty_links_cells);
+    RUN_TEST(export_md_of_a_brain_with_no_links_succeeds);
     RUN_TEST(export_csv_existing_manifest);
     RUN_TEST(export_help);
     RUN_TEST(export_md_missing_folder);

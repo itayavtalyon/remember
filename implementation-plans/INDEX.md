@@ -35,27 +35,27 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 16. Plan: [Actionable errors](16-actionable-errors.md). Done when: `--json-errors`; code catalog; SQLite cause split + fix text + `detail`; warnings; `--busy-timeout`; `--no-create`; `repair search-index`; test VFS shim (006 §3) ✅.
 - 17. Plan: [List dates + stale guard](17-list-dates-stale-guard.md). Done when: `list --sort/--since/--until`; search date filters; `update --if-version-vector` → `stale` (006 §4, §7) ✅.
 - 17a. Plan: [Plain notices + duplicate VV keys](17a-plain-line-and-duplicate-vv.md). Done when: One plain notice stays one line; a repeated device key is a malformed version vector. After 17, before 18 ✅.
-- 18. Plan: [Union search](18-union-search.md). Done when: Prefix ∪ raw FTS; never fails on input; `keys`/`tags` facets with tiers; utf8proc vendored (006 §2, §9). Itay finishes this plan and merges it. Do not tick it here.
+- 18. Plan: [Union search](18-union-search.md). Done when: Prefix ∪ raw FTS; never fails on input; `keys`/`tags` facets with tiers; utf8proc vendored (006 §2, §9) ✅.
 - 18b. Plan: [Branch-coverage gate](18b-branch-coverage-gate.md). Done when: `check-coverage.sh` fails on any untaken branch side in `search_terms.c`, `unicode.c`, `normalize.c`, `output.c`; no excuses. Runs on `plan18-union-search` between plan 18 stages 2 and 3 ✅.
 - 18c. Plan: [Import control bytes](18c-import-control-bytes.md). Done when: `import --from-db` skips and counts (`rejected`) rows whose key or tag is not canonical; human output masks C0/DEL in every stored string it prints. On `fix/import-control-bytes` (off plan 18b) ✅.
 - 19. Plan: [Schema v6](19-schema-v6.md). Done when: One v5→v6 migration for 007 §10, 008 §8, and 010 §17. Copy approved 2026-10-25 (C-01 `schema_too_new`). ✅.
-- 20. Plan: [Settings](20-settings.md). Done when: Registry, user.db, resolution, commands, credential helper, settings export/import. Copy approved 2026-10-25. After plan 19. Command JSON after plan 21. The `unknown_key` and `bad_field` import-skip lines are written (copy item C-43), and every warning has a `fix` (E3 B).
+- 20. Plan: [Settings](20-settings.md). Done when: Registry, user.db, resolution, commands, credential helper, settings export/import. Copy approved 2026-10-25. After plan 19. Command JSON after plan 21. The `unknown_key` and `bad_field` import-skip lines are written (copy item C-43), and every warning has a `fix` (E3 B) ✅.
 - 21. Plan: [JSON envelope](21-json-envelope.md). Done when: `remember-message` 1, locators, actors, `--trash` means Trash. Copy approved 2026-10-25. After plan 19. Does not implement `brains.json`. The hook-depth `--as`/`--actor` line is a C-42-style draft. ✅.
-- 22. Plan: [Export](22-export.md). Done when: JSON, Markdown, CSV memory export. READY. D-04 is answered (2026-10-25).
-- 23. Plan: [Import formats](23-import-formats.md). Done when: JSON and `--from-db` v4–v6. Markdown and CSV moved to 23a (2026-11-12). Copy approved 2026-10-25. D-04 is answered (2026-10-25). No old-name reader. No add-wins.
+- 22. Plan: [Export](22-export.md). Done when: JSON, Markdown, CSV memory export. D-04 is answered (2026-10-25) ✅.
+- 23. Plan: [Import formats](23-import-formats.md). Done when: JSON and `--from-db` v4–v6. Markdown and CSV moved to 23a (2026-11-12). Copy approved 2026-10-25. D-04 is answered (2026-10-25). No old-name reader. No add-wins ✅.
 - 23a. Plan: [Import Markdown and CSV](23a-import-md-csv.md). Done when: `--from-md`, `--from-csv`, and `--from-db` memories through the file merge. Split from 23 (2026-11-12).
 - 24. Plan: [Plugin protocol](24-plugin-protocol.md). Done when: Docs CI, schema extraction, fixtures. READY. Spec revision 6 is already in the repo. ✅.
-- 25. Plan: [Plugin manifest](25-plugin-manifest.md). Done when: `plugin.json` parses to the protocol schema. Needs 23, 24. Copy: R25-1 and R25-2 (approved 2026-11-14, `decision:2026-11-14-copy-r25-2-manifest-approved`).
-- 26. Plan: [Brain list](26-brain-list.md). Done when: `brains.json`, `brain list`, `brain prune`. Needs 19, 25 (cut from the same branch).
-- 27. Plan: [Default brain path](27-default-db.md). Done when: `~/.remember/default-db`. Needs 19.
-- 27a. Plan: [Outbox delivery](27a-outbox-delivery.md). Done when: Recipient state machine, backoff retry (X3 A), and a pre-flight failure that is `failed` at once (E1 A). Needs 24.
-- 27b. Plan: [Older CLI read-only](27b-older-cli-read-only.md). Done when: `schema_too_new` read-only with a warning, writes exit 75. Needs 19, 21. Copy: R27b-1 (no command in the upgrade line, SW1 A), R27b-2 and R27b-3 (approved 2026-11-14, `decision:2026-11-14-copy-r27b-2-r27b-3-approved`).
-- 28. Plan: [Release 0.3.0](28-release-0.3.0.md). Done when: Version, What's New, Codex skill. Needs 22, 23, 25, 26, 27, 27a, 27b.
+- 25. Plan: [Plugin manifest](25-plugin-manifest.md). Done when: `plugin.json` parses to the protocol schema. Needs 23, 24. Copy: R25-1 and R25-2 (approved 2026-11-14, `decision:2026-11-14-copy-r25-2-manifest-approved`) ✅.
+- 26. Plan: [Brain list](26-brain-list.md). Done when: `brains.json`, `brain list`, `brain prune`. Needs 19, 25 (cut from the same branch) ✅.
+- 27. Plan: [Default brain path](27-default-db.md). Done when: `~/.remember/default-db`. Needs 19 ✅.
+- 27a. Plan: [Outbox delivery](27a-outbox-delivery.md). Done when: Recipient state machine, backoff retry (X3 A), and a pre-flight failure that is `failed` at once (E1 A). Needs 24 ✅.
+- 27b. Plan: [Older CLI read-only](27b-older-cli-read-only.md). Done when: `schema_too_new` read-only with a warning, writes exit 75. Needs 19, 21. Copy: R27b-1 (no command in the upgrade line, SW1 A), R27b-2 and R27b-3 (approved 2026-11-14, `decision:2026-11-14-copy-r27b-2-r27b-3-approved`) ✅.
+- 28. Plan: [Release 0.3.0](28-release-0.3.0.md). Done when: Version, What's New, Codex skill. Needs 22, 23, 25, 26, 27, 27a, 27b ✅.
 - 29. Plan: [Handle API](29-handle-api.md). Done when: `remember_open`/`remember_call`/`remember_close`, RememberEnv, no HOME in the engine. Needs 20, 21. X1 and its gaps are answered; the shape record `decision:2026-11-11-handle-api-shape` waits for Itay's approval.
-- 30. Plan: [Plugin settings keys](30-plugin-settings-keys.md). Done when: Boolean type, generated `plugin.<name>.*` keys. Needs 25.
-- 31. Plan: [Events and outbox insert](31-events-and-outbox-insert.md). Done when: Five write events, the write-time filter, the outbox row. Needs 25, 27a, 30.
-- 32. Plan: [Expiry sweep](32-expiry-sweep.md). Done when: `expired_at`, `brain sweep`, `purge`, `delete --expired`. Needs 26, 31.
-- 33. Plan: [Plugin trust](33-plugin-trust.md). Done when: `trust.json`, confirm, hash check. Needs 25.
+- 30. Plan: [Plugin settings keys](30-plugin-settings-keys.md). Done when: Boolean type, generated `plugin.<name>.*` keys. Needs 25 ✅.
+- 31. Plan: [Events and outbox insert](31-events-and-outbox-insert.md). Done when: Five write events, the write-time filter, the outbox row. Needs 25, 27a, 30 ✅.
+- 32. Plan: [Expiry sweep](32-expiry-sweep.md). Done when: `expired_at`, `brain sweep`, `purge`, `delete --expired`. Needs 26, 31 ✅.
+- 33. Plan: [Plugin trust](33-plugin-trust.md). Done when: `trust.json`, confirm, hash check. Needs 25 ✅.
 - 34. Plan: [Plugin commands](34-plugin-commands.md). Done when: `plugin hook`, `plugin add/list/show/enable/disable/trust/remove/log/status`. Needs 30, 33.
 - 35. Plan: [Dispatcher](35-dispatcher.md). Done when: Pre-flight, detached dispatch, once-runs, allow list, kill switch, rerun. Needs 27a, 29, 31, 32, 33.
 - 36. Plan: [Persistent processes](36-persistent-processes.md). Done when: Sockets, ping, strikes, crash loop, `index.json`, backfill. Needs 35. Not blocked: X1 answered.
@@ -69,8 +69,7 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 44. Plan: [Sync pages](44-sync-pages.md). Done when: `sync.pull`, `sync.peers`, cursors, snapshots, retention. Needs 29, 43. Waits for approval of `decision:2026-11-12-sync-api-interface-message`.
 - 45. Plan: [Sync apply](45-sync-apply.md). Done when: page apply, merge, conflicts, pending links, delivery state. Needs 29, 31, 43, 44. Waits for the same approval.
 
-**Design 006 plans 15–18:** do them in order. Plan 18 is not done. Plans 18b
-and 18c land with the plan 18 merge. Do not tick plan 18.
+**Design 006 plans 15–18** shipped in 0.3.0, including 18b and 18c with plan 18.
 
 **Plans 19–24** keep the staged files they already have. Plan 20 stages 1–4 run
 after plan 19 and before plan 21. Plan 20's JSON command stages run after plan
