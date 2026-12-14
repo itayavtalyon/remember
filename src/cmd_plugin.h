@@ -35,4 +35,16 @@ void plugin_log_set_follow_rounds(int rounds);
    ms is the poll budget. */
 int plugin_log_stdin_wait(int ms);
 
+/* The host env the command is using, or NULL. */
+const RememberEnv *cmd_plugin_host(void);
+
+/* Plan 35 writes the halt file plan 34 reads. 0, or -1. */
+int plugin_loop_halt_add(const char *brain, const char *name, const char *event_id);
+int plugin_loop_halt_clear_name(const char *brain, const char *name);
+int plugin_loop_halt_clear_event(const char *brain, const char *event_id);
+void plugin_loop_halt_warn(const char *brain);
+
+/* disabled_reason untrusted in <brain>.d/plugins/<name>/index.json (H-9.5). */
+int plugin_index_set_untrusted(const char *brain, const char *name);
+
 #endif /* REMEMBER_CMD_PLUGIN_H */

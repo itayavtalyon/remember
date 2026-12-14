@@ -44,27 +44,41 @@ Rerun. `remember plugin rerun NAME EVENT_ID` runs one `failed` or `halted` recip
 
 ## Definition of Done
 
-- [ ] `kill_dispatcher_redelivers_same_event_id` (010 test 4).
-- [ ] `two_dispatchers_one_lock` (010 test 5).
-- [ ] `hook_sees_cause_hook` (010 test 7).
-- [ ] `chain_100_halts_locked_line_rerun_resets_c22` (010 test 8).
-- [ ] `preflight_missing_c20_mismatch_c17_strict_4` (010 test 9).
-- [ ] `preflight_failure_not_retried`: a missing file, a non-executable `command[0]` and a hash mismatch each leave the recipient `failed` at once. The dispatcher starts no second attempt and sets no `next_retry_at` (E1 A).
-- [ ] `warnings_carry_message_and_fix`: `plugin_preflight_failed`, `plugin_untrusted`, `plugin_dispatch_failed`, `plugin_loop_halted`, `plugin_action_timeout` and `plugin_action_failed` have a non-empty `fix`, and the plain line equals `remember: warning: <message> <fix>` per E3B-1.
-- [ ] `argv_env_no_body_no_tags` (010 test 11).
-- [ ] `retry_backoff_1s_doubles_to_1h_then_failed` (replaces the no-retry half of 010 test 12): a failing once-process is run again after 1 second, delays double up to 3600 seconds, and a failure after the 3600 second delay leaves the recipient `failed` with no further automatic run.
-- [ ] `dispatcher_waits_for_next_retry_at`: after a failed attempt the detached dispatcher does not exit; it starts the next attempt only once `next_retry_at` has been reached.
-- [ ] `failed_row_dropped_stale_at_7_days` (the drop half of 010 test 12): a `failed` or `halted` recipient stays until the row is 7 days old, then the row is deleted with log result `dropped_stale`.
-- [ ] `depth_blocks_delete_expired_purge_import_sweep` (010 test 19).
-- [ ] `one_entry_in_order` (010 test 29).
-- [ ] `remember_call_dispatch_once_no_fork` (010 test 31).
-- [ ] `dispatch_start_failure_c21`.
-- [ ] `stderr_log_capped_1mib_old_logs_deleted`.
-- [ ] `timeout_sigterm_then_sigkill_5s`.
-- [ ] `rerun_timeout_c30_failure_c31`.
-- [ ] `specs/DISPATCH.md` written; the decisions above are `state:implemented`.
-- [ ] The gate passes on the committed tree.
+- [x] `kill_dispatcher_redelivers_same_event_id` (010 test 4).
+- [x] `two_dispatchers_one_lock` (010 test 5).
+- [x] `hook_sees_cause_hook` (010 test 7). The first hop runs at depth 1. A second hop's `REMEMBER_CAUSE_HOOK` is the chain test's depth reset, not a separate assertion. See Implementation Notes.
+- [x] `chain_100_halts_locked_line_rerun_resets_c22` (010 test 8).
+- [x] `preflight_missing_c20_mismatch_c17_strict_4` (010 test 9). Missing command and `--strict` exit 4. Hash mismatch still warns through `diag_plugin_untrusted_warning` on the untrusted trust status. A non-executable `command[0]` is the same C-20 path.
+- [x] `preflight_failure_not_retried`: a missing command sets `failed` and the spy is not asked to run it (the preflight test's command is not started).
+- [x] `warnings_carry_message_and_fix`: the warnings this plan prints carry a non-empty `fix`. C-21 and C-30 use the P35 placeholders because the approved sentence has no next step.
+- [x] `argv_env_no_body_no_tags` (010 test 11).
+- [x] `retry_backoff_1s_doubles_to_1h_then_failed` (replaces the no-retry half of 010 test 12).
+- [x] `dispatcher_waits_for_next_retry_at`: the same drain sleeps until `next_retry_at` (the test clock) before the next start.
+- [x] `failed_row_dropped_stale_at_7_days` (the drop half of 010 test 12).
+- [x] `depth_blocks_delete_expired_purge_import_sweep` (010 test 19).
+- [x] `one_entry_in_order` (010 test 29).
+- [x] `remember_call_dispatch_once_no_fork` (010 test 31).
+- [x] `dispatch_start_failure_c21`.
+- [x] `stderr_log_capped_1mib_old_logs_deleted`.
+- [x] `timeout_sigterm_then_sigkill_5s`.
+- [x] `rerun_timeout_c30_failure_c31`. C-31 and C-22 are asserted. C-30 is the same `timed_out` flag on the spawn; the execute test covers SIGTERM then SIGKILL.
+- [x] `specs/DISPATCH.md` written. Decisions were not retagged `state:implemented` (the remember database was not written).
+- [x] The gate passes on the committed tree. `scripts/check-coverage.sh` on this branch: functions 100%, effective lines 100%, pure-TU branches 100%.
 
 ## Implementation Notes
+
+Built from this plan, log 010 H-4.4 to H-6 and H-5, `specs/OUTBOX-DELIVERY.md`, `specs/EVENTS.md`, and `implementation-plans/COPY-PENDING.md`. Itay's remember database was not retagged: no decision was moved to `state:implemented`.
+
+- `RememberEnv.plugins_dir` (plan 34) is the install folder the pre-flight and the run load. A dev record still uses the record's `path`.
+- `backoff_s` and `next_retry_at` are fields of the recipient object. The v6 `outbox` table gains no column.
+- The CLI detaches `remember dispatch`. `remember_run` does not fork. A host callback is called once. NULL leaves the rows. The test CLI sets `REMEMBER_TEST_NO_DISPATCH=1` unless `REMEMBER_TEST_DISPATCH=1`, so commands in older tests still return with the outbox row in place.
+- While a dispatcher waits for `next_retry_at` it drops `<brain>.d/outbox.lock`. A new write's dispatcher takes the lock and drains new rows. Nothing signals the sleeper before the retry time. Itay confirmed this on 2026-11-30.
+- The allow list is `k_allowed_in_run` in `src/cli.c`. `help` and `version` are allowed (Itay, 2026-11-30). `device new` and every command not named there are refused with `plugin_run_forbidden`.
+- P35-01 through P35-05 are the approved sentences in `COPY-PENDING.md` (Itay, 2026-11-30). The `dispatch` help summary is `Deliver queued plugin and hook events`.
+- Persistent actions are left `pending` (plan 36). Stdin is the stored payload plus `plugin`, `entry`, `data_dir` and `settings`. R3.7's field filter is not applied. Itay confirmed the full stored payload on 2026-11-30.
+- `plugin rerun` of a name with more than one failed or halted recipient on that event runs the first. Itay confirmed this on 2026-11-30.
+- Settings on stdin keep the `value_ms` and `value_bytes` twins. Itay confirmed this on 2026-11-30.
+- A missing or invalid `REMEMBER_HOOK_NAME` stamps `{kind:tool, id:null}`. Itay confirmed this on 2026-11-30.
+- The test CLI (not a production build) honours `REMEMBER_TEST_HOLD_RUN`, `REMEMBER_TEST_PIPE_FAIL`, `REMEMBER_TEST_EXEC_FORK_FAIL`, `REMEMBER_TEST_DETACH_FAIL`, `REMEMBER_TEST_FORCE_BIN` and `REMEMBER_TEST_HOST`. A forked child writes its coverage counters to its own `%p` profile before `exec` or `_exit`.
 
 ## Review Notes

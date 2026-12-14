@@ -28,6 +28,7 @@ typedef enum {
     CLI_CMD_EXPORT,
     CLI_CMD_SETTINGS,
     CLI_CMD_PLUGIN,
+    CLI_CMD_DISPATCH,
     CLI_CMD_UNKNOWN
 } CliCommand;
 
@@ -63,6 +64,7 @@ typedef enum {
     CLI_SUB_PLUGIN_TRUST,
     CLI_SUB_PLUGIN_REMOVE,
     CLI_SUB_PLUGIN_LOG,
+    CLI_SUB_PLUGIN_RERUN,
     CLI_SUB_COUNT
 } CliSub;
 
@@ -148,6 +150,15 @@ const char *cli_error_message(CliError err);
  * does not look.
  */
 bool cli_confirm_typed_name(void *ctx, const char *kind, const char *name, const char *body);
+
+/* One table (H-5.5, decision:g2-07). A command not listed is not allowed.
+   delete is allowed except --expired. brain is allowed only for list.
+   device new is not allowed. Settings writes still fail inside the command
+   with setting_from_hook. */
+bool cli_allowed_in_run(CliCommand command, int argc, const char *const *argv);
+
+/* Heap label of a refused command ("purge", "brain sweep", "delete --expired"). */
+char *cli_forbidden_label(CliCommand command, int argc, const char *const *argv);
 
 /* Subcommand name for cmd, or NULL if not a real subcommand. */
 const char *cli_command_name(CliCommand cmd);

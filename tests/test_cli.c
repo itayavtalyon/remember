@@ -432,14 +432,14 @@ TEST(cli_verbs_rights_must_match_the_engine)
     char *brain = given_row_edit("brain list", "| none | none |", "| none | read |");
     char *set = given_row_edit("settings set", "| read-write |", "| read |");
     char *bad = given_row_edit("version", "| none | none |", "| none | write |");
-    char *planned = given_row_edit("dispatch", "| read-write |", "| write |");
+    char *planned = given_row_edit("daemon", "| read-write |", "| write |");
 
     assert_mismatch(get, 1, "rights differ from the engine: `remember get`\n");
     assert_mismatch(purge, 1, "rights differ from the engine: `remember purge`\n");
     assert_mismatch(brain, 1, "rights differ from the engine: `remember brain list`\n");
     assert_mismatch(set, 1, "rights differ from the engine: `remember settings set`\n");
     assert_mismatch(bad, 2, "rights is not none, read or read-write: `remember version`\n");
-    assert_mismatch(planned, 1, "rights is not none, read or read-write: `remember dispatch`\n");
+    assert_mismatch(planned, 1, "rights is not none, read or read-write: `remember daemon`\n");
     free(get);
     free(purge);
     free(brain);
