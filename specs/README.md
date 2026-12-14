@@ -23,6 +23,7 @@ A spec describes what `remember` does today. It is normative.
 | [DEFAULT-DB.md](DEFAULT-DB.md) | `subject:data`, `subject:ui-overhaul` | Brain path order and the `~/.remember/default-db` file |
 | [BRAIN-LIST.md](BRAIN-LIST.md) | `subject:library`, `subject:data` | `brains.json`: what a read-write open records, copy and move, `brain list`, `brain prune` |
 | [RELEASE-0.3.0.md](RELEASE-0.3.0.md) | `subject:release` | What 0.3.0 contains: one line per plan, its spec, and what ships later |
+| [IMPORT-MD-CSV.md](IMPORT-MD-CSV.md) | `subject:import`, `subject:export` | `import --from-md` and `--from-csv`: the CSV and Markdown readers, the settings file beside each, bad-record lines, and `--from-db` through the file merge |
 | [SETTINGS.md](SETTINGS.md) | `subject:settings` | Settings registry, layers, user.db, history, sync token, `remember settings` commands, export and import |
 
 ## Not written yet
