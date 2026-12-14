@@ -1576,9 +1576,9 @@ static char *hook_text(const HookSpec *spec)
         free(text);
         return NULL;
     }
+    /* origins is never empty (parse_hook defaults it to local), so tags always follows a comma. */
     if (write_string_list(fp, "origins", spec->origins, spec->norigins, &first) != 0 ||
-        (spec->nany + spec->nall > 0U &&
-         (first ? false : fputc(',', fp) == EOF || fputs("\"tags\":{", fp) < 0))) {
+        (spec->nany + spec->nall > 0U && fputs(",\"tags\":{", fp) < 0)) {
         (void)fclose(fp);
         free(text);
         return NULL;
@@ -1684,8 +1684,6 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
         free(dest);
         return rc;
     }
-    /* text was the source; read_manifest_file replaces *bytes. The first text was freed
-       inside read only when it reuses the name. Free the parse bytes below. */
     if (report_manifest(man) != 0) {
         plugin_manifest_free(man);
         slot_rollback(&slot);
