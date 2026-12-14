@@ -1755,6 +1755,62 @@ TEST(a_timeout_past_int_max_is_the_longest_wait_not_a_wrapped_one)
     free(db);
 }
 
+TEST(a_refused_start_in_a_row_a_week_old_drops_the_row)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *left = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-01-01T00:00:00.000Z', recipients = "
+                 "'[{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\",\"backoff_s\":1,"
+                 "\"next_retry_at\":\"2000-01-01T00:00:00.000Z\"}]';");
+    given_hooker_changed_since_trust();
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    left = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(left, "0");
+    free(left);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(the_dispatcher_leaves_a_persistent_action_pending)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *state = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    harness_install_hooker("{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"process\":"
+                           "\"persistent\",\"command\":[\"/bin/echo\"]}}");
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    state = harness_sqlite_query_line(db, "SELECT json_extract(recipients, '$[0].state') FROM "
+                                          "outbox;");
+    ASSERT_STREQ(state, "pending");
+    free(state);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -1789,6 +1845,8 @@ void register_dispatch_tests(void)
     RUN_TEST(rerun_does_not_start_a_plugin_changed_since_trust);
     RUN_TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory);
     RUN_TEST(a_timeout_past_int_max_is_the_longest_wait_not_a_wrapped_one);
+    RUN_TEST(a_refused_start_in_a_row_a_week_old_drops_the_row);
+    RUN_TEST(the_dispatcher_leaves_a_persistent_action_pending);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
