@@ -1246,6 +1246,56 @@ TEST(cli_dispatch_sorts_settings_and_a_missing_field)
     free(db);
 }
 
+/* The payload is padded past the pipe buffer, so the CLI binary must feed the rest of stdin inside
+   its timed loop while the hook reads. */
+TEST(cli_a_hook_reads_every_byte_of_a_big_stdin)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char doc[1024];
+    char *size_path = NULL;
+    char *size = NULL;
+    size_t len = 0;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "body"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    size_path = (char *)malloc(strlen(root) + sizeof("/in.size"));
+    if (size_path == NULL) {
+        abort();
+    }
+    snprintf(size_path, strlen(root) + sizeof("/in.size"), "%s/in.size", root);
+    snprintf(doc, sizeof(doc),
+             "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+             "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+             "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/sh\",\"-c\","
+             "\"wc -c > %s\"]}}]}",
+             size_path);
+    write_hooker(doc);
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    sql_exec(db, "UPDATE outbox SET payload = json_set(payload, '$.pad', hex(zeroblob(100000)));");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    size = harness_read_file(size_path, &len);
+    ASSERT_TRUE(size != NULL);
+    ASSERT_TRUE(size != NULL && strtol(size, NULL, 10) > 200000L);
+    free(size);
+    free(size_path);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 TEST(cli_lanes_hold_and_an_old_failure_is_dropped)
 {
     char *root = NULL;
@@ -1959,6 +2009,7 @@ void register_dispatch_tests(void)
     RUN_TEST(rerun_timeout_warns_and_a_changed_plugin_is_untrusted);
     RUN_TEST(two_settings_sort_and_the_cli_detaches);
     RUN_TEST(cli_dispatch_sorts_settings_and_a_missing_field);
+    RUN_TEST(cli_a_hook_reads_every_byte_of_a_big_stdin);
     RUN_TEST(cli_lanes_hold_and_an_old_failure_is_dropped);
     RUN_TEST(cli_hook_word_dev_path_and_a_command_that_is_not_executable);
     RUN_TEST(cli_timeout_signal_stderr_cap_and_a_bad_exec);
