@@ -10,6 +10,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <sqlite3.h>
 #include <stdio.h>
@@ -34,6 +35,7 @@ typedef struct {
     bool hold;
     bool saw_body;
     bool saw_tag;
+    int last_timeout_ms;
     char event_ids[SPY_CAP][SPY_TEXT];
     char causes[SPY_CAP][SPY_TEXT];
     char depths[SPY_CAP][32];
@@ -115,6 +117,7 @@ static int spy_start(DispatchJob *job, int *handle, void *ctx)
             spy->saw_tag = true;
         }
     }
+    spy->last_timeout_ms = job->timeout_ms;
     spy->calls++;
     spy->busy++;
     if (spy->busy > spy->max_busy) {
@@ -1723,6 +1726,29 @@ TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory)
     free(db);
 }
 
+TEST(a_timeout_past_int_max_is_the_longest_wait_not_a_wrapped_one)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    harness_install_hooker("{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":["
+                           "\"/bin/echo\"],\"timeout\":\"720h\"}}");
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_EQ_INT(g_spy.last_timeout_ms, INT_MAX);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -1756,6 +1782,7 @@ void register_dispatch_tests(void)
     RUN_TEST(a_retry_does_not_start_a_plugin_changed_since_the_write);
     RUN_TEST(rerun_does_not_start_a_plugin_changed_since_trust);
     RUN_TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory);
+    RUN_TEST(a_timeout_past_int_max_is_the_longest_wait_not_a_wrapped_one);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)

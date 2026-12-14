@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h> // IWYU pragma: keep
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h> // IWYU pragma: keep
@@ -1144,7 +1145,9 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         }
     }
     job->stderr_path = stderr_path;
-    job->timeout_ms = (int)act->run.timeout_ms;
+    /* The manifest allows any duration; a cast past INT_MAX would wrap (720h read as 60s). */
+    job->timeout_ms =
+        act->run.timeout_ms > (long long)INT_MAX ? INT_MAX : (int)act->run.timeout_ms;
     *argv_out = argv;
     preflight_close(&loaded);
     return BUILD_READY;
