@@ -627,6 +627,63 @@ TEST(timeout_sigterm_then_sigkill_5s)
     spy_reset();
 }
 
+/* 300 KiB of stdin: well past any pipe buffer, so the write cannot finish unless the child
+   reads. */
+static char *given_big_stdin(void)
+{
+    enum { BIG = 300 * 1024 };
+    char *text = (char *)malloc((size_t)BIG + 1U);
+
+    if (text == NULL) {
+        abort();
+    }
+    memset(text, 'a', (size_t)BIG);
+    text[BIG] = '\0';
+    return text;
+}
+
+TEST(a_child_that_exits_without_reading_a_big_stdin_does_not_end_the_dispatcher)
+{
+    DispatchJob job;
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"exit 3", NULL};
+    char *text = given_big_stdin();
+
+    spy_reset();
+    memset(&job, 0, sizeof(job));
+    job.argv = argv;
+    job.stdin_text = text;
+    job.timeout_ms = 10000;
+    ASSERT_EQ_INT(dispatch_execute(&job), 0);
+    ASSERT_FALSE(job.timed_out);
+    ASSERT_EQ_INT(job.exit_code, 3);
+    free(text);
+    spy_reset();
+}
+
+TEST(a_child_that_never_reads_a_big_stdin_still_times_out)
+{
+    DispatchJob job;
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"sleep 30", NULL};
+    char *text = given_big_stdin();
+    long long started = 0;
+
+    spy_reset();
+    memset(&job, 0, sizeof(job));
+    job.argv = argv;
+    job.stdin_text = text;
+    job.timeout_ms = 300;
+    dispatch_set_clock(clock_now, clock_sleep, NULL);
+    dispatch_set_kill(record_kill);
+    started = (long long)time(NULL);
+    ASSERT_EQ_INT(dispatch_execute(&job), 0);
+    ASSERT_TRUE(job.timed_out);
+    ASSERT_EQ_INT(g_nsigs, 2);
+    ASSERT_EQ_INT(g_sigs[0], SIGTERM);
+    ASSERT_TRUE((long long)time(NULL) - started < 10);
+    free(text);
+    spy_reset();
+}
+
 TEST(stderr_log_capped_1mib_old_logs_deleted)
 {
     DispatchJob job;
@@ -1680,6 +1737,8 @@ void register_dispatch_tests(void)
     RUN_TEST(rerun_timeout_c30_failure_c31);
     RUN_TEST(timeout_sigterm_then_sigkill_5s);
     RUN_TEST(stderr_log_capped_1mib_old_logs_deleted);
+    RUN_TEST(a_child_that_exits_without_reading_a_big_stdin_does_not_end_the_dispatcher);
+    RUN_TEST(a_child_that_never_reads_a_big_stdin_still_times_out);
     RUN_TEST(remember_call_invokes_the_host_once);
     RUN_TEST(chain_100_halts_and_rerun_resets_depth);
     RUN_TEST(retry_backoff_then_failed_and_dropped_at_7_days);

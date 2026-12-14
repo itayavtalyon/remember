@@ -399,26 +399,22 @@ void dispatch_unlock(int fd)
     }
 }
 
-static int write_all(int fd, const char *text)
+/* Writes what the child's stdin pipe takes now (the pipe is non-blocking, so a child that does
+   not read cannot hold the dispatcher past the run's timeout). Closes the pipe when everything
+   is written, or when the write fails for good (EPIPE: the child is gone or closed stdin); the
+   run goes on and its exit code decides. */
+static void feed_stdin(int *fd, const char **at, size_t *left)
 {
-    size_t left = text != NULL ? strlen(text) : 0U;
-    const char *p = text;
+    ssize_t n = *left > 0U ? write(*fd, *at, *left) : 0;
 
-    while (left > 0U) {
-        ssize_t n = write(fd, p, left);
-
-        /* Both conditions run on a successful write; the bodies are the
-           interrupted and failed cases. */
-        if (n < 0 && errno != EINTR) {
-            return -1;
-        }
-        if (n < 0) {
-            continue;
-        }
-        p += (size_t)n;
-        left -= (size_t)n;
+    if (n > 0) {
+        *at += (size_t)n;
+        *left -= (size_t)n;
     }
-    return 0;
+    if (*left == 0U || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+        (void)close(*fd);
+        *fd = -1;
+    }
 }
 
 __attribute__((noinline)) static int capped_write(FILE *out, size_t *wrote, const char *buf,
@@ -497,6 +493,11 @@ int dispatch_execute(DispatchJob *job)
     bool timed_out = false;
     int status = 0;
     bool reaped = false;
+    int in_fd = -1;
+    const char *in_at = NULL;
+    size_t in_left = 0;
+    struct sigaction ignore_pipe;
+    struct sigaction saved_pipe;
 
     if (job == NULL || job->argv == NULL || job->argv[0] == NULL) {
         return -1;
@@ -550,11 +551,23 @@ int dispatch_execute(DispatchJob *job)
     (void)setpgid(pid, pid);
     (void)close(in_pipe[0]);
     (void)close(err_pipe[1]);
-    (void)write_all(in_pipe[1], job->stdin_text);
-    (void)close(in_pipe[1]);
+    /* stdin is fed inside the timed loop, never by a blocking write: a child that does not read
+       it (and a payload past the pipe buffer) must not hold the dispatcher past the timeout. A
+       child that exits without reading ends the write with EPIPE, so SIGPIPE is ignored here
+       until the run ends; the child was forked first and keeps its own SIGPIPE. */
+    memset(&ignore_pipe, 0, sizeof(ignore_pipe));
+    ignore_pipe.sa_handler = SIG_IGN;
+    (void)sigemptyset(&ignore_pipe.sa_mask);
+    (void)sigaction(SIGPIPE, &ignore_pipe, &saved_pipe);
+    in_fd = in_pipe[1];
+    in_at = job->stdin_text != NULL ? job->stdin_text : "";
+    in_left = strlen(in_at);
+    (void)fcntl(in_fd, F_SETFL, fcntl(in_fd, F_GETFL) | O_NONBLOCK);
+    feed_stdin(&in_fd, &in_at, &in_left);
     deadline = mono_ms() + (job->timeout_ms > 0 ? job->timeout_ms : 60000);
     while (!reaped && !timed_out) {
-        struct pollfd pfd = {.fd = err_pipe[0], .events = POLLIN};
+        struct pollfd pfd[2] = {{.fd = err_pipe[0], .events = POLLIN},
+                                {.fd = in_fd, .events = POLLOUT}};
         long long left = deadline - mono_ms();
         int slice = left > (long long)POLL_SLICE_MS ? POLL_SLICE_MS : (int)left;
         int pr = 0;
@@ -563,13 +576,16 @@ int dispatch_execute(DispatchJob *job)
             timed_out = true;
             break;
         }
-        pr = poll(&pfd, 1, slice);
+        pr = poll(pfd, 2U, slice);
+        if (in_fd >= 0 && pfd[1].revents != 0) {
+            feed_stdin(&in_fd, &in_at, &in_left);
+        }
         {
             char buf[3000];
             ssize_t n = 0;
 
             buf[0] = '\0';
-            if (pr > 0) {
+            if (pr > 0 && pfd[0].revents != 0) {
                 n = read(err_pipe[0], buf, sizeof(buf));
             }
             /* A short or failed read still calls the writer. A negative count
@@ -587,6 +603,10 @@ int dispatch_execute(DispatchJob *job)
         (void)waitpid(pid, &status, 0);
         timed_out = true;
     }
+    if (in_fd >= 0) {
+        (void)close(in_fd);
+    }
+    (void)sigaction(SIGPIPE, &saved_pipe, NULL);
     (void)close(err_pipe[0]);
     if (err != NULL) {
         (void)fclose(err);
