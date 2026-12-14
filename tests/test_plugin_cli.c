@@ -587,6 +587,40 @@ TEST(plugin_trust_and_enable_of_a_path_name_are_not_found)
     home_end(&home);
 }
 
+/* Review of PR 92: enable used to exit 0 when it could not clear crash_loop in index.json. */
+TEST(plugin_enable_fails_when_index_json_cannot_be_updated)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char folder[600];
+    char index[700];
+    const char *on[] = {"plugin", "enable", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+    char *after = NULL;
+    size_t len = 0;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return; /* root writes through 0500 */
+    }
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(folder, sizeof(folder), "%s.d/plugins/wake", home.db);
+    (void)snprintf(index, sizeof(index), "%s/index.json", folder);
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(chmod(folder, 0500), 0);
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    ASSERT_EQ_INT(chmod(folder, 0700), 0);
+    after = harness_read_file(index, &len);
+    ASSERT_TRUE(after != NULL);
+    ASSERT_STREQ(after, "{\"disabled_reason\":\"crash_loop\"}");
+    free(after);
+    free(out);
+    free(err);
+    home_end(&home);
+}
+
 TEST(plugin_remove_json_of_a_name_not_installed_has_data)
 {
     Home home = home_begin();
@@ -2170,6 +2204,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing);
     RUN_TEST(plugin_trust_and_enable_of_a_path_name_are_not_found);
     RUN_TEST(plugin_remove_json_of_a_name_not_installed_has_data);
+    RUN_TEST(plugin_enable_fails_when_index_json_cannot_be_updated);
     RUN_TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read);
     RUN_TEST(unknown_field_c35);
     RUN_TEST(hyphen_name_c36);

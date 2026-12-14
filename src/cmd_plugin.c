@@ -367,6 +367,7 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     int err = 0;
     JsonValue *root = NULL;
     size_t i = 0;
+    int rc = 0;
 
     free(dir);
     free(folder);
@@ -409,16 +410,20 @@ static int clear_reason(const char *brain, const char *name, const char *only)
                    len - (value->src_at + value->src_len));
             n += len - (value->src_at + value->src_len);
             rewritten[n] = '\0';
+            /* A write that does not land is an error (P34-15), not a silent success. */
+            rc = -1;
             tmp = sided(path, ".tmp");
             if (tmp != NULL) {
                 FILE *fp = fopen(tmp, "w");
 
                 if (fp != NULL && fwrite(rewritten, 1U, n, fp) == n && fflush(fp) == 0 &&
                     fchmod(fileno(fp), 0600) == 0) {
-                    (void)fclose(fp);
-                    (void)rename(tmp, path);
+                    rc = fclose(fp) == 0 && rename(tmp, path) == 0 ? 0 : -1;
                 } else if (fp != NULL) {
                     (void)fclose(fp);
+                }
+                if (rc != 0) {
+                    (void)unlink(tmp);
                 }
                 free(tmp);
             }
@@ -429,7 +434,7 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     jsonread_free(root);
     free(bytes);
     free(path);
-    return 0;
+    return rc;
 }
 
 static char *halt_file(const char *brain)
