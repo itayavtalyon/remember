@@ -459,6 +459,7 @@ add_executable(remember_store_tests
     tests/test_search_terms.c
     tests/test_output.c
     tests/test_jsonread.c
+    tests/test_import_validate.c
     tests/test_outbox.c
     tests/test_plugins.c
     tests/test_plugin_settings.c

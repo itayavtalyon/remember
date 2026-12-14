@@ -65,6 +65,7 @@ Dev tools for inspect tests: `sqlite3` on PATH (`brew install sqlite` if needed)
 | `test_list_dates.c` | `parse_filter_ts`, `list`/`search` `--sort` `--since` `--until`, and their help (plan 17; gate suite `list_dates`) |
 | `test_facade.c` | `remember_run` byte-matches the CLI, including a `--json` miss and a busy lock (gate suite `facade`) |
 | `test_sync_import.c` | import merge and conflicts; a v4 or v5 source stays read-only and is not migrated (plan 15 stage 5; gate suite `sync_import`) |
+| `test_import_validate.c` | `import_validate.c` (pure, plan 23a): the field a bad record names, for the two checks the readers never reach (a created_by or version vector that is not canonical); ASan unit binary `remember_store_tests` |
 | `test_import_md_csv.c` | `import --from-csv` and `--from-md` (plan 23a, registered in suite `import_formats`): header, BOM and CRLF, quoting, the formula unescape, bad-record lines, links from the row id, the settings file beside each, hostile files (NUL, FIFO, symlink, wrong shapes), origin, and the export round trip |
 | `test_verification_edges.c` | V21–34 edges (gate suites `verification_gld` and `verification_edges`) |
 | `test_search_terms.c` | `search_terms.c` (pure): E2.2 tokens (NFC, splits, 16 × 64 caps, Hebrew fold), q, segment match and E2.6 tiers, key and D28 tag order (each comparator in both argument orders), D12/P2 labels with graphemes, allocation failures (plan 18 stage 2; ASan unit binary `remember_store_tests`) |

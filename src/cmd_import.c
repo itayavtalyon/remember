@@ -19,13 +19,24 @@
 
 enum { ORIGIN_MAX = 64 };
 
-enum { BASENAME_BUF = 256 }; /* NAME_MAX is 255 */
+/* A heap copy of text[0..n) with a NUL, NULL out of memory. */
+static char *label_copy(const char *text, size_t n)
+{
+    char *out = (char *)malloc(n + 1U);
+
+    if (out == NULL) {
+        return NULL;
+    }
+    memcpy(out, text, n);
+    out[n] = '\0';
+    return out;
+}
 
 /* Basename for conflicts.origin: the last path component, without trailing slashes, so
-   --from-md dir/ is named dir. Copied into buf (a longer name is cut). */
-static const char *import_basename(const char *path, char buf[BASENAME_BUF])
+   --from-md dir/ is named dir. Heap, NULL out of memory. */
+static char *import_basename(const char *path)
 {
-    size_t end = (path != NULL) ? strlen(path) : 0U;
+    size_t end = strlen(path);
     size_t start = 0;
 
     while (end > 1U && path[end - 1U] == '/') {
@@ -33,12 +44,7 @@ static const char *import_basename(const char *path, char buf[BASENAME_BUF])
     }
     for (start = end; start > 0U && path[start - 1U] != '/'; start--) {
     }
-    if (end - start >= (size_t)BASENAME_BUF) {
-        end = start + (size_t)BASENAME_BUF - 1U;
-    }
-    memcpy(buf, (path != NULL) ? path + start : "", end - start);
-    buf[end - start] = '\0';
-    return buf;
+    return label_copy(path + start, end - start);
 }
 
 /* The import reply: the settings skip warnings (ST-8.3a, the same lines as
@@ -145,9 +151,9 @@ typedef struct {
 } ImportArgs;
 
 /* --origin LABEL, else the source's basename (conflicts.origin). */
-static const char *import_origin(const ImportArgs *a, const char *path, char buf[BASENAME_BUF])
+static char *import_origin(const ImportArgs *a, const char *path)
 {
-    return (a->origin != NULL) ? a->origin : import_basename(path, buf);
+    return (a->origin != NULL) ? label_copy(a->origin, strlen(a->origin)) : import_basename(path);
 }
 
 /* The store's status as the exit code, else the reply; frees the result. */
@@ -185,7 +191,7 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
 {
     ImportDoc doc;
     StoreImportResult result;
-    char label[BASENAME_BUF];
+    char *label = NULL;
     char before[STORE_DEVICE_ID_LEN + 1] = {0};
     char after[STORE_DEVICE_ID_LEN + 1] = {0};
     int sys_errno = 0;
@@ -239,7 +245,14 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
     }
     /* A failed read leaves "", which can only cost one more record below. */
     (void)store_brain_id(s, before, sizeof(before));
-    st = store_import_doc(s, &doc, now, import_origin(a, path, label), &result);
+    label = import_origin(a, path);
+    if (label == NULL) {
+        import_doc_free(&doc);
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    st = store_import_doc(s, &doc, now, label, &result);
+    free(label);
     import_doc_free(&doc);
     if (st == STORE_OK) {
         (void)store_brain_id(s, after, sizeof(after));
@@ -322,7 +335,7 @@ static int import_parse_args(int argc, const char **argv, ImportArgs *a)
 int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
 {
     ImportArgs a = {NULL, NULL, NULL, NULL, NULL, {false, false, {0}}};
-    char label[BASENAME_BUF];
+    char *label = NULL;
     char now[ISO_TS_BUFSIZE];
     StoreImportResult result;
     StoreStatus st = STORE_OK;
@@ -344,7 +357,13 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
         return import_from_file(s, json, &a, a.from_csv, import_read_csv, now);
     }
     memset(&result, 0, sizeof(result));
-    st = store_import(s, a.from_db, now, import_origin(&a, a.from_db, label), &result);
+    label = import_origin(&a, a.from_db);
+    if (label == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    st = store_import(s, a.from_db, now, label, &result);
+    free(label);
     if (st == STORE_ERR_SQLITE && store_last_error(s)->import_source) {
         /* The source failed, not the brain: name the --from-db file. */
         err_store_sqlite(store_last_error(s), a.from_db);

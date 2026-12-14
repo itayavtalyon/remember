@@ -65,7 +65,7 @@ static void row_free(CsvRow *row)
 
 static bool buf_push(CellBuf *b, char c)
 {
-    if (b->len + 1U >= b->cap) {
+    if (b->bytes == NULL || b->len + 1U >= b->cap) {
         size_t next = (b->cap == 0U) ? (size_t)CSV_FIRST_CAP : b->cap * 2U;
         char *grown = (char *)realloc(b->bytes, next);
 
@@ -82,11 +82,11 @@ static bool buf_push(CellBuf *b, char c)
 
 /* A quoted cell from p (just past the opening quote). Text after the closing quote up to the
    delimiter is kept as it stands. Returns the position after the cell. */
-static const char *cell_quoted(const char *p, const char *end, CellBuf *b, int *line, bool *ok)
+static const char *cell_quoted(const char *p, const char *end, CellBuf *b, int *line, bool *fine)
 {
-    while (*ok && p < end) {
+    while (*fine && p < end) {
         if (*p == '"' && p + 1 < end && p[1] == '"') {
-            *ok = buf_push(b, '"');
+            *fine = buf_push(b, '"');
             p += 2;
         } else if (*p == '"') {
             p++;
@@ -95,7 +95,7 @@ static const char *cell_quoted(const char *p, const char *end, CellBuf *b, int *
             if (*p == '\n') {
                 (*line)++;
             }
-            *ok = buf_push(b, *p++);
+            *fine = buf_push(b, *p++);
         }
     }
     return p;
@@ -108,16 +108,16 @@ static bool at_terminator(const char *p, const char *end)
 }
 
 /* One cell from p. Returns the position of the delimiter, terminator or end. */
-static const char *cell_read(const char *p, const char *end, CellBuf *b, int *line, bool *ok)
+static const char *cell_read(const char *p, const char *end, CellBuf *b, int *line, bool *fine)
 {
     if (p < end && *p == '"') {
-        p = cell_quoted(p + 1, end, b, line, ok);
+        p = cell_quoted(p + 1, end, b, line, fine);
     }
-    while (*ok && p < end && *p != ',' && !at_terminator(p, end)) {
-        *ok = buf_push(b, *p++);
+    while (*fine && p < end && *p != ',' && !at_terminator(p, end)) {
+        *fine = buf_push(b, *p++);
     }
-    if (*ok && b->bytes == NULL) {
-        *ok = buf_push(b, '\0'); /* an empty cell is still a string */
+    if (*fine && b->bytes == NULL) {
+        *fine = buf_push(b, '\0'); /* an empty cell is still a string */
         b->len = 0;
     }
     return p;
@@ -127,15 +127,15 @@ static const char *cell_read(const char *p, const char *end, CellBuf *b, int *li
 static bool row_read(const char **pos, const char *end, int *line, CsvRow *row)
 {
     const char *p = *pos;
-    bool ok = true;
+    bool fine = true;
 
     memset(row, 0, sizeof(*row));
     row->line = *line;
     for (;;) {
         CellBuf b = {NULL, 0, 0};
 
-        p = cell_read(p, end, &b, line, &ok);
-        if (!ok) {
+        p = cell_read(p, end, &b, line, &fine);
+        if (!fine) {
             free(b.bytes);
             row_free(row);
             return false;
@@ -229,14 +229,14 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     const JsonValue *f[IF_COUNT] = {NULL};
     JsonValue *tags = NULL;
     JsonValue *actor = NULL;
-    JsonValue *vv = NULL;
+    JsonValue *vvec = NULL;
     JsonValue *links = NULL;
     bool tags_bad = false;
     bool actor_bad = false;
     bool vv_bad = false;
     bool links_bad = false;
     ImportMemory *m = NULL;
-    bool ok = true;
+    bool fine = true;
 
     if (doc->nentries == *cap) {
         size_t next = (*cap == 0U) ? (size_t)CSV_FIRST_CAP : *cap * 2U;
@@ -270,29 +270,29 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     f[IF_UPDATED_AT] = string_field(row, COL_UPDATED_AT, &slots[IF_UPDATED_AT]);
     f[IF_EXPIRES_AT] = string_field(row, COL_EXPIRES_AT, &slots[IF_EXPIRES_AT]);
     f[IF_DELETED_AT] = string_field(row, COL_DELETED_AT, &slots[IF_DELETED_AT]);
-    ok = json_field(row, COL_TAGS, &tags, &tags_bad) &&
-         json_field(row, COL_CREATED_BY, &actor, &actor_bad) &&
-         json_field(row, COL_VERSION_VECTOR, &vv, &vv_bad) &&
-         json_field(row, COL_LINKS, &links, &links_bad);
-    if (ok) {
+    fine = json_field(row, COL_TAGS, &tags, &tags_bad) &&
+           json_field(row, COL_CREATED_BY, &actor, &actor_bad) &&
+           json_field(row, COL_VERSION_VECTOR, &vvec, &vv_bad) &&
+           json_field(row, COL_LINKS, &links, &links_bad);
+    if (fine) {
         f[IF_TAGS] = tags_bad ? &poison : tags;
         f[IF_CREATED_BY] = actor_bad ? &poison : actor;
-        f[IF_VERSION_VECTOR] = vv_bad ? &poison : vv;
-        ok = import_memory_from_fields(f, m);
+        f[IF_VERSION_VECTOR] = vv_bad ? &poison : vvec;
+        fine = import_memory_from_fields(f, m);
     }
-    if (ok && (links_bad || (links != NULL && links->type != JSON_ARRAY))) {
+    if (fine && (links_bad || (links != NULL && links->type != JSON_ARRAY))) {
         if (!m->bad) {
             m->bad = true;
             m->bad_message = "invalid link";
         }
-    } else if (ok) {
-        ok = import_links_append(doc, links, m->id, base, row->line);
+    } else if (fine) {
+        fine = import_links_append(doc, links, &(ImportLinkSource){m->id, base, row->line});
     }
     jsonread_free(tags);
     jsonread_free(actor);
-    jsonread_free(vv);
+    jsonread_free(vvec);
     jsonread_free(links);
-    return ok;
+    return fine;
 }
 
 /* The settings file beside path: <basename without .csv>.settings.json in the same folder.
@@ -317,7 +317,7 @@ static char *settings_path(const char *path)
     return out;
 }
 
-/* All rows of bytes into doc. 1 ok, 0 not an export (header), -1 out of memory. */
+/* All rows of bytes into doc. 1 fine, 0 not an export (header), -1 out of memory. */
 static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc *doc)
 {
     const char *p = bytes;

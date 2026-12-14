@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-enum { IMPORT_TAIL_PAD = 7 }; /* explicit tail padding (kept -Wpadded-clean) */
+enum {
+    IMPORT_TAIL_PAD = 7,
+    IMPORT_MEMORY_PAD = 11
+}; /* explicit tail padding (kept -Wpadded-clean) */
 
 /*
  * In-memory import document (plan 23). Readers fill this; validate marks bad
@@ -48,7 +51,7 @@ typedef struct {
     ImportField bad_field;    /* the field a bad record faults, else IF_NONE */
     int field_line[IF_COUNT]; /* Markdown: the front-matter line of each field, else 0 */
     bool bad;
-    char pad_[11]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[IMPORT_MEMORY_PAD];
 } ImportMemory;
 
 typedef struct {

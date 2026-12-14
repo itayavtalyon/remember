@@ -182,6 +182,21 @@ static bool stamp_ok(const char *stamp)
     return false;
 }
 
+/* The first timestamp field that fails the check. */
+static ImportField stamp_field(const ImportMemory *m)
+{
+    if (!stamp_ok(m->created_at)) {
+        return IF_CREATED_AT;
+    }
+    if (!stamp_ok(m->updated_at)) {
+        return IF_UPDATED_AT;
+    }
+    if (!stamp_ok(m->expires_at)) {
+        return IF_EXPIRES_AT;
+    }
+    return IF_DELETED_AT;
+}
+
 static const char *validate_one(ImportMemory *m)
 {
     const char *msg = NULL;
@@ -202,10 +217,7 @@ static const char *validate_one(ImportMemory *m)
     }
     if (!stamp_ok(m->created_at) || !stamp_ok(m->updated_at) || !stamp_ok(m->expires_at) ||
         !stamp_ok(m->deleted_at)) {
-        m->bad_field = !stamp_ok(m->created_at)   ? IF_CREATED_AT
-                       : !stamp_ok(m->updated_at) ? IF_UPDATED_AT
-                       : !stamp_ok(m->expires_at) ? IF_EXPIRES_AT
-                                                  : IF_DELETED_AT;
+        m->bad_field = stamp_field(m);
         return "invalid timestamp";
     }
     if (m->created_by != NULL && !actor_json_is_canonical(m->created_by)) {

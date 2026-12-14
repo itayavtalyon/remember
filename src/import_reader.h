@@ -24,14 +24,20 @@ const char *import_basename_of(const char *path);
  */
 bool import_memory_from_fields(const JsonValue *const f[IF_COUNT], ImportMemory *out);
 
+/* Where a memory's own links come from: the memory's id (NULL when it has none: each link is
+   then an invalid link), the file name an error shows, and the line it shows. */
+typedef struct {
+    const char *from_id;
+    const char *file;
+    long long line;
+} ImportLinkSource;
+
 /*
  * Append each object of the links array (a memory's own links) to doc->links, with from set
- * to from_id (NULL when the memory has no id: each is then an invalid link). file and line
- * name every link. false when memory runs out. A value that is not an array adds nothing
+ * to src->from_id. false when memory runs out. A value that is not an array adds nothing
  * and is the caller's to refuse.
  */
-bool import_links_append(ImportDoc *doc, const JsonValue *links, const char *from_id,
-                         const char *file, long long line);
+bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLinkSource *src);
 
 /* Whole-file failure: "<base>" isn't a remember export. Returns 0. */
 int import_not_export(ImportDoc *doc, const char *base);

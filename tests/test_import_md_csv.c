@@ -1,14 +1,18 @@
 #include "fileio.h"
 #include "fixture_roundtrip.h"
 #include "harness.h"
+#include "import_read.h"
 #include "register.h"
 #include "test.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "test_alloc.h" /* last: it wraps malloc for the sweeps below */
 
 /*
  * Plan 23a: the CSV and Markdown readers and --from-db through the file merge
@@ -40,7 +44,10 @@ static void write_bytes(const char *path, const char *text, size_t n)
     /* NOLINTNEXTLINE(android-cloexec-fopen) */
     FILE *f = fopen(path, "wb");
 
-    ASSERT_TRUE(f != NULL);
+    if (f == NULL) {
+        ASSERT_TRUE(f != NULL);
+        return;
+    }
     ASSERT_EQ_INT(fwrite(text, 1, n, f), n);
     ASSERT_EQ_INT(fclose(f), 0);
 }
@@ -804,6 +811,8 @@ TEST(import_md_bad_fields_name_their_front_matter_line)
     then_md_bad(FM_TOP "created_by: \"human\"\n---\nb\n", 3, "invalid actor");
     then_md_bad(FM_TOP "created_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
     then_md_bad(FM_TOP "updated_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "updated_at: 5\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "deleted_at: 5\n---\nb\n", 3, "invalid timestamp");
     then_md_bad(FM_TOP "expires_at: 7\n---\nb\n", 3, "invalid timestamp");
     then_md_bad(FM_TOP "deleted_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
     then_md_bad(FM_TOP "version_vector: {\"x\":1}\n---\nb\n", 3, "invalid version_vector");
@@ -1152,6 +1161,137 @@ TEST(import_md_leaves_the_destination_device_id_unchanged)
     free(dst);
 }
 
+/* ---- Unreadable input and allocation failures ---- */
+
+TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-noopen");
+    char sub[1100];
+    char want[1200];
+    CmdResult r;
+
+    if (geteuid() == 0U) {
+        free(dir);
+        free(dst);
+        return; /* root opens any folder */
+    }
+    put(dir, "memories/a.md", MD_A);
+    (void)snprintf(sub, sizeof sub, "%s/memories", dir);
+    ASSERT_EQ_INT(chmod(sub, 0), 0);
+    r = import_md(dst, dir);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": Permission denied.", dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "Permission denied.");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    ASSERT_EQ_INT(chmod(sub, 0700), 0);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-noread");
+    char file[1100];
+    CmdResult r;
+
+    if (geteuid() == 0U) {
+        free(dir);
+        free(dst);
+        return;
+    }
+    put(dir, "a.md", MD_A);
+    put(dir, "b.md", FM(ID_B, "[]") "Beta\n");
+    (void)snprintf(file, sizeof file, "%s/b.md", dir);
+    ASSERT_EQ_INT(chmod(file, 0), 0);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "Permission denied.");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
+typedef int (*Reader)(const char *path, ImportDoc *doc, int *sys_errno);
+
+/* Fail the nth allocation, for each n until the read succeeds: every earlier run is the
+   out-of-memory failure, leaves nothing behind (the sanitizers watch), and the run that
+   succeeds holds want_entries memories. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the reader, the path, the count
+static void sweep_reader(Reader read, const char *path, size_t want_entries)
+{
+    enum { SWEEP_MAX = 4000 };
+    int n = 0;
+
+    for (n = 0; n < SWEEP_MAX; n++) {
+        ImportDoc doc;
+        int err = 0;
+        int rc = 0;
+
+        test_alloc_fail_after(n);
+        rc = read(path, &doc, &err);
+        test_alloc_fail_after(-1);
+        if (rc == 0) {
+            ASSERT_EQ_INT(doc.nentries, want_entries);
+            import_doc_free(&doc);
+            ASSERT_TRUE(n > 0);
+            return;
+        }
+        ASSERT_EQ_INT(rc, -1);
+        ASSERT_EQ_INT(err, ENOMEM);
+        import_doc_free(&doc);
+    }
+    ASSERT_TRUE(n < SWEEP_MAX);
+}
+
+TEST(import_csv_reader_survives_every_allocation_failure)
+{
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-sweep.csv");
+    char *set = harness_side_path(dst, "-sweep.settings.json");
+    const char *text =
+        CSV_HEAD "\r\n" ROW(Q(ID_A), Q("k"), Q("a,\"\"q\"\""), Q("[\"\"t\"\"]"), "",
+                            Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
+            ROW(Q(ID_B), "", Q("b"), "", Q("{}"), "") ",,\"x\"\r\n";
+
+    write_bytes(src, text, strlen(text));
+    write_bytes(set, SETTINGS_DOC(POOL_ROW("400", "null")),
+                strlen(SETTINGS_DOC(POOL_ROW("400", "null"))));
+    sweep_reader(import_read_csv, src, 3U);
+    free(set);
+    free(src);
+    free(dst);
+}
+
+TEST(import_md_reader_survives_every_allocation_failure)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-sweepmd");
+
+    put(dir, "memories/a.md", FM(ID_A, "[{\"to\":\"" ID_B "\",\"kind\":\"cites\"}]") "Alpha\n");
+    put(dir, "expired/b.md", "---\nid: \"" ID_B "\"\nsource: 1\n---\nBeta\n");
+    put(dir, "deleted/c.md", "---\nkey: nope\n---\nbad\n");
+    put(dir, "settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+    sweep_reader(import_read_md, dir, 3U);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-sweepflat");
+
+    put(dir, "a.md", MD_A);
+    put(dir, "b.md", "no front matter\n");
+    sweep_reader(import_read_md, dir, 2U);
+    drop_dir(dir);
+    free(dst);
+}
+
 void register_import_md_csv_tests(void)
 {
     RUN_TEST(import_csv_inserts_a_row);
@@ -1202,4 +1342,9 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_origin_is_the_folder_name);
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);
     RUN_TEST(import_md_leaves_the_destination_device_id_unchanged);
+    RUN_TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path);
+    RUN_TEST(import_md_a_file_that_cannot_be_read_fails_the_import);
+    RUN_TEST(import_csv_reader_survives_every_allocation_failure);
+    RUN_TEST(import_md_reader_survives_every_allocation_failure);
+    RUN_TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder);
 }

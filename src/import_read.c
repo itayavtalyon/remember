@@ -601,8 +601,7 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     return st == FIELD_OK;
 }
 
-bool import_links_append(ImportDoc *doc, const JsonValue *links, const char *from_id,
-                         const char *file, long long line)
+bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLinkSource *src)
 {
     size_t n = 0;
     size_t i = 0;
@@ -623,17 +622,17 @@ bool import_links_append(ImportDoc *doc, const JsonValue *links, const char *fro
     for (i = 0; i < n; i++) {
         ImportLink *l = &doc->links[doc->nlinks];
 
-        if (!link_from_object(links->u.array.items[i], file, l)) {
+        if (!link_from_object(links->u.array.items[i], src->file, l)) {
             link_free(l);
             return false;
         }
         doc->nlinks++;
-        l->line = line;
+        l->line = src->line;
         if (!l->bad) {
             /* Always the file's own id: a link object cannot name another memory as its source. */
             free(l->from);
-            l->from = dup_cstr(from_id);
-            if (from_id != NULL && l->from == NULL) {
+            l->from = dup_cstr(src->from_id);
+            if (src->from_id != NULL && l->from == NULL) {
                 return false;
             }
         }

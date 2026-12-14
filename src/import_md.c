@@ -70,15 +70,15 @@ typedef struct {
 /* The next line: *out and *n. false at the end of the text. */
 static bool line_next(Lines *l, const char **out, size_t *n)
 {
-    const char *nl = NULL;
+    const char *eol = NULL;
 
     if (l->pos >= l->len) {
         return false;
     }
     *out = l->text + l->pos;
-    nl = memchr(*out, '\n', l->len - l->pos);
-    *n = (nl != NULL) ? (size_t)(nl - *out) : l->len - l->pos;
-    l->pos += *n + ((nl != NULL) ? 1U : 0U);
+    eol = memchr(*out, '\n', l->len - l->pos);
+    *n = (eol != NULL) ? (size_t)(eol - *out) : l->len - l->pos;
+    l->pos += *n + ((eol != NULL) ? 1U : 0U);
     l->line++;
     return true;
 }
@@ -90,8 +90,13 @@ static bool is_fence(const char *s, size_t n)
 
 /* Front matter exists only when line 1 is exactly --- and a later line is exactly ---
    (D32). On true, *body_at is where the body starts and *fm_end where the fence line starts. */
-static bool front_matter_span(const char *text, size_t len, size_t *fm_start, size_t *fm_end,
-                              size_t *body_at)
+typedef struct {
+    size_t start;   /* first byte of the front-matter lines */
+    size_t end;     /* where the closing fence line starts */
+    size_t body_at; /* first byte after the closing fence line */
+} FrontMatter;
+
+static bool front_matter_span(const char *text, size_t len, FrontMatter *span)
 {
     Lines l = {text, len, 0, 0, {0}};
     const char *s = NULL;
@@ -100,16 +105,14 @@ static bool front_matter_span(const char *text, size_t len, size_t *fm_start, si
     if (!line_next(&l, &s, &n) || !is_fence(s, n)) {
         return false;
     }
-    *fm_start = l.pos;
+    span->start = l.pos;
     while (true) {
-        size_t at = l.pos;
-
+        span->end = l.pos;
         if (!line_next(&l, &s, &n)) {
             return false;
         }
         if (is_fence(s, n)) {
-            *fm_end = at;
-            *body_at = l.pos;
+            span->body_at = l.pos;
             return true;
         }
     }
@@ -144,8 +147,18 @@ typedef enum { LINE_OK, LINE_BAD, LINE_OOM } LineStatus;
 
 /* One front-matter line into f. LINE_BAD sets f->bad_line. An unknown name is kept in
  *unknown (heap, the first one) and the line is otherwise ignored. */
-static LineStatus fm_line(Fields *f, const char *s, size_t n, int line, char **unknown)
+typedef struct {
+    const char *text;
+    size_t len;
+    int line;
+    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
+} FmLine;
+
+static LineStatus fm_line(Fields *f, const FmLine *ln, char **unknown)
 {
+    const char *s = ln->text;
+    size_t n = ln->len;
+    int line = ln->line;
     const char *colon = memchr(s, ':', n);
     const MdName *name = NULL;
     JsonValue *value = NULL;
@@ -222,47 +235,45 @@ static bool entries_grow(ImportDoc *doc, size_t *cap)
 static bool record_fill(ImportDoc *doc, ImportMemory *m, Fields *f, char *body, const char *rel)
 {
     JsonValue bodyv;
-    const JsonValue *fv[IF_COUNT] = {NULL};
+    const JsonValue *vals[IF_COUNT] = {NULL};
     size_t i = 0;
-    bool ok = true;
+    bool fine = true;
 
     memset(&bodyv, 0, sizeof(bodyv));
     bodyv.type = JSON_STRING;
     bodyv.u.string.bytes = body;
     bodyv.u.string.len = strlen(body);
     for (i = (size_t)IF_ID; i < (size_t)IF_COUNT; i++) {
-        fv[i] = f->values[i];
+        vals[i] = f->values[i];
         m->field_line[i] = f->field_line[i];
     }
-    fv[IF_BODY] = &bodyv;
-    ok = import_memory_from_fields(fv, m);
-    if (ok && f->links != NULL && f->links->type != JSON_ARRAY) {
+    vals[IF_BODY] = &bodyv;
+    fine = import_memory_from_fields(vals, m);
+    if (fine && f->links != NULL && f->links->type != JSON_ARRAY) {
         if (!m->bad) {
             m->bad = true;
             m->bad_message = "invalid link";
             m->line = f->links_line;
         }
-    } else if (ok) {
-        ok = import_links_append(doc, f->links, m->id, rel, f->links_line);
+    } else if (fine) {
+        fine = import_links_append(doc, f->links, &(ImportLinkSource){m->id, rel, f->links_line});
     }
-    return ok;
+    return fine;
 }
 
-/* One file into doc: a memory, bad or not, and its links. 1 ok, -1 out of memory. */
+/* One file into doc: a memory, bad or not, and its links. 1 fine, -1 out of memory. */
 static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, const char *rel)
 {
-    size_t fm_start = 0;
-    size_t fm_end = 0;
-    size_t body_at = 0;
-    bool has_fm = front_matter_span(text, len, &fm_start, &fm_end, &body_at);
+    FrontMatter span = {0, 0, 0};
+    bool has_fm = front_matter_span(text, len, &span);
     Fields f;
-    Lines l = {text, fm_end, fm_start, 1, {0}};
+    Lines l = {text, span.end, span.start, 1, {0}};
     const char *s = NULL;
     size_t n = 0;
     LineStatus st = LINE_OK;
     ImportMemory *m = NULL;
     char *body = NULL;
-    bool ok = true;
+    bool fine = true;
 
     memset(&f, 0, sizeof(f));
     if (!entries_grow(doc, cap)) {
@@ -277,7 +288,7 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
         return -1;
     }
     while (has_fm && st == LINE_OK && line_next(&l, &s, &n)) {
-        st = fm_line(&f, s, n, l.line, &doc->unknown_field);
+        st = fm_line(&f, &(FmLine){s, n, l.line, {0}}, &doc->unknown_field);
     }
     if (st == LINE_OOM) {
         fields_free(&f);
@@ -290,11 +301,12 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
         fields_free(&f);
         return 1;
     }
-    body = has_fm ? import_dup_bytes(text + body_at, len - body_at) : import_dup_bytes(text, len);
-    ok = body != NULL && record_fill(doc, m, &f, body, rel);
+    body = has_fm ? import_dup_bytes(text + span.body_at, len - span.body_at)
+                  : import_dup_bytes(text, len);
+    fine = body != NULL && record_fill(doc, m, &f, body, rel);
     free(body);
     fields_free(&f);
-    return ok ? 1 : -1;
+    return fine ? 1 : -1;
 }
 
 /* After validation a bad record names its front-matter line, or line 1 (D37). */
@@ -335,7 +347,7 @@ static bool ends_with_md(const char *name, size_t len)
 static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno)
 {
     DIR *d = opendir(dir);
-    struct dirent *e = NULL;
+    const struct dirent *e = NULL;
     char **names = NULL;
     size_t n = 0;
     size_t cap = 0;
@@ -347,6 +359,7 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
         return -1;
     }
     errno = 0;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) one thread: readdir's buffer is not shared
     while ((e = readdir(d)) != NULL) {
         size_t len = strlen(e->d_name);
 
@@ -382,31 +395,14 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     return 0;
 }
 
-/* "<a>/<b>" or just b when a is NULL. Heap, NULL out of memory. */
-static char *join2(const char *a, const char *b)
-{
-    size_t la = (a != NULL) ? strlen(a) + 1U : 0U;
-    size_t lb = strlen(b);
-    char *out = (char *)malloc(la + lb + 1U);
-
-    if (out == NULL) {
-        return NULL;
-    }
-    if (a != NULL) {
-        memcpy(out, a, la - 1U);
-        out[la - 1U] = '/';
-    }
-    memcpy(out + la, b, lb + 1U);
-    return out;
-}
-
-/* Every *.md directly in <dir>/<sub> (sub NULL: dir itself). 1 ok, 0 not an export (a NUL),
+/* Every *.md directly in <dir>/<sub> (sub NULL: dir itself). 1 fine, 0 not an export (a NUL),
    -1 with *sys_errno. Only regular files count: a folder, a FIFO, a symlink named x.md is not
    read. */
 static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char *sub,
                        int *sys_errno)
 {
-    char *where = (sub != NULL) ? join2(dir, sub) : join2(dir, ".");
+    char *where =
+        (sub != NULL) ? fileio_join(dir, sub, sys_errno) : import_dup_bytes(dir, strlen(dir));
     char **names = NULL;
     size_t n = 0;
     size_t i = 0;
@@ -416,16 +412,14 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
         *sys_errno = ENOMEM;
         return -1;
     }
-    if (sub == NULL) {
-        where[strlen(where) - 2U] = '\0'; /* drop the "/." */
-    }
     if (names_list(where, &names, &n, sys_errno) != 0) {
         free(where);
         return -1;
     }
     for (i = 0; i < n && rc == 1; i++) {
-        char *path = join2(where, names[i]);
-        char *rel = (sub != NULL) ? join2(sub, names[i]) : join2(NULL, names[i]);
+        char *path = fileio_join(where, names[i], sys_errno);
+        char *rel = (sub != NULL) ? fileio_join(sub, names[i], sys_errno)
+                                  : import_dup_bytes(names[i], strlen(names[i]));
         char *bytes = NULL;
         size_t len = 0;
 
@@ -451,7 +445,7 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
     return rc;
 }
 
-/* The bin folders that exist, else the folder itself. 1 ok, 0 not an export, -1 failure. */
+/* The bin folders that exist, else the folder itself. 1 fine, 0 not an export, -1 failure. */
 static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
 {
     size_t cap = 0;
@@ -460,7 +454,7 @@ static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
     int rc = 1;
 
     for (b = 0; b < (size_t)MD_BINS && rc == 1; b++) {
-        char *sub = join2(dir, k_bin_dirs[b]);
+        char *sub = fileio_join(dir, k_bin_dirs[b], sys_errno);
 
         if (sub == NULL) {
             *sys_errno = ENOMEM;
@@ -491,7 +485,7 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
         *sys_errno = fileio_exists(dir) ? ENOTDIR : ENOENT;
         return -1;
     }
-    settings = join2(dir, "settings.json");
+    settings = fileio_join(dir, "settings.json", sys_errno);
     if (settings == NULL) {
         *sys_errno = ENOMEM;
         return -1;
