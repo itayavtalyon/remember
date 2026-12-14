@@ -47,6 +47,7 @@ void register_events_tests(void);
 void register_sweep_tests(void);
 void register_export_tests(void);
 void register_import_formats_tests(void);
+void register_import_md_csv_tests(void);
 void register_jsonread_tests(void);
 void register_outbox_tests(void);
 void register_old_cli_tests(void);

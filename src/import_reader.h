@@ -1,0 +1,43 @@
+#ifndef REMEMBER_IMPORT_READER_H
+#define REMEMBER_IMPORT_READER_H
+
+#include "import_read.h"
+#include "jsonread.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/*
+ * What the three file readers share (plan 23, plan 23a). Private to the readers:
+ * import_read.c (JSON), import_csv.c and import_md.c.
+ */
+
+/* A heap copy of n bytes plus a NUL, or NULL out of memory. */
+char *import_dup_bytes(const char *s, size_t n);
+
+/* The last path component of path (the whole path when it has no '/'). */
+const char *import_basename_of(const char *path);
+
+/*
+ * One memory from its field values; a NULL slot is an absent field. out must be zeroed with
+ * file and line set. A wrong shape marks out bad. false when memory runs out.
+ */
+bool import_memory_from_fields(const JsonValue *const f[IF_COUNT], ImportMemory *out);
+
+/*
+ * Append each object of the links array (a memory's own links) to doc->links, with from set
+ * to from_id (NULL when the memory has no id: each is then an invalid link). file and line
+ * name every link. false when memory runs out. A value that is not an array adds nothing
+ * and is the caller's to refuse.
+ */
+bool import_links_append(ImportDoc *doc, const JsonValue *links, const char *from_id,
+                         const char *file, long long line);
+
+/* Whole-file failure: "<base>" isn't a remember export. Returns 0. */
+int import_not_export(ImportDoc *doc, const char *base);
+
+/* The settings file beside the export (ST-8.3a): its bytes become doc->settings_doc. 1 on
+   success or when no file is there, -1 with *sys_errno set when it cannot be read. */
+int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno);
+
+#endif /* REMEMBER_IMPORT_READER_H */

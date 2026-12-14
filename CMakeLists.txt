@@ -131,6 +131,7 @@ set_property(SOURCE
     src/plugin_settings.c
     src/plugin_trust.c
     src/import_read.c
+    src/import_csv.c
     src/import_validate.c
     src/cmd_settings.c
     src/output.c
@@ -282,6 +283,7 @@ set(REMEMBER_LIB_SOURCES
     src/plugin_settings.c
     src/plugin_trust.c
     src/import_read.c
+    src/import_csv.c
     src/import_validate.c
     src/cmd_settings.c
     src/output.c
@@ -372,6 +374,7 @@ set(REMEMBER_TEST_SOURCES
     tests/test_envelope.c
     tests/test_export.c
     tests/test_import_formats.c
+    tests/test_import_md_csv.c
     tests/test_outbox.c
     tests/test_old_cli.c
     tests/test_plugins.c

@@ -40,6 +40,9 @@ bool fileio_starts_with(const char *path, const char *prefix);
 /* True when path is a folder (stat follows a symlink). */
 bool fileio_is_dir(const char *path);
 
+/* True when path is a regular file (stat follows a symlink): not a folder, a FIFO or a device. */
+bool fileio_is_regular(const char *path);
+
 /* rename(2). */
 int fileio_rename(const char *from, const char *to, int *sys_errno);
 

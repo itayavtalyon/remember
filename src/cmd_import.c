@@ -167,9 +167,12 @@ static int import_drop_taken_brain_id(const Store *s, ImportDoc *doc)
     return taken < 0 ? -1 : 0;
 }
 
-static int import_from_json(Store *s, bool json, const ImportArgs *a, const char *now)
+/* One file reader: fills doc from path. 0, or -1 with *sys_errno set. */
+typedef int (*ImportReader)(const char *path, ImportDoc *doc, int *sys_errno);
+
+static int import_from_file(Store *s, bool json, const ImportArgs *a, const char *path,
+                            ImportReader read, const char *now)
 {
-    const char *path = a->from_json;
     ImportDoc doc;
     StoreImportResult result;
     char before[STORE_DEVICE_ID_LEN + 1] = {0};
@@ -179,8 +182,11 @@ static int import_from_json(Store *s, bool json, const ImportArgs *a, const char
 
     memset(&doc, 0, sizeof(doc));
     memset(&result, 0, sizeof(result));
-    if (import_read_json(path, &doc, &sys_errno) != 0) {
-        return import_report_io(path, sys_errno);
+    if (read(path, &doc, &sys_errno) != 0) {
+        int rc = import_report_io(doc.io_path != NULL ? doc.io_path : path, sys_errno);
+
+        import_doc_free(&doc);
+        return rc;
     }
     if (doc.parse_message != NULL) {
         int rc = import_report_parse(&doc);
@@ -317,16 +323,15 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
         err_msg(DIAG_USAGE, "--from-md is not implemented yet");
         return REMEMBER_ERR;
     }
-    if (a.from_csv != NULL) {
-        err_msg(DIAG_USAGE, "--from-csv is not implemented yet");
-        return REMEMBER_ERR;
-    }
     if (utc_now(now, sizeof(now)) != 0) {
         err_msg(DIAG_INTERNAL, "internal error");
         return REMEMBER_ERR;
     }
     if (a.from_json != NULL) {
-        return import_from_json(s, json, &a, now);
+        return import_from_file(s, json, &a, a.from_json, import_read_json, now);
+    }
+    if (a.from_csv != NULL) {
+        return import_from_file(s, json, &a, a.from_csv, import_read_csv, now);
     }
     memset(&result, 0, sizeof(result));
     st = store_import(s, a.from_db, now, import_origin(&a, a.from_db), &result);
