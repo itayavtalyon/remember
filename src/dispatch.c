@@ -227,19 +227,6 @@ static int send_signal(pid_t pid, int sig)
     return kill(pid, sig);
 }
 
-static int stamp_now(char *out, size_t cap)
-{
-    time_t t = (time_t)now_s();
-    struct tm tm;
-
-    if (gmtime_r(&t, &tm) == NULL) {
-        return -1;
-    }
-    (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02d.000Z", tm.tm_year + 1900, tm.tm_mon + 1,
-                   tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-    return 0;
-}
-
 static void format_stamp(long long unix_s, char *out, size_t cap)
 {
     time_t t = (time_t)unix_s;
@@ -888,8 +875,7 @@ static void log_line(const char *brain, const char *plugin, const char *action, 
     char at[STAMP_CAP];
     char line[2048];
 
-    at[0] = '\0';
-    (void)stamp_now(at, sizeof(at));
+    format_stamp(now_s(), at, sizeof(at));
     (void)snprintf(
         line, sizeof(line),
         "{\"version\":1,\"at\":\"%s\",\"event\":\"%s\",\"plugin\":\"%s\","
