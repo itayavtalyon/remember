@@ -484,8 +484,7 @@ int dispatch_execute(DispatchJob *job)
     int in_fd = -1;
     const char *in_at = NULL;
     size_t in_left = 0;
-    struct sigaction ignore_pipe;
-    struct sigaction saved_pipe;
+    void (*saved_pipe)(int) = SIG_DFL;
 
     if (job == NULL || job->argv == NULL || job->argv[0] == NULL) {
         return -1;
@@ -543,10 +542,7 @@ int dispatch_execute(DispatchJob *job)
        it (and a payload past the pipe buffer) must not hold the dispatcher past the timeout. A
        child that exits without reading ends the write with EPIPE, so SIGPIPE is ignored here
        until the run ends; the child was forked first and keeps its own SIGPIPE. */
-    memset(&ignore_pipe, 0, sizeof(ignore_pipe));
-    ignore_pipe.sa_handler = SIG_IGN;
-    (void)sigemptyset(&ignore_pipe.sa_mask);
-    (void)sigaction(SIGPIPE, &ignore_pipe, &saved_pipe);
+    saved_pipe = signal(SIGPIPE, SIG_IGN);
     in_fd = in_pipe[1];
     in_at = job->stdin_text != NULL ? job->stdin_text : "";
     in_left = strlen(in_at);
@@ -594,7 +590,7 @@ int dispatch_execute(DispatchJob *job)
     if (in_fd >= 0) {
         (void)close(in_fd);
     }
-    (void)sigaction(SIGPIPE, &saved_pipe, NULL);
+    (void)signal(SIGPIPE, saved_pipe != SIG_ERR ? saved_pipe : SIG_DFL);
     (void)close(err_pipe[0]);
     if (err != NULL) {
         (void)fclose(err);
