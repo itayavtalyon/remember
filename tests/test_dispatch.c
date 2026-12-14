@@ -350,6 +350,8 @@ TEST(kill_dispatcher_redelivers_same_event_id)
     free(db);
 }
 
+static void sql_exec(const char *db, const char *sql);
+
 TEST(hook_sees_cause_hook)
 {
     char *root = NULL;
@@ -360,11 +362,15 @@ TEST(hook_sees_cause_hook)
     root = home_begin(&db);
     install_echo();
     enable_and_add(db, "origin");
+    /* The event as a write inside a run of plugin/hooker/go stores it (010 test 7). */
+    sql_exec(db, "UPDATE outbox SET payload = json_set(payload, '$.cause.hook', "
+                 "'plugin/hooker/go');");
     use_spy();
     s = open_db(db);
-    /* The first fake run writes as the hook, which queues the echo. */
     ASSERT_EQ_INT(dispatch_run(s), 0);
     store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_STREQ(g_spy.causes[0], "plugin/hooker/go");
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -625,7 +631,7 @@ TEST(timeout_sigterm_then_sigkill_5s)
     ASSERT_EQ_INT(g_nsigs, 2);
     ASSERT_EQ_INT(g_sigs[0], SIGTERM);
     ASSERT_EQ_INT(g_sigs[1], SIGKILL);
-    ASSERT_EQ_INT(g_slept_until, g_now);
+    ASSERT_EQ_INT(g_slept_until, 1700000000 + 5);
     unlink(errpath);
     spy_reset();
 }
