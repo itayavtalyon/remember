@@ -601,6 +601,65 @@ TEST(plugin_remove_json_of_a_name_not_installed_has_data)
     home_end(&home);
 }
 
+/* Review of PR 92: --ack of one name used to write an empty list over a halt file it could not
+   read, so every other halted plugin lost its row. */
+static char *givenHaltFile(const Home *home, const char *body)
+{
+    char path[600];
+
+    (void)snprintf(path, sizeof(path), "%s.d", home->db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/loop-halted.json", home->db);
+    harness_write_file(path, body);
+    return strdup(path);
+}
+
+static void assert_ack_refused_and_file_kept(Home *home, const char *path, const char *body)
+{
+    const char *ack[] = {"plugin", "status", "--ack", "p0"};
+    char *out = NULL;
+    char *err = NULL;
+    char *after = NULL;
+    size_t len = 0;
+
+    ASSERT_EQ_INT(run_at(home, false, ack, 4, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update the halt record.");
+    after = harness_read_file(path, &len);
+    ASSERT_TRUE(after != NULL);
+    ASSERT_STREQ(after, body);
+    free(after);
+    free(out);
+    free(err);
+}
+
+TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read)
+{
+    Home home = home_begin();
+    const char *cut = "{\"format\":\"remember-loop-halted\",\"version\":1,\"entries\":[{\"name\":"
+                      "\"p0\",\"event_id\":\"e\"},{\"name\":\"p1\"";
+    char *big = (char *)malloc(70000U);
+    char *path = NULL;
+    size_t at = 0;
+
+    ASSERT_TRUE(big != NULL);
+    at = (size_t)snprintf(big, 70000U,
+                          "{\"format\":\"remember-loop-halted\",\"version\":1,"
+                          "\"entries\":[{\"name\":\"p0\",\"event_id\":\"e\"}");
+    while (at + 40U < 69000U) {
+        at +=
+            (size_t)snprintf(big + at, 70000U - at, ",{\"name\":\"q%zu\",\"event_id\":\"e\"}", at);
+    }
+    (void)snprintf(big + at, 70000U - at, "]}");
+    path = givenHaltFile(&home, cut);
+    assert_ack_refused_and_file_kept(&home, path, cut);
+    free(path);
+    path = givenHaltFile(&home, big);
+    assert_ack_refused_and_file_kept(&home, path, big);
+    free(path);
+    free(big);
+    home_end(&home);
+}
+
 TEST(unknown_field_c35)
 {
     Home home = home_begin();
@@ -2038,6 +2097,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing);
     RUN_TEST(plugin_trust_and_enable_of_a_path_name_are_not_found);
     RUN_TEST(plugin_remove_json_of_a_name_not_installed_has_data);
+    RUN_TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read);
     RUN_TEST(unknown_field_c35);
     RUN_TEST(hyphen_name_c36);
     RUN_TEST(plugin_status_json_exit_0);

@@ -461,13 +461,15 @@ static int read_halts(const char *path, char ***names, char ***events, size_t *n
     *names = NULL;
     *events = NULL;
     *n = 0U;
+    /* No file is no halts. A file that cannot be read or parsed (too big, cut off) is an
+       error, so --ack never writes an empty list over rows it could not see. */
     if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
-        return 0;
+        return fileio_errno_means_absent(err) ? 0 : -1;
     }
     if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
         jsonread_free(root);
         free(bytes);
-        return 0;
+        return -1;
     }
     free(bytes);
     for (i = 0; i < root->u.object.n; i++) {
@@ -477,7 +479,7 @@ static int read_halts(const char *path, char ***names, char ***events, size_t *n
     }
     if (list == NULL || list->type != JSON_ARRAY) {
         jsonread_free(root);
-        return 0;
+        return -1;
     }
     *names = (char **)calloc(list->u.array.n > 0U ? list->u.array.n : 1U, sizeof(char *));
     *events = (char **)calloc(list->u.array.n > 0U ? list->u.array.n : 1U, sizeof(char *));
