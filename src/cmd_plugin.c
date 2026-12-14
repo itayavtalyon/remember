@@ -1325,6 +1325,15 @@ static bool fold_name(const char *typed, char *out, size_t cap)
     return true;
 }
 
+/* A typed NAME is one plugin name segment, ^[a-z][a-z0-9_]{0,39}$, before it is joined into a
+   path. Only such a name can be installed, so any other one is not installed. */
+static bool name_ok(const char *name)
+{
+    char folded[NAME_CAP];
+
+    return name != NULL && strchr(name, '-') == NULL && fold_name(name, folded, sizeof(folded));
+}
+
 static int expand_cwd(const char *cwd, char *out, size_t cap)
 {
     const char *home = getenv("HOME");
@@ -2381,6 +2390,9 @@ static int ensure_plugin(const Store *store, const char *data, const char *name)
     if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
         return 0;
     }
+    if (!name_ok(name)) {
+        return 1;
+    }
     if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
         return -1;
     }
@@ -2516,6 +2528,10 @@ static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
         }
         return 0;
     }
+    if (!name_ok(name)) {
+        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
+        return REMEMBER_NOT_FOUND;
+    }
     err[0] = '\0';
     if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
@@ -2650,7 +2666,8 @@ static int print_removed(bool json, const char *name, size_t count, bool deleted
     char line[512];
 
     if (json) {
-        if (fprintf(app_out(), "{\"name\":\"%s\",\"brains\":%zu,\"deleted\":%s}", name, count,
+        if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
+            fprintf(app_out(), ",\"brains\":%zu,\"deleted\":%s}", count,
                     deleted ? "true" : "false") < 0) {
             return REMEMBER_ERR;
         }
@@ -2683,6 +2700,15 @@ static int print_removed(bool json, const char *name, size_t count, bool deleted
         return REMEMBER_ERR;
     }
     return 0;
+}
+
+/* P34-01: nothing was removed. --json still has data (a success object has data). */
+static int remove_nothing(bool json, const char *name)
+{
+    if (diag_plugin_not_installed(name) != 0) {
+        return REMEMBER_ERR;
+    }
+    return json ? print_removed(true, name, 0U, false) : 0;
 }
 
 static int cmd_remove(Store *store, bool json, int argc, const char **argv)
@@ -2719,6 +2745,9 @@ static int cmd_remove(Store *store, bool json, int argc, const char **argv)
         err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
         return REMEMBER_NOT_FOUND;
     }
+    if (!name_ok(name)) {
+        return remove_nothing(json, name);
+    }
     err[0] = '\0';
     if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
@@ -2752,7 +2781,7 @@ static int cmd_remove(Store *store, bool json, int argc, const char **argv)
             }
             if (have == PLUGIN_TRUST_UNTRUSTED) {
                 free(folder);
-                return diag_plugin_not_installed(name) != 0 ? REMEMBER_ERR : 0;
+                return remove_nothing(json, name);
             }
         }
     }
@@ -3090,7 +3119,7 @@ static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool 
     }
     {
         char *dir = sided(brain, ".d/plugins/");
-        char *folder = dir != NULL ? sided(dir, plugin) : NULL;
+        char *folder = dir != NULL && name_ok(plugin) ? sided(dir, plugin) : NULL;
         char *errlog = folder != NULL ? sided(folder, "/stderr.log") : NULL;
         char *bytes = NULL;
         size_t len = 0;

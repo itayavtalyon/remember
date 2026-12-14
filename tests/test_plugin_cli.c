@@ -502,6 +502,105 @@ TEST(plugin_remove_delete_data)
     home_end(&home);
 }
 
+/* Review of PR 92: a NAME is one plugin name segment. "..", "" and "../.." used to reach
+   fileio_remove_tree as <plugins>/.., <plugins>/ and <brain>.d/plugins/../.. */
+static void givenInstalledWakeWithData(Home *home, char *data_file, size_t cap)
+{
+    char dir[256];
+    char path[600];
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home->root);
+    write_plugin(dir, WAKE_DOC);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(home, false, add, 3, &out, &err), 0);
+    free(out);
+    free(err);
+    (void)snprintf(path, sizeof(path), "%s/remember/keep.txt", home->root);
+    harness_write_file(path, "keep");
+    (void)snprintf(path, sizeof(path), "%s.d/plugins", home->db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/plugins/wake", home->db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(data_file, cap, "%s/note", path);
+    harness_write_file(data_file, "keep");
+}
+
+static void assert_nothing_deleted(const Home *home, const char *data_file)
+{
+    char path[600];
+    struct stat st;
+
+    (void)snprintf(path, sizeof(path), "%s/remember/keep.txt", home->root);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    (void)snprintf(path, sizeof(path), "%s/remember/plugins/wake/plugin.json", home->root);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    (void)snprintf(path, sizeof(path), "%s/remember/trust.json", home->root);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    ASSERT_EQ_INT(stat(data_file, &st), 0);
+}
+
+TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing)
+{
+    Home home = home_begin();
+    char data_file[700];
+    const char *names[] = {"..", "", "../..", "wake/..", "Wake"};
+    size_t i = 0;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        const char *rm[] = {"plugin", "remove", names[i], "--delete-data"};
+        char *out = NULL;
+        char *err = NULL;
+
+        ASSERT_EQ_INT(run_at(&home, false, rm, 4, &out, &err), 0);
+        ASSERT_STR_CONTAINS(err, "isn't installed, so there was nothing to remove.");
+        free(out);
+        free(err);
+        assert_nothing_deleted(&home, data_file);
+    }
+    home_end(&home);
+}
+
+TEST(plugin_trust_and_enable_of_a_path_name_are_not_found)
+{
+    Home home = home_begin();
+    char data_file[700];
+    const char *trust[] = {"plugin", "trust", "../plugins/wake"};
+    const char *on[] = {"plugin", "enable", "../plugins/wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    ASSERT_EQ_INT(run_at(&home, false, trust, 3, &out, &err), 2);
+    free(out);
+    free(err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 2);
+    free(out);
+    free(err);
+    assert_nothing_deleted(&home, data_file);
+    home_end(&home);
+}
+
+TEST(plugin_remove_json_of_a_name_not_installed_has_data)
+{
+    Home home = home_begin();
+    const char *rm[] = {"plugin", "remove", "nosuch"};
+    char *out = NULL;
+    char *err = NULL;
+
+    ASSERT_EQ_INT(run_at(&home, true, rm, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"data\":{\"name\":\"nosuch\",\"brains\":0,\"deleted\":false}");
+    ASSERT_STR_CONTAINS(out, "\"code\":\"plugin_not_installed\"");
+    free(out);
+    free(err);
+    home_end(&home);
+}
+
 TEST(unknown_field_c35)
 {
     Home home = home_begin();
@@ -1936,6 +2035,9 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_missing_c19);
     RUN_TEST(plugin_remove_keeps_data_c37);
     RUN_TEST(plugin_remove_delete_data);
+    RUN_TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing);
+    RUN_TEST(plugin_trust_and_enable_of_a_path_name_are_not_found);
+    RUN_TEST(plugin_remove_json_of_a_name_not_installed_has_data);
     RUN_TEST(unknown_field_c35);
     RUN_TEST(hyphen_name_c36);
     RUN_TEST(plugin_status_json_exit_0);
