@@ -1106,6 +1106,18 @@ static int finish_install(Store *store, const char *data, const char *folder,
     return set_enabled(store, data, man->name, true, SETTING_LAYER_USER);
 }
 
+/* plugin.add.result data. */
+static int print_added(const char *name, const char *path, bool dev, bool updated)
+{
+    if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
+        fputs(",\"path\":", app_out()) < 0 || output_json_string(app_out(), path) != 0 ||
+        fprintf(app_out(), ",\"dev\":%s,\"updated\":%s}", dev ? "true" : "false",
+                updated ? "true" : "false") < 0) {
+        return REMEMBER_ERR;
+    }
+    return 0;
+}
+
 static int add_plugin(Store *store, bool json, int argc, const char **argv)
 {
     const char *dir = NULL;
@@ -1192,12 +1204,8 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
         }
         rc = finish_install(store, data, real, man, PLUGIN_TRUST_KIND_PLUGIN, true, true,
                             "remember plugin add --dev");
-        if (rc == 0 && json &&
-            (fprintf(app_out(), "{\"name\":") < 0 ||
-             output_json_string(app_out(), man->name) != 0 ||
-             fprintf(app_out(), ",\"path\":") < 0 || output_json_string(app_out(), real) != 0 ||
-             fputs(",\"dev\":true,\"updated\":false}", app_out()) < 0)) {
-            return REMEMBER_ERR;
+        if (rc == 0 && json) {
+            rc = print_added(man->name, real, true, false);
         }
         free(real);
         plugin_manifest_free(man);
@@ -1229,15 +1237,8 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
         bool updated = slot.backup != NULL;
 
         slot_keep(&slot);
-        if (json &&
-            (fprintf(app_out(), "{\"name\":") < 0 ||
-             output_json_string(app_out(), man->name) != 0 ||
-             fprintf(app_out(), ",\"path\":") < 0 || output_json_string(app_out(), dest) != 0 ||
-             fprintf(app_out(), ",\"dev\":false,\"updated\":%s}", updated ? "true" : "false") <
-                 0)) {
-            free(dest);
-            plugin_manifest_free(man);
-            return REMEMBER_ERR;
+        if (json) {
+            rc = print_added(man->name, dest, false, updated);
         }
     }
     free(dest);
