@@ -981,6 +981,48 @@ TEST(cli_import_incoming_dominates_updates)
     harness_remove_tree(dir);
 }
 
+/* Plan 23a: --from-db goes through the file merge, so a row whose key, body, tags, expiry and
+   delete state are the local row's is unchanged even when its vector is ahead (E7.2). */
+TEST(cli_import_identical_content_with_a_newer_vector_is_unchanged)
+{
+    char tmpl[] = "/tmp/remember-same-XXXXXX";
+    const char *dir = mkdtemp(tmpl);
+    char local[PATH_BUF];
+    char foreign[PATH_BUF];
+    char *dev = NULL;
+    CmdResult r;
+    const char *add[] = {"--json", "add", "--key", "k", "same"};
+    const char *imp[] = {"--json", "import", "--from-db", NULL};
+
+    ASSERT_TRUE(dir != NULL);
+    if (dir == NULL) {
+        return;
+    }
+    (void)snprintf(local, sizeof(local), "%s/local.db", dir);
+    (void)snprintf(foreign, sizeof(foreign), "%s/foreign.db", dir);
+    r = run_remember(local, add, sizeof(add) / sizeof(add[0]), NULL);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    ASSERT_EQ_INT(harness_copy_file(local, foreign), 0);
+    dev = read_sidecar_id(local);
+    ASSERT_TRUE(dev != NULL);
+    {
+        char vv_l[VV_BUF];
+        char vv_f[VV_BUF];
+        (void)snprintf(vv_l, sizeof(vv_l), "{\"%s\":1}", dev);
+        (void)snprintf(vv_f, sizeof(vv_f), "{\"%s\":2}", dev);
+        force_vv(local, 1, vv_l);
+        force_vv(foreign, 1, vv_f);
+    }
+    imp[3] = foreign;
+    r = run_import(local, foreign, imp, sizeof(imp) / sizeof(imp[0]));
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":0,\"updated\":0,\"unchanged\":1,");
+    cmd_result_free(&r);
+    free(dev);
+    harness_remove_tree(dir);
+}
+
 TEST(store_import_no_sidecar_copy_devices_stay_one)
 {
     char *local = make_temp_db_path();
@@ -2749,6 +2791,7 @@ void register_sync_import_tests(void)
     RUN_TEST(cli_conflict_accept_keep_both_concurrent_remints);
     RUN_TEST(cli_conflict_accept_keep_both_key_clash_keeps_incoming_sync_id);
     RUN_TEST(cli_import_incoming_dominates_updates);
+    RUN_TEST(cli_import_identical_content_with_a_newer_vector_is_unchanged);
     RUN_TEST(store_import_no_sidecar_copy_devices_stay_one);
     RUN_TEST(cli_conflict_accept_keep_local_and_incoming);
     RUN_TEST(cli_import_insert_and_accept_incoming_resync_the_fts_key);
