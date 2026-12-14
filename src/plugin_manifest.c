@@ -208,29 +208,29 @@ static char *vfmt_alloc(const char *fmt, va_list args) __attribute__((format(pri
 static char *vfmt_alloc(const char *fmt, va_list args)
 {
     /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list again;
+    va_list measure;
     int n = 0;
     char *out = NULL;
 
-    va_copy(again, args);
+    va_copy(measure, args);
     /* clang-analyzer-valist.Uninitialized is a false positive on both calls below: only LLVM 18
        on x86_64 (array va_list) reports it. The caller's va_start and the va_copy above run
        first; LLVM 22 and aarch64 report nothing. */
     /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
-    n = vsnprintf(NULL, 0, fmt, args);
+    n = vsnprintf(NULL, 0, fmt, measure);
+    va_end(measure);
     if (n < 0) {
-        va_end(again);
         return NULL;
     }
     out = (char *)malloc((size_t)n + 1U);
-    if (out != NULL) {
-        /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
-        if (vsnprintf(out, (size_t)n + 1U, fmt, again) != n) {
-            free(out);
-            out = NULL;
-        }
+    if (out == NULL) {
+        return NULL;
     }
-    va_end(again);
+    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
+    if (vsnprintf(out, (size_t)n + 1U, fmt, args) != n) {
+        free(out);
+        return NULL;
+    }
     return out;
 }
 
