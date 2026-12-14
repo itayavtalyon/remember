@@ -735,21 +735,23 @@ static int purge_old(const char *path, time_t now)
         return 0;
     }
     {
-        FILE *fp = fopen(path, "w");
+        /* A new 0600 file renamed over the log, so a symlink at the log's path is replaced,
+           never written through (the append already opens with O_NOFOLLOW). */
+        char *tmp = fileio_sibling_name(path, "tmp", &err);
+        int fd = tmp != NULL ? open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) : -1;
+        int rc = -1;
 
-        if (fp == NULL) {
-            free(out);
-            return -1;
+        if (fd >= 0) {
+            rc = write(fd, out, used) == (ssize_t)used ? 0 : -1;
+            rc = close(fd) == 0 && rc == 0 && rename(tmp, path) == 0 ? 0 : -1;
+            if (rc != 0) {
+                (void)unlink(tmp);
+            }
         }
-        if (fwrite(out, 1U, used, fp) != used || fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
-            (void)fclose(fp);
-            free(out);
-            return -1;
-        }
-        (void)fclose(fp);
+        free(tmp);
+        free(out);
+        return rc;
     }
-    free(out);
-    return 0;
 }
 
 static char *log_slot(const char *path, int n)

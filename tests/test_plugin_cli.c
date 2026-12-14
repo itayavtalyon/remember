@@ -587,6 +587,41 @@ TEST(plugin_trust_and_enable_of_a_path_name_are_not_found)
     home_end(&home);
 }
 
+/* Review of PR 92: the 30-day purge rewrote hooks.log with fopen("w"), so a symlink at that
+   path truncated and chmodded the file it pointed at. */
+TEST(hooks_log_purge_replaces_a_symlink_and_leaves_its_target)
+{
+    Home home = home_begin();
+    const char *old_line =
+        "{\"version\":1,\"at\":\"2000-01-01T00:00:00.000Z\",\"plugin\":\"wake\"}\n"
+        "a line with no date\n";
+    char target[600];
+    char log[600];
+    char *after = NULL;
+    size_t len = 0;
+    struct stat st;
+
+    (void)snprintf(target, sizeof(target), "%s/outside.txt", home.root);
+    harness_write_file(target, old_line);
+    ASSERT_EQ_INT(chmod(target, 0644), 0);
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    ASSERT_EQ_INT(symlink(target, log), 0);
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"version\":1,\"at\":\"2026-11-18T10:00:00."
+                                                   "000Z\",\"plugin\":\"wake\"}"),
+                  0);
+    after = harness_read_file(target, &len);
+    ASSERT_TRUE(after != NULL);
+    ASSERT_STREQ(after, old_line);
+    ASSERT_EQ_INT(stat(target, &st), 0);
+    ASSERT_EQ_INT((int)(st.st_mode & 0777), 0644);
+    ASSERT_EQ_INT(lstat(log, &st), 0);
+    ASSERT_TRUE(S_ISREG(st.st_mode));
+    free(after);
+    home_end(&home);
+}
+
 /* Review of PR 92: enable used to exit 0 when it could not clear crash_loop in index.json. */
 TEST(plugin_enable_fails_when_index_json_cannot_be_updated)
 {
@@ -2205,6 +2240,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_trust_and_enable_of_a_path_name_are_not_found);
     RUN_TEST(plugin_remove_json_of_a_name_not_installed_has_data);
     RUN_TEST(plugin_enable_fails_when_index_json_cannot_be_updated);
+    RUN_TEST(hooks_log_purge_replaces_a_symlink_and_leaves_its_target);
     RUN_TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read);
     RUN_TEST(unknown_field_c35);
     RUN_TEST(hyphen_name_c36);
