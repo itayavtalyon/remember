@@ -36,6 +36,7 @@ typedef struct {
     bool saw_body;
     bool saw_tag;
     int last_timeout_ms;
+    long long started_at[SPY_CAP];
     char event_ids[SPY_CAP][SPY_TEXT];
     char causes[SPY_CAP][SPY_TEXT];
     char depths[SPY_CAP][32];
@@ -118,6 +119,9 @@ static int spy_start(DispatchJob *job, int *handle, void *ctx)
         }
     }
     spy->last_timeout_ms = job->timeout_ms;
+    if (spy->calls < SPY_CAP) {
+        spy->started_at[spy->calls] = g_now;
+    }
     spy->calls++;
     spy->busy++;
     if (spy->busy > spy->max_busy) {
@@ -689,6 +693,26 @@ TEST(a_child_that_never_reads_a_big_stdin_still_times_out)
     ASSERT_EQ_INT(g_nsigs, 2);
     ASSERT_EQ_INT(g_sigs[0], SIGTERM);
     ASSERT_TRUE((long long)time(NULL) - started < 10);
+    free(text);
+    spy_reset();
+}
+
+/* The first write fills the pipe buffer, so the rest of a 300 KiB stdin must be fed inside the
+   timed loop while the child reads. */
+TEST(a_child_that_reads_a_big_stdin_gets_every_byte)
+{
+    DispatchJob job;
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"n=$(wc -c); [ $n -eq 307200 ]", NULL};
+    char *text = given_big_stdin();
+
+    spy_reset();
+    memset(&job, 0, sizeof(job));
+    job.argv = argv;
+    job.stdin_text = text;
+    job.timeout_ms = 10000;
+    ASSERT_EQ_INT(dispatch_execute(&job), 0);
+    ASSERT_FALSE(job.timed_out);
+    ASSERT_EQ_INT(job.exit_code, 0);
     free(text);
     spy_reset();
 }
@@ -1628,10 +1652,10 @@ static void given_hooker_changed_since_trust(void)
 {
     char *manifest = harness_hooker_manifest_path();
 
-    harness_write_file(manifest,
-                       "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
-                       "\"plugin_version\":\"9.9.9\",\"protocol\":1,\"actions\":[" ACTION(
-                           ALL_TYPES, "") "]}");
+    harness_write_file(
+        manifest,
+        "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+        "\"plugin_version\":\"9.9.9\",\"protocol\":1,\"actions\":[" ACTION(ALL_TYPES, "") "]}");
     free(manifest);
 }
 
@@ -1711,8 +1735,7 @@ TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory)
     root = home_begin(&db);
     script = harness_hooker_manifest_path();
     /* <plugins>/hooker/plugin.json -> <plugins>/hooker/run.sh, there before the trust hash. */
-    snprintf(script + strlen(script) - strlen("plugin.json"), strlen("plugin.json") + 1U,
-             "run.sh");
+    snprintf(script + strlen(script) - strlen("plugin.json"), strlen("plugin.json") + 1U, "run.sh");
     harness_write_file(script, "#!/bin/sh\nexit 0\n");
     ASSERT_EQ_INT(chmod(script, 0700), 0);
     harness_install_hooker(
@@ -1811,6 +1834,105 @@ TEST(the_dispatcher_leaves_a_persistent_action_pending)
     free(db);
 }
 
+TEST(a_failed_run_waits_until_next_retry_at_and_the_wait_doubles)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "retry me");
+    use_spy();
+    g_spy.exit_code = 1;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_TRUE(g_spy.calls >= 4);
+    ASSERT_EQ_INT((int)(g_spy.started_at[1] - g_spy.started_at[0]), 1);
+    ASSERT_EQ_INT((int)(g_spy.started_at[2] - g_spy.started_at[1]), 2);
+    ASSERT_EQ_INT((int)(g_spy.started_at[3] - g_spy.started_at[2]), 4);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(local_events_start_before_sync_and_sync_before_import)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *first = NULL;
+    char *second = NULL;
+    char *third = NULL;
+    Store *s = NULL;
+    const char *two[] = {"add", "second"};
+    const char *three[] = {"add", "third"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "first");
+    ASSERT_EQ_INT(run_at(db, false, two, 2, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(run_at(db, false, three, 2, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    /* rowid order is import, sync, local; the start order must be local, sync, import. */
+    sql_exec(db, "UPDATE outbox SET payload = json_set(payload, '$.cause.origin', 'import') "
+                 "WHERE rowid = (SELECT min(rowid) FROM outbox);");
+    sql_exec(db, "UPDATE outbox SET payload = json_set(payload, '$.cause.origin', 'sync') "
+                 "WHERE rowid = (SELECT min(rowid) + 1 FROM outbox);");
+    first = harness_sqlite_query_line(db, "SELECT event_id FROM outbox ORDER BY rowid LIMIT 1;");
+    second = harness_sqlite_query_line(db, "SELECT event_id FROM outbox ORDER BY rowid LIMIT 1 "
+                                           "OFFSET 1;");
+    third = harness_sqlite_query_line(db, "SELECT event_id FROM outbox ORDER BY rowid LIMIT 1 "
+                                          "OFFSET 2;");
+    ASSERT_TRUE(first != NULL && second != NULL && third != NULL);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 3);
+    ASSERT_STREQ(g_spy.event_ids[0], third);
+    ASSERT_STREQ(g_spy.event_ids[1], second);
+    ASSERT_STREQ(g_spy.event_ids[2], first);
+    free(first);
+    free(second);
+    free(third);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    sql_exec(db, "UPDATE outbox SET payload = json_set(payload, '$.cause.depth', 1);");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_STREQ(g_spy.depths[0], "2");
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -1827,6 +1949,7 @@ void register_dispatch_tests(void)
     RUN_TEST(stderr_log_capped_1mib_old_logs_deleted);
     RUN_TEST(a_child_that_exits_without_reading_a_big_stdin_does_not_end_the_dispatcher);
     RUN_TEST(a_child_that_never_reads_a_big_stdin_still_times_out);
+    RUN_TEST(a_child_that_reads_a_big_stdin_gets_every_byte);
     RUN_TEST(remember_call_invokes_the_host_once);
     RUN_TEST(chain_100_halts_and_rerun_resets_depth);
     RUN_TEST(retry_backoff_then_failed_and_dropped_at_7_days);
@@ -1847,6 +1970,9 @@ void register_dispatch_tests(void)
     RUN_TEST(a_timeout_past_int_max_is_the_longest_wait_not_a_wrapped_one);
     RUN_TEST(a_refused_start_in_a_row_a_week_old_drops_the_row);
     RUN_TEST(the_dispatcher_leaves_a_persistent_action_pending);
+    RUN_TEST(a_failed_run_waits_until_next_retry_at_and_the_wait_doubles);
+    RUN_TEST(local_events_start_before_sync_and_sync_before_import);
+    RUN_TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
