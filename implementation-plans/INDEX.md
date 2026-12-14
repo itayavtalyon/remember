@@ -55,7 +55,7 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 30. Plan: [Plugin settings keys](30-plugin-settings-keys.md). Done when: Boolean type, generated `plugin.<name>.*` keys. Needs 25 ✅.
 - 31. Plan: [Events and outbox insert](31-events-and-outbox-insert.md). Done when: Five write events, the write-time filter, the outbox row. Needs 25, 27a, 30 ✅.
 - 32. Plan: [Expiry sweep](32-expiry-sweep.md). Done when: `expired_at`, `brain sweep`, `purge`, `delete --expired`. Needs 26, 31 ✅.
-- 33. Plan: [Plugin trust](33-plugin-trust.md). Done when: `trust.json`, confirm, hash check. Needs 25.
+- 33. Plan: [Plugin trust](33-plugin-trust.md). Done when: `trust.json`, confirm, hash check. Needs 25 ✅.
 - 34. Plan: [Plugin commands](34-plugin-commands.md). Done when: `plugin hook`, `plugin add/list/show/enable/disable/trust/remove/log/status`. Needs 30, 33.
 - 35. Plan: [Dispatcher](35-dispatcher.md). Done when: Pre-flight, detached dispatch, once-runs, allow list, kill switch, rerun. Needs 27a, 29, 31, 32, 33.
 - 36. Plan: [Persistent processes](36-persistent-processes.md). Done when: Sockets, ping, strikes, crash loop, `index.json`, backfill. Needs 35. Not blocked: X1 answered.
