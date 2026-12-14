@@ -3097,6 +3097,8 @@ static int scan_file(const char *path, const char *plugin, time_t cutoff, bool u
 static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool use_cutoff,
                      bool json, bool follow, size_t *seen, size_t *shown)
 {
+    /* seen and shown hold two counts: [0] the run records, [1] the stderr.log lines. One
+       shared count lost a run written after a stderr line and printed that line again. */
     char *live = sided(brain, ".d/hooks.log");
     int slot = 0;
     int rc = 0;
@@ -3137,7 +3139,7 @@ static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool 
                 const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
                 size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
 
-                if (*seen >= *shown && json && follow) {
+                if (seen[1] >= shown[1] && json && follow) {
                     char *line = (char *)malloc(n + 1U);
                     char now[STAMP_CAP];
 
@@ -3165,11 +3167,11 @@ static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool 
                         return -1;
                     }
                     free(line);
-                    (*shown)++;
-                } else if (*seen >= *shown) {
-                    (*shown)++;
+                    shown[1]++;
+                } else if (seen[1] >= shown[1]) {
+                    shown[1]++;
                 }
-                (*seen)++;
+                seen[1]++;
                 if (nl == NULL) {
                     break;
                 }
@@ -3190,8 +3192,8 @@ static int cmd_log(const Store *store, bool json, int argc, const char **argv)
     long long since_ms = 0;
     int i = 0;
     time_t cutoff = 0;
-    size_t seen = 0;
-    size_t shown = 0;
+    size_t seen[2] = {0U, 0U};
+    size_t shown[2] = {0U, 0U};
     int rc = 0;
 
     for (i = 0; i < argc; i++) {
@@ -3226,10 +3228,11 @@ static int cmd_log(const Store *store, bool json, int argc, const char **argv)
     if (json && !follow && fputs("{\"entries\":[", app_out()) < 0) {
         return REMEMBER_ERR;
     }
-    rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, &seen, &shown);
+    rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, seen, shown);
     while (rc == 0 && follow && follow_more() == 1) {
-        seen = 0;
-        rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, &seen, &shown);
+        seen[0] = 0U;
+        seen[1] = 0U;
+        rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, seen, shown);
     }
     if (rc == 0 && json && !follow && fputc(']', app_out()) == EOF) {
         return REMEMBER_ERR;

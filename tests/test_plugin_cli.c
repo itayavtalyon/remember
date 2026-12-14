@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Plan 34 (specs/PLUGIN-CLI.md). */
@@ -828,6 +829,78 @@ TEST(log_follow_json_skipped_source_is_plugin_run)
     ASSERT_STR_CONTAINS(out, "\"plugin\":\"wake\"");
     ASSERT_STR_CONTAINS(out, "\"action\":\"run\"");
     ASSERT_STR_CONTAINS(out, "\"count\":2");
+    free(out);
+    free(err);
+    home_end(&home);
+}
+
+static void sleep_ms(long ms)
+{
+    struct timespec ts = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000L};
+
+    (void)nanosleep(&ts, NULL);
+}
+
+static size_t count_of(const char *text, const char *needle)
+{
+    size_t n = 0;
+    const char *p = text;
+
+    while (p != NULL && (p = strstr(p, needle)) != NULL) {
+        n++;
+        p += strlen(needle);
+    }
+    return n;
+}
+
+/* Review of PR 92: follow kept one count for hooks.log and stderr.log, so a run written after
+   the first scan was skipped and the old stderr line printed again. A child writes the run
+   while follow polls stdin (every 200ms), then closes stdin to stop it. */
+TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
+{
+    Home home = home_begin();
+    const char *args[] = {"plugin", "log", "wake", "--follow"};
+    char path[600];
+    char *out = NULL;
+    char *err = NULL;
+    int fds[2] = {-1, -1};
+    int saved = dup(STDIN_FILENO);
+    pid_t child = -1;
+    int status = 0;
+
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"version\":1,\"at\":\"2026-11-18T10:00:00."
+                                                   "000Z\",\"event\":\"memory.created\","
+                                                   "\"plugin\":\"wake\",\"action\":\"run\"}"),
+                  0);
+    (void)snprintf(path, sizeof(path), "%s.d/plugins", home.db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/plugins/wake", home.db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/plugins/wake/stderr.log", home.db);
+    harness_write_file(path, "old stderr line\n");
+    ASSERT_TRUE(saved >= 0);
+    ASSERT_EQ_INT(pipe(fds), 0);
+    child = fork();
+    if (child == 0) {
+        (void)close(fds[0]);
+        sleep_ms(300);
+        (void)plugin_hooks_log_append(home.db, "{\"version\":1,\"at\":\"2026-11-18T10:05:00.000Z\","
+                                               "\"event\":\"memory.updated\",\"plugin\":\"wake\","
+                                               "\"action\":\"run\"}");
+        sleep_ms(700);
+        (void)close(fds[1]);
+        _exit(0);
+    }
+    ASSERT_TRUE(child > 0);
+    ASSERT_EQ_INT(close(fds[1]), 0);
+    ASSERT_EQ_INT(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
+    ASSERT_EQ_INT(run_at(&home, true, args, 4, &out, &err), 0);
+    ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+    ASSERT_EQ_INT(close(saved), 0);
+    ASSERT_EQ_INT(close(fds[0]), 0);
+    ASSERT_EQ_INT((int)waitpid(child, &status, 0), (int)child);
+    ASSERT_EQ_INT((int)count_of(out, "\"event\":\"memory.updated\""), 1);
+    ASSERT_EQ_INT((int)count_of(out, "\"line\":\"old stderr line\""), 1);
     free(out);
     free(err);
     home_end(&home);
@@ -2103,6 +2176,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_status_json_exit_0);
     RUN_TEST(hooks_log_rotation_5mb_3_files_30_days);
     RUN_TEST(log_follow_json_skipped_source_is_plugin_run);
+    RUN_TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once);
     RUN_TEST(processes_off_plugin_hook_unsupported);
     RUN_TEST(plugin_log_stdin_wait_times_out_and_stops_on_eof);
     RUN_TEST(plugin_list_show_status_and_json);
