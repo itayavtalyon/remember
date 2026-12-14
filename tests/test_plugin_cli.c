@@ -712,6 +712,10 @@ TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read)
     size_t at = 0;
 
     ASSERT_TRUE(big != NULL);
+    if (big == NULL) {
+        home_end(&home);
+        return;
+    }
     at = (size_t)snprintf(big, 70000U,
                           "{\"format\":\"remember-loop-halted\",\"version\":1,"
                           "\"entries\":[{\"name\":\"p0\",\"event_id\":\"e\"}");
@@ -949,7 +953,15 @@ TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
     harness_write_file(path, "old stderr line\n");
     ASSERT_TRUE(saved >= 0);
     ASSERT_EQ_INT(pipe(fds), 0);
-    child = fork();
+    child = saved >= 0 && fds[0] >= 0 ? fork() : -1;
+    if (child < 0) {
+        ASSERT_TRUE(child > 0);
+        if (saved >= 0) {
+            (void)close(saved);
+        }
+        home_end(&home);
+        return;
+    }
     if (child == 0) {
         (void)close(fds[0]);
         sleep_ms(300);
@@ -960,7 +972,6 @@ TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
         (void)close(fds[1]);
         _exit(0);
     }
-    ASSERT_TRUE(child > 0);
     ASSERT_EQ_INT(close(fds[1]), 0);
     ASSERT_EQ_INT(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
     ASSERT_EQ_INT(run_at(&home, true, args, 4, &out, &err), 0);
