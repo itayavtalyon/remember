@@ -327,7 +327,6 @@ static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc 
     const char *p = bytes;
     const char *end = bytes + len;
     int line = 1;
-    int rc = 1;
     CsvRow row;
     size_t cap = 0;
     bool header = false;
@@ -347,6 +346,8 @@ static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc 
         return import_not_export(doc, base);
     }
     while (p < end) {
+        int rc = 0;
+
         if (!row_read(&p, end, &line, &row)) {
             return -1;
         }
