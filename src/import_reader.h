@@ -15,6 +15,10 @@
 /* A heap copy of n bytes plus a NUL, or NULL out of memory. */
 char *import_dup_bytes(const char *s, size_t n);
 
+/* Room for one more entry in doc->entries, whose capacity is *cap (doubling). false out of
+   memory. */
+bool import_entries_grow(ImportDoc *doc, size_t *cap);
+
 /* The last path component of path (the whole path when it has no '/'). */
 const char *import_basename_of(const char *path);
 

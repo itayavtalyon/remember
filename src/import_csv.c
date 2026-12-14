@@ -202,27 +202,26 @@ static const JsonValue *string_field(const CsvRow *row, int col, JsonValue *slot
     return slot;
 }
 
-/* A JSON cell as a tree. *shape_bad when the cell holds no JSON value. false out of memory.
- *out stays NULL for an absent cell. */
-static bool json_field(const CsvRow *row, int col, JsonValue **out, bool *shape_bad)
+/* A JSON cell as a tree. *shape_bad when the cell holds no JSON value; *out stays NULL for an
+   absent cell. JSONREAD_ERR_OOM, and JSONREAD_ERR_NUL for a \u0000 escape (a whole-file failure:
+   decision:plan23-review-g3-nul-is-import-parse), end the read; any other status is JSONREAD_OK. */
+static JsonReadStatus json_field(const CsvRow *row, int col, JsonValue **out, bool *shape_bad)
 {
     const char *c = cell_text(row, col);
     JsonReadStatus st = JSONREAD_OK;
 
     *out = NULL;
     if (c == NULL) {
-        return true;
+        return JSONREAD_OK;
     }
     st = jsonread_parse(c, strlen(c), out);
-    if (st == JSONREAD_ERR_OOM) {
-        return false;
-    }
     *shape_bad = (st != JSONREAD_OK);
-    return true;
+    return (st == JSONREAD_ERR_OOM || st == JSONREAD_ERR_NUL) ? st : JSONREAD_OK;
 }
 
-/* One data row into doc->entries (and doc->links). false out of memory. */
-static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_t *cap)
+/* One data row into doc->entries (and doc->links). 1 fine, 0 not an export (a NUL escape in a
+   JSON cell), -1 out of memory. */
+static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_t *cap)
 {
     JsonValue slots[IF_COUNT];
     JsonValue poison;
@@ -236,17 +235,11 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     bool vv_bad = false;
     bool links_bad = false;
     ImportMemory *m = NULL;
+    JsonReadStatus st = JSONREAD_OK;
     bool fine = true;
 
-    if (doc->nentries == *cap) {
-        size_t next = (*cap == 0U) ? (size_t)CSV_FIRST_CAP : *cap * 2U;
-        ImportMemory *grown = (ImportMemory *)realloc((void *)doc->entries, next * sizeof(*grown));
-
-        if (grown == NULL) {
-            return false;
-        }
-        doc->entries = grown;
-        *cap = next;
+    if (!import_entries_grow(doc, cap)) {
+        return -1;
     }
     m = &doc->entries[doc->nentries];
     memset(m, 0, sizeof(*m));
@@ -254,12 +247,12 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     m->line = row->line;
     m->file = import_dup_bytes(base, strlen(base));
     if (m->file == NULL) {
-        return false;
+        return -1;
     }
     if (row->ncells != (size_t)CSV_COLUMNS) {
         m->bad = true;
         m->bad_message = "column count does not match the header";
-        return true;
+        return 1;
     }
     memset(&poison, 0, sizeof(poison));
     poison.type = JSON_BOOL; /* a cell that is no JSON: every shape check refuses it */
@@ -270,10 +263,17 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     f[IF_UPDATED_AT] = string_field(row, COL_UPDATED_AT, &slots[IF_UPDATED_AT]);
     f[IF_EXPIRES_AT] = string_field(row, COL_EXPIRES_AT, &slots[IF_EXPIRES_AT]);
     f[IF_DELETED_AT] = string_field(row, COL_DELETED_AT, &slots[IF_DELETED_AT]);
-    fine = json_field(row, COL_TAGS, &tags, &tags_bad) &&
-           json_field(row, COL_CREATED_BY, &actor, &actor_bad) &&
-           json_field(row, COL_VERSION_VECTOR, &vvec, &vv_bad) &&
-           json_field(row, COL_LINKS, &links, &links_bad);
+    st = json_field(row, COL_TAGS, &tags, &tags_bad);
+    if (st == JSONREAD_OK) {
+        st = json_field(row, COL_CREATED_BY, &actor, &actor_bad);
+    }
+    if (st == JSONREAD_OK) {
+        st = json_field(row, COL_VERSION_VECTOR, &vvec, &vv_bad);
+    }
+    if (st == JSONREAD_OK) {
+        st = json_field(row, COL_LINKS, &links, &links_bad);
+    }
+    fine = (st == JSONREAD_OK);
     if (fine) {
         f[IF_TAGS] = tags_bad ? &poison : tags;
         f[IF_CREATED_BY] = actor_bad ? &poison : actor;
@@ -292,7 +292,10 @@ static bool record_add(ImportDoc *doc, const CsvRow *row, const char *base, size
     jsonread_free(actor);
     jsonread_free(vvec);
     jsonread_free(links);
-    return fine;
+    if (st == JSONREAD_ERR_NUL) {
+        return 0;
+    }
+    return fine ? 1 : -1;
 }
 
 /* The settings file beside path: <basename without .csv>.settings.json in the same folder.
@@ -317,12 +320,14 @@ static char *settings_path(const char *path)
     return out;
 }
 
-/* All rows of bytes into doc. 1 fine, 0 not an export (header), -1 out of memory. */
+/* All rows of bytes into doc. 1 fine, 0 not an export (the header, or a NUL escape), -1 out of
+   memory. */
 static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc *doc)
 {
     const char *p = bytes;
     const char *end = bytes + len;
     int line = 1;
+    int rc = 1;
     CsvRow row;
     size_t cap = 0;
     bool header = false;
@@ -345,11 +350,14 @@ static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc 
         if (!row_read(&p, end, &line, &row)) {
             return -1;
         }
-        if (!record_add(doc, &row, base, &cap)) {
-            row_free(&row);
+        rc = record_add(doc, &row, base, &cap);
+        row_free(&row);
+        if (rc < 0) {
             return -1;
         }
-        row_free(&row);
+        if (rc == 0) {
+            return import_not_export(doc, base);
+        }
     }
     return 1;
 }

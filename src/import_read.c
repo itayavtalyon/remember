@@ -7,13 +7,14 @@
 #include "normalize.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "test_alloc.h" /* IWYU pragma: keep */
 
-enum { DECIMAL_BASE = 10 };
+enum { DECIMAL_BASE = 10, IMPORT_FIRST_CAP = 32 };
 
 char *import_dup_bytes(const char *s, size_t n)
 {
@@ -49,6 +50,37 @@ const char *import_basename_of(const char *path)
         }
     }
     return (slash != NULL) ? (slash + 1) : path;
+}
+
+bool import_entries_grow(ImportDoc *doc, size_t *cap)
+{
+    ImportMemory *grown = NULL;
+    size_t next = 0;
+
+    if (doc->nentries < *cap) {
+        return true;
+    }
+    next = (*cap == 0U) ? (size_t)IMPORT_FIRST_CAP : *cap * 2U;
+    grown = (ImportMemory *)realloc((void *)doc->entries, next * sizeof(*grown));
+    if (grown == NULL) {
+        return false;
+    }
+    doc->entries = grown;
+    *cap = next;
+    return true;
+}
+
+char *import_source_name(const char *path)
+{
+    size_t end = strlen(path);
+    size_t start = 0;
+
+    while (end > 1U && path[end - 1U] == '/') {
+        end--;
+    }
+    for (start = end; start > 0U && path[start - 1U] != '/'; start--) {
+    }
+    return import_dup_bytes(path + start, end - start);
 }
 
 static bool name_in(const char *key, const char *const *names)
@@ -838,10 +870,9 @@ int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno)
     if (!fileio_exists(path)) {
         return 1;
     }
-    if (!fileio_is_regular(path) || fileio_read_all(path, &bytes, &len, sys_errno) != 0) {
-        if (!fileio_is_regular(path)) {
-            *sys_errno = EINVAL;
-        }
+    /* Checked on the open descriptor: a FIFO, a folder or a device is EINVAL, and one swapped in
+       after the check above cannot hang the read (standard:c). */
+    if (fileio_read_regular(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
         doc->io_path = dup_cstr(path);
         if (doc->io_path == NULL) {
             *sys_errno = ENOMEM;

@@ -32,21 +32,6 @@ static char *label_copy(const char *text, size_t n)
     return out;
 }
 
-/* Basename for conflicts.origin: the last path component, without trailing slashes, so
-   --from-md dir/ is named dir. Heap, NULL out of memory. */
-static char *import_basename(const char *path)
-{
-    size_t end = strlen(path);
-    size_t start = 0;
-
-    while (end > 1U && path[end - 1U] == '/') {
-        end--;
-    }
-    for (start = end; start > 0U && path[start - 1U] != '/'; start--) {
-    }
-    return label_copy(path + start, end - start);
-}
-
 /* The import reply: the settings skip warnings (ST-8.3a, the same lines as
    settings import), then the JSON data object or one plain line of counts. */
 static int import_write(const Store *s, bool json, const StoreImportResult *r)
@@ -153,7 +138,8 @@ typedef struct {
 /* --origin LABEL, else the source's basename (conflicts.origin). */
 static char *import_origin(const ImportArgs *a, const char *path)
 {
-    return (a->origin != NULL) ? label_copy(a->origin, strlen(a->origin)) : import_basename(path);
+    return (a->origin != NULL) ? label_copy(a->origin, strlen(a->origin))
+                               : import_source_name(path);
 }
 
 /* The store's status as the exit code, else the reply; frees the result. */

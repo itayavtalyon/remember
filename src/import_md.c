@@ -3,10 +3,12 @@
 #include "import_reader.h"
 #include "import_validate.h"
 #include "jsonread.h"
+#include "normalize.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +20,7 @@
  * front matter (D32) and a body. The front matter lines are `<field>: <JSON>`.
  */
 
-enum { MD_FIRST_CAP = 32, MD_NAME_MIN = 4, MD_BINS = 3, MD_FIELD_MAX = 32 };
+enum { MD_FIRST_CAP = 32, MD_NAME_MIN = 4, MD_BINS = 3 };
 
 /* The three bin folders export writes, in the order import reads them. */
 static const char *const k_bin_dirs[MD_BINS] = {"memories", "expired", "deleted"};
@@ -143,7 +145,9 @@ static void fields_free(Fields *f)
     memset(f, 0, sizeof(*f));
 }
 
-typedef enum { LINE_OK, LINE_BAD, LINE_OOM } LineStatus;
+/* LINE_NUL: a value holds a \u0000 escape, a whole-file failure
+   (decision:plan23-review-g3-nul-is-import-parse). */
+typedef enum { LINE_OK, LINE_BAD, LINE_NUL, LINE_OOM } LineStatus;
 
 /* One front-matter line into f. LINE_BAD sets f->bad_line. An unknown name is kept in
  *unknown (heap, the first one) and the line is otherwise ignored. */
@@ -171,8 +175,8 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         return LINE_BAD;
     }
     nlen = (size_t)(colon - s);
-    if (nlen == 0U || nlen >= (size_t)MD_FIELD_MAX) {
-        return LINE_BAD;
+    if (nlen == 0U || !utf8_is_valid(s, nlen)) {
+        return LINE_BAD; /* no JSON member name could be this: the unknown_field reply prints it */
     }
     name = name_find(s, nlen);
     if (name == NULL) {
@@ -197,6 +201,9 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     if (st == JSONREAD_ERR_OOM) {
         return LINE_OOM;
     }
+    if (st == JSONREAD_ERR_NUL) {
+        return LINE_NUL;
+    }
     if (st != JSONREAD_OK) {
         return LINE_BAD;
     }
@@ -211,24 +218,6 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     }
     f->bad_line = 0;
     return LINE_OK;
-}
-
-static bool entries_grow(ImportDoc *doc, size_t *cap)
-{
-    ImportMemory *grown = NULL;
-    size_t next = 0;
-
-    if (doc->nentries < *cap) {
-        return true;
-    }
-    next = (*cap == 0U) ? (size_t)MD_FIRST_CAP : *cap * 2U;
-    grown = (ImportMemory *)realloc((void *)doc->entries, next * sizeof(*grown));
-    if (grown == NULL) {
-        return false;
-    }
-    doc->entries = grown;
-    *cap = next;
-    return true;
 }
 
 /* The fields into m, then its links. false out of memory. */
@@ -261,7 +250,8 @@ static bool record_fill(ImportDoc *doc, ImportMemory *m, Fields *f, char *body, 
     return fine;
 }
 
-/* One file into doc: a memory, bad or not, and its links. 1 fine, -1 out of memory. */
+/* One file into doc: a memory, bad or not, and its links. 1 fine, 0 not an export (a NUL escape),
+   -1 out of memory. */
 static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, const char *rel)
 {
     FrontMatter span = {0, 0, 0};
@@ -276,7 +266,7 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
     bool fine = true;
 
     memset(&f, 0, sizeof(f));
-    if (!entries_grow(doc, cap)) {
+    if (!import_entries_grow(doc, cap)) {
         return -1;
     }
     m = &doc->entries[doc->nentries];
@@ -290,9 +280,9 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
     while (has_fm && st == LINE_OK && line_next(&l, &s, &n)) {
         st = fm_line(&f, &(FmLine){s, n, l.line, {0}}, &doc->unknown_field);
     }
-    if (st == LINE_OOM) {
+    if (st == LINE_OOM || st == LINE_NUL) {
         fields_free(&f);
-        return -1;
+        return (st == LINE_NUL) ? 0 : -1;
     }
     if (st == LINE_BAD) {
         m->bad = true;
@@ -429,13 +419,16 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
             *sys_errno = ENOMEM;
             rc = -1;
         } else if (fileio_is_plain_file(path)) {
-            if (fileio_read_all(path, &bytes, &len, sys_errno) != 0) {
+            /* The descriptor is checked too: a FIFO put there after lstat is EINVAL, not a hang. */
+            if (fileio_read_regular(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
                 rc = -1;
             } else if (memchr(bytes, '\0', len) != NULL) {
                 rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
-            } else if (file_read(doc, cap, bytes, len, rel) < 0) {
-                *sys_errno = ENOMEM;
-                rc = -1;
+            } else {
+                rc = file_read(doc, cap, bytes, len, rel);
+                if (rc < 0) {
+                    *sys_errno = ENOMEM;
+                }
             }
         }
         free(bytes);
@@ -499,7 +492,11 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
     }
     rc = folders_read(doc, dir, sys_errno);
     if (rc == 0) {
-        (void)import_not_export(doc, import_basename_of(dir));
+        char *name = import_source_name(dir); /* dir/ is named dir, as in conflicts.origin */
+
+        *sys_errno = ENOMEM; /* read only when name is NULL */
+        rc = (name != NULL) ? import_not_export(doc, name) : -1;
+        free(name);
     }
     if (rc == 1) {
         rc = (import_validate_memories(doc->entries, doc->nentries) == 0) ? 1 : -1;

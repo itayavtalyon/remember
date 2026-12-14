@@ -19,10 +19,10 @@ Keys and tags are stored normalized, a NUL is refused, and the `id` is lowercase
 - From every cell that starts with `'`, exactly one leading `'` is removed before anything else reads the cell. An empty cell means absent (D31). `updated_by` and `bin` are read and ignored.
 - `tags`, `created_by`, `version_vector` and `links` are JSON text. `links` is the memory's own links; each link's `from` is the row's `id` whatever the object says. A row with links and no `id` gets `invalid link` for each link.
 - A row with another number of cells than the header is a bad record `column count does not match the header`; `errors[].line` is the physical line where the row starts (the header is line 1); `file` is the CSV's basename.
-- A NUL anywhere in the file is `import_parse`.
+- A NUL anywhere in the file, or a `\u0000` escape in a JSON cell, is `import_parse`.
 - Settings: `<CSV name without .csv>.settings.json` in the same folder, and no other name (`brain.csv` reads `brain.settings.json`; a `settings.json` beside it is not read). Absent: no settings row. Present and not a `remember-settings-export` document: `import_parse`. Present and unreadable: exit 1 `import_parse`, naming that file.
 
-**Open:** quoting that RFC 4180 refuses (a quote in an unquoted cell, text after a closing quote, an unterminated quote, a blank line) is read leniently, and ends as the column-count error when it swallows rows. A JSON cell that is not JSON gives the field's own message. A CSV name without `.csv` reads `<name>.settings.json`. The sentence for a settings file that is no settings document is the JSON one. Invalid UTF-8 in a body is stored as it stands.
+**Open:** quoting that RFC 4180 refuses (a quote in an unquoted cell, text after a closing quote, an unterminated quote, a blank line) is read leniently, and ends as the column-count error when it swallows rows. A JSON cell that is not JSON gives the field's own message. A CSV name without `.csv` reads `<name>.settings.json`. The sentence for a settings file that is no settings document is the JSON one. Invalid UTF-8 in a body makes the record bad with `body is missing`, the message the body check gives today (the message is open).
 
 ## `--from-md`
 
@@ -30,10 +30,10 @@ Keys and tags are stored normalized, a NUL is refused, and the `id` is lowercase
 
 - The folder holds `memories/`, `expired/` and `deleted/`: when any exists, only `*.md` files directly inside the ones that exist are read, in that order, each in name order. Otherwise only `*.md` files directly in the folder. No recursion. Only regular files count; a symlink, a FIFO or a folder named `x.md` is skipped. `README.txt`, `manifest.json` and every other file are ignored. `settings.json` in the folder itself is the settings document.
 - Front matter exists only when line 1 is exactly `---` and a later line is exactly `---` (D32). Otherwise the whole file, trimmed, is the body. A body line that is `---` after the closing fence stays in the body.
-- Each front-matter line is `<field>: <JSON>`. Fields: `id`, `key`, `tags`, `created_by`, `created_at`, `updated_at`, `expires_at`, `deleted_at`, `version_vector`, `links`; `updated_by` and `remember_export` are known and ignored. A repeated known field, a line of another shape, or a value that is not JSON is the bad record `invalid front matter`, at that line.
+- Each front-matter line is `<field>: <JSON>`. Fields: `id`, `key`, `tags`, `created_by`, `created_at`, `updated_at`, `expires_at`, `deleted_at`, `version_vector`, `links`; `updated_by` and `remember_export` are known and ignored. A repeated known field, a line of another shape (a field name that is not valid UTF-8 included), or a value that is not JSON is the bad record `invalid front matter`, at that line.
 - A bad record's `errors[].line` is the front-matter line of the field at fault (`id is not a UUID` at the `id` line, `invalid timestamp` at the timestamp's line, `duplicate id` at the repeat's `id` line); `body is empty` and other whole-file problems are line 1. `file` is the path relative to the folder (`memories/x--abc.md`). A link's line is the `links:` line.
 - `links` objects get `from` equal to the file's `id`, whatever the object says. A file with links and no `id` gets `invalid link` for each. A link object with a repeated member is `duplicate field`.
-- A NUL in any file is `import_parse` for the whole import.
+- A NUL in any file, or a `\u0000` escape in a front-matter value, is `import_parse` for the whole import.
 - `conflicts.origin` is the folder's name (trailing slashes ignored), or `--origin`.
 
 **Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. Names ending `.md` include dot files. The settings sentence is as for CSV.

@@ -172,16 +172,6 @@ bool fileio_is_dir(const char *path)
     return S_ISDIR(st.st_mode) != 0;
 }
 
-bool fileio_is_regular(const char *path)
-{
-    struct stat st;
-
-    if (stat(path, &st) != 0) {
-        return false;
-    }
-    return S_ISREG(st.st_mode) != 0;
-}
-
 bool fileio_is_plain_file(const char *path)
 {
     struct stat st;

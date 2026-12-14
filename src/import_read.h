@@ -88,6 +88,10 @@ typedef struct {
 
 void import_doc_free(ImportDoc *doc);
 
+/* The name of an import source for conflicts.origin and messages: the last path component,
+   without trailing slashes, so --from-md dir/ is named dir. Heap, NULL out of memory. */
+char *import_source_name(const char *path);
+
 /*
  * Read a remember-export JSON file through fileio + jsonread. On a whole-file
  * failure, returns 0 with doc->parse_message set. On I/O failure returns -1

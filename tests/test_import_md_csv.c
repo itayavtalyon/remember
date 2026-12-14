@@ -317,6 +317,36 @@ TEST(import_csv_nul_byte_is_import_parse)
     free(dst);
 }
 
+/* A good row, then a row whose JSON cell holds a \u0000 escape: the whole file is import_parse
+   and the good row is not written (decision:plan23-review-g3-nul-is-import-parse). */
+static void then_csv_nul_escape_is_import_parse(const char *row)
+{
+    char *dst = given_brain();
+    char text[ROWS_BUF];
+    CmdResult r;
+
+    (void)snprintf(text, sizeof text, CSV_HEAD "\r\n" ROW(Q(ID_B), "", Q("good"), "", "", "") "%s",
+                   row);
+    r = import_csv(dst, "-nulesc.csv", text);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+    ASSERT_STR_CONTAINS(r.out, "-nulesc.csv\\\" isn't a remember export.");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    free(dst);
+}
+
+TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse)
+{
+    then_csv_nul_escape_is_import_parse(ROW(Q(ID_A), "", Q("b"), Q("[\"\"a\\u0000b\"\"]"), "", ""));
+    then_csv_nul_escape_is_import_parse(Q(ID_A) ",," Q("b") ",,\"{\"\"kind\"\":\"\"h\\u0000\"\"}\""
+                                                            ",,,,,,,,\r\n");
+    then_csv_nul_escape_is_import_parse(
+        ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\\u0000\"\":1}"), ""));
+    then_csv_nul_escape_is_import_parse(
+        ROW(Q(ID_A), "", Q("b"), "", "", Q("[{\"\"to\"\":\"\"\\u0000\"\"}]")));
+}
+
 /* One bad cell: the row is the one error and the other row commits. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the row, then the message
 static void then_csv_row_bad(const char *row, const char *message)
@@ -802,11 +832,11 @@ TEST(import_md_bad_front_matter_names_its_line)
     then_md_bad(FM_TOP "\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "key: nope\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "key: \"a\" \"b\"\n---\nb\n", 3, "invalid front matter");
-    then_md_bad(FM_TOP "key: \"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "updated_by: nope\nupdated_by: null\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "remember_export: 1\nremember_export: 1\n---\nb\n", 4,
                 "invalid front matter");
     then_md_bad(FM_TOP "links: []\nlinks: []\n---\nb\n", 4, "invalid front matter");
+    then_md_bad(FM_TOP "x\xff\xfe: 1\n---\nb\n", 3, "invalid front matter");
 }
 
 TEST(import_md_bad_fields_name_their_front_matter_line)
@@ -901,7 +931,9 @@ TEST(import_md_unknown_front_matter_field_warns_once_and_still_imports)
     char want[WANT_BUF];
     CmdResult r;
 
-    put(dir, "a.md", "---\nid: \"" ID_A "\"\nsource: \"x\"\nother: 1\n---\nAlpha\n");
+    put(dir, "a.md",
+        "---\nid: \"" ID_A "\"\nsource: \"x\"\nother: 1\n"
+        "a_custom_field_name_longer_than_thirty_two_bytes: 1\n---\nAlpha\n");
     put(dir, "b.md", "---\nsync_id: \"" ID_B "\"\n---\nBeta\n");
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
@@ -1055,6 +1087,7 @@ TEST(import_md_nul_byte_in_any_file_is_import_parse)
     char *dst = given_brain();
     char *dir = given_dir(dst, "-nul");
     char path[PATH_BUF];
+    char slashed[PATH_BUF];
     CmdResult r;
 
     put(dir, "a.md", MD_A);
@@ -1064,6 +1097,25 @@ TEST(import_md_nul_byte_in_any_file_is_import_parse)
 
         write_bytes(path, nul_file, sizeof nul_file - 1U);
     }
+    (void)snprintf(slashed, sizeof slashed, "%s/", dir);
+    r = import_md(dst, slashed);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+    ASSERT_STR_CONTAINS(r.out, "\"message\":\"\\\"test.db-nul\\\" isn't a remember export.\"");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-nulesc");
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    put(dir, "b.md", "---\nid: null\nkey: \"a\\u0000b\"\n---\nhidden\n");
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
@@ -1320,6 +1372,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_a_row_with_too_many_cells_is_a_column_count_error);
     RUN_TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record);
     RUN_TEST(import_csv_nul_byte_is_import_parse);
+    RUN_TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse);
     RUN_TEST(import_csv_bad_cells_are_bad_records);
     RUN_TEST(import_csv_links_come_from_the_row_id);
     RUN_TEST(import_csv_a_links_from_is_always_the_row_id);
@@ -1353,6 +1406,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_source_that_is_not_a_folder_names_the_path);
     RUN_TEST(import_md_reads_only_plain_files_named_md);
     RUN_TEST(import_md_nul_byte_in_any_file_is_import_parse);
+    RUN_TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse);
     RUN_TEST(import_md_origin_is_the_folder_name);
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);
     RUN_TEST(import_md_leaves_the_destination_device_id_unchanged);
