@@ -988,8 +988,33 @@ static int save_recipients(Store *store, StoreOutboxRow *row, const Recip *rows,
 
 static void free_argv(char **argv);
 
-/* 0 and *job is ready (pointers owned by *env and *argv_out). 1: do not run
-   (persistent, or no such action). -1: could not build it. */
+/* The pre-flight refused this recipient (H-6.2): C-17 for a trust failure, C-20 for a
+   missing or non-executable command, and a failed line in the hooks log. */
+static void preflight_refused(const char *brain, const PreflightPlugin *loaded,
+                              const char *plugin, const char *action, const char *command,
+                              PreflightStatus st, const Recip *recip, const Payload *facts)
+{
+    if (st == PREFLIGHT_UNTRUSTED) {
+        (void)diag_plugin_untrusted_warning(plugin);
+        (void)plugin_index_set_untrusted(brain, plugin);
+    } else {
+        (void)diag_plugin_preflight_failed(loaded->word, plugin,
+                                           command[0] != '\0' ? command : loaded->folder,
+                                           st == PREFLIGHT_MISSING);
+    }
+    log_line(brain, plugin, action, facts->event_type, "failed", "", recip->entry,
+             facts->event_id, facts->memory_id, 0, facts->depth);
+}
+
+enum { BUILD_READY = 0, BUILD_SKIP = 1, BUILD_REFUSED = 2 };
+
+/* BUILD_READY and *job is ready (pointers owned by *env and *argv_out). BUILD_SKIP: do not run
+   (persistent). BUILD_REFUSED: the pre-flight failed (a missing action, a missing or
+   non-executable command, or a trust failure) and was reported; the run must not start.
+   -1: could not build it. The pre-flight runs here, right before every start, so a file
+   changed after the write's own pre-flight (a retry, a rerun) is never run. argv[0] is the
+   checked path: a relative command[0] is relative to the plugin folder (R2.8), never to the
+   dispatcher's working directory. */
 static int build_job(Store *store, const char *brain, const char *payload, const Payload *facts,
                      const Recip *recip, bool reset_chain, DispatchJob *job, RunEnv *env,
                      char ***argv_out)
@@ -1000,15 +1025,18 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     const PluginEntry *act = NULL;
     RunEnvIn spec;
     char data_dir[REMEMBER_PATH_MAX];
+    char command[REMEMBER_PATH_MAX];
     char run_id[ID_CAP];
     static char stderr_path[REMEMBER_PATH_MAX];
     char **argv = NULL;
     size_t i = 0;
+    PreflightStatus st = PREFLIGHT_OK;
 
     memset(&loaded, 0, sizeof(loaded));
     memset(env, 0, sizeof(*env));
     memset(job, 0, sizeof(*job));
     *argv_out = NULL;
+    command[0] = '\0';
     if (!split_entry(recip->entry, plugin, sizeof(plugin), action, sizeof(action))) {
         return -1;
     }
@@ -1016,13 +1044,19 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         return -1;
     }
     act = preflight_action(&loaded, action);
-    if (act == NULL || act->run.argc == 0U) {
+    if (act != NULL && act->run.persistent) {
         preflight_close(&loaded);
-        return 1;
+        return BUILD_SKIP;
     }
-    if (act->run.persistent) {
+    st = act == NULL ? PREFLIGHT_MISSING : preflight_command(&loaded, act, command, sizeof(command));
+    if (st == PREFLIGHT_ERROR) {
         preflight_close(&loaded);
-        return 1;
+        return -1;
+    }
+    if (st != PREFLIGHT_OK) {
+        preflight_refused(brain, &loaded, plugin, action, command, st, recip, facts);
+        preflight_close(&loaded);
+        return BUILD_REFUSED;
     }
     if (store_mint_uuid(run_id, sizeof(run_id)) != 0) {
         preflight_close(&loaded);
@@ -1068,7 +1102,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         return -1;
     }
     for (i = 0; i < act->run.argc; i++) {
-        argv[i] = strdup(act->run.argv[i]);
+        argv[i] = strdup(i == 0U ? command : act->run.argv[i]);
         if (argv[i] == NULL) {
             free_argv(argv);
             run_env_free(env);
@@ -1093,7 +1127,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     job->timeout_ms = (int)act->run.timeout_ms;
     *argv_out = argv;
     preflight_close(&loaded);
-    return 0;
+    return BUILD_READY;
 }
 
 static void free_argv(char **argv)
@@ -1130,6 +1164,26 @@ static bool finish_run(Recip *recip, const Payload *facts, long long age_days, b
     in.waited_s = recip->backoff_s;
     in.result = OUTBOX_RESULT_ONCE_EXIT;
     in.exit_code = exit_code;
+    if (!outbox_step(&in, step)) {
+        return false;
+    }
+    apply_step(recip, step, now);
+    return true;
+}
+
+/* A start the pre-flight refused: failed at once, no retry (E1 A, the outbox_step pre-flight
+   result). */
+static bool refuse_run(Recip *recip, const Payload *facts, long long age_days, long long now,
+                       OutboxStep *step)
+{
+    OutboxInput in;
+
+    memset(&in, 0, sizeof(in));
+    in.state = recip->state;
+    in.chain_len = facts->chain_len;
+    in.age_days = age_days;
+    in.waited_s = recip->backoff_s;
+    in.result = OUTBOX_RESULT_PREFLIGHT;
     if (!outbox_step(&in, step)) {
         return false;
     }
@@ -1197,16 +1251,7 @@ static int preflight_rows(Store *store, const char *brain)
             recips[r].backoff_s = 0;
             recips[r].has_retry = false;
             changed = true;
-            if (st == PREFLIGHT_UNTRUSTED) {
-                (void)diag_plugin_untrusted_warning(plugin);
-                (void)plugin_index_set_untrusted(brain, plugin);
-            } else {
-                (void)diag_plugin_preflight_failed(loaded.word, plugin,
-                                                   path[0] != '\0' ? path : loaded.folder,
-                                                   st == PREFLIGHT_MISSING);
-            }
-            log_line(brain, plugin, action, facts.event_type, "failed", "", recips[r].entry,
-                     facts.event_id, facts.memory_id, 0, facts.depth);
+            preflight_refused(brain, &loaded, plugin, action, path, st, &recips[r], &facts);
             preflight_close(&loaded);
         }
         if (changed) {
@@ -1485,7 +1530,14 @@ static int drain(Store *store, const char *brain)
                     int built = build_job(store, brain, row->payload, &facts, &recips[r], false,
                                           &job, &env, &argv);
 
-                    if (built != 0) {
+                    if (built == BUILD_REFUSED &&
+                        refuse_run(&recips[r], &facts, age, now, &step)) {
+                        changed = true;
+                        if (step.delete_row) {
+                            drop = true;
+                        }
+                    }
+                    if (built != BUILD_READY) {
                         release_job(&job, &env, argv);
                         continue;
                     }
@@ -1766,14 +1818,16 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
                 (recips[r].state != OUTBOX_FAILED && recips[r].state != OUTBOX_HALTED)) {
                 continue;
             }
-            (void)plugin_loop_halt_clear_name(brain, plugin);
             built = build_job(store, brain, rows[i].payload, &facts, &recips[r], true, &job, &env,
                               &argv);
-            if (built != 0) {
+            if (built != BUILD_READY) {
+                /* A refused pre-flight has printed C-17 or C-20; the recipient and its halt
+                   row stay as they were. */
                 release_job(&job, &env, argv);
                 rc = REMEMBER_ERR;
                 break;
             }
+            (void)plugin_loop_halt_clear_name(brain, plugin);
             {
                 int handle = 0;
 

@@ -37,6 +37,7 @@ typedef struct {
     char event_ids[SPY_CAP][SPY_TEXT];
     char causes[SPY_CAP][SPY_TEXT];
     char depths[SPY_CAP][32];
+    char argv0[SPY_CAP][SPY_TEXT];
     char bodies_checked[SPY_TEXT];
 } Spy;
 
@@ -99,6 +100,8 @@ static int spy_start(DispatchJob *job, int *handle, void *ctx)
         snprintf(spy->event_ids[spy->calls], SPY_TEXT, "%s", id != NULL ? id : "");
         snprintf(spy->causes[spy->calls], SPY_TEXT, "%s", cause != NULL ? cause : "");
         snprintf(spy->depths[spy->calls], 32, "%s", depth != NULL ? depth : "");
+        snprintf(spy->argv0[spy->calls], SPY_TEXT, "%s",
+                 job->argv != NULL && job->argv[0] != NULL ? job->argv[0] : "");
     }
     for (i = 0; job->argv != NULL && job->argv[i] != NULL; i++) {
         if (strstr(job->argv[i], "UNIQUEBODY") != NULL ||
@@ -1554,6 +1557,115 @@ TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail)
     free(db);
 }
 
+/* The hooker's manifest with a new plugin_version: the trust record no longer matches. */
+static void given_hooker_changed_since_trust(void)
+{
+    char *manifest = harness_hooker_manifest_path();
+
+    harness_write_file(manifest,
+                       "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+                       "\"plugin_version\":\"9.9.9\",\"protocol\":1,\"actions\":[" ACTION(
+                           ALL_TYPES, "") "]}");
+    free(manifest);
+}
+
+TEST(a_retry_does_not_start_a_plugin_changed_since_the_write)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *state = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    /* A recipient waiting for its retry: the write's own pre-flight does not look at it. */
+    sql_exec(db, "UPDATE outbox SET recipients = '[{\"entry\":\"plugin/hooker/go\",\"state\":"
+                 "\"pending\",\"backoff_s\":1,\"next_retry_at\":\"2000-01-01T00:00:00.000Z\"}]';");
+    given_hooker_changed_since_trust();
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    state = harness_sqlite_query_line(db, "SELECT json_extract(recipients, '$[0].state') FROM "
+                                          "outbox;");
+    ASSERT_STREQ(state, "failed");
+    free(state);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(rerun_does_not_start_a_plugin_changed_since_trust)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *id = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox;");
+    ASSERT_TRUE(id != NULL);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"failed\"');");
+    given_hooker_changed_since_trust();
+    use_spy();
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 1);
+        ASSERT_STR_CONTAINS(err, "changed since you allowed it");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *script = NULL;
+    char want[SPY_TEXT];
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    script = harness_hooker_manifest_path();
+    /* <plugins>/hooker/plugin.json -> <plugins>/hooker/run.sh, there before the trust hash. */
+    snprintf(script + strlen(script) - strlen("plugin.json"), strlen("plugin.json") + 1U,
+             "run.sh");
+    harness_write_file(script, "#!/bin/sh\nexit 0\n");
+    ASSERT_EQ_INT(chmod(script, 0700), 0);
+    harness_install_hooker(
+        "{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":[\"run.sh\"]}}");
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    snprintf(want, sizeof(want), "%s", script);
+    ASSERT_STREQ(g_spy.argv0[0], want);
+    free(script);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -1582,6 +1694,9 @@ void register_dispatch_tests(void)
     RUN_TEST(cli_timeout_signal_stderr_cap_and_a_bad_exec);
     RUN_TEST(cli_pipe_fork_detach_and_a_busy_lock);
     RUN_TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail);
+    RUN_TEST(a_retry_does_not_start_a_plugin_changed_since_the_write);
+    RUN_TEST(rerun_does_not_start_a_plugin_changed_since_trust);
+    RUN_TEST(a_relative_command_runs_from_the_plugin_folder_not_the_working_directory);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)

@@ -18,6 +18,8 @@ Then:
 
 `remember dispatch` itself drains in the foreground. It does not start a second dispatcher for the rows it already drained.
 
+The dispatcher and `plugin rerun` run the same pre-flight again right before each start, so a file changed after the write (a retry, a rerun) never runs (H-11.11: a plugin runs only while its trust record matches). A refused start is `failed` at once, with the same C-17 or C-20 warning and a `failed` line in the hooks log. A refused `plugin rerun` then exits 1 with C-22, and its halt row stays. The process runs the checked path: a relative `command[0]` is relative to the plugin folder (R2.8), never to the dispatcher's working directory.
+
 ## The drain
 
 `decision:g-27`, `decision:2026-11-12-hook-delivery-retry`, H-4.5 to H-4.10.
