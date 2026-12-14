@@ -160,13 +160,16 @@ static const char *validate_tokens(ImportMemory *m)
 
     if (m->key != NULL) {
         k = token_normalize(&m->key);
+        m->bad_field = IF_KEY;
     }
     for (i = 0; i < m->ntags && k > 0; i++) {
         k = token_normalize(&m->tags[i]);
+        m->bad_field = IF_TAGS;
     }
     if (k <= 0) {
         return (k < 0) ? k_oom : "invalid key or tag";
     }
+    m->bad_field = IF_NONE;
     tags_sort_unique(m);
     return NULL;
 }
@@ -187,6 +190,7 @@ static const char *validate_one(ImportMemory *m)
         return "entry is not an object";
     }
     if (m->id != NULL && !uuid_lowercase_in_place(m->id)) {
+        m->bad_field = IF_ID;
         return "id is not a UUID";
     }
     msg = validate_body(m);
@@ -198,12 +202,18 @@ static const char *validate_one(ImportMemory *m)
     }
     if (!stamp_ok(m->created_at) || !stamp_ok(m->updated_at) || !stamp_ok(m->expires_at) ||
         !stamp_ok(m->deleted_at)) {
+        m->bad_field = !stamp_ok(m->created_at)   ? IF_CREATED_AT
+                       : !stamp_ok(m->updated_at) ? IF_UPDATED_AT
+                       : !stamp_ok(m->expires_at) ? IF_EXPIRES_AT
+                                                  : IF_DELETED_AT;
         return "invalid timestamp";
     }
     if (m->created_by != NULL && !actor_json_is_canonical(m->created_by)) {
+        m->bad_field = IF_CREATED_BY;
         return "invalid actor";
     }
     if (m->version_vector != NULL && !vv_json_is_canonical(m->version_vector)) {
+        m->bad_field = IF_VERSION_VECTOR;
         return "invalid version_vector";
     }
     return NULL;
@@ -261,6 +271,7 @@ int import_validate_memories(ImportMemory *entries, size_t n)
         if (strcmp(with_id[i - 1U]->id, with_id[i]->id) == 0) {
             with_id[i]->bad = true;
             with_id[i]->bad_message = "duplicate id";
+            with_id[i]->bad_field = IF_ID;
         }
     }
     free((void *)with_id);

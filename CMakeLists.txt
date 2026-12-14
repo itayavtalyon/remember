@@ -132,6 +132,7 @@ set_property(SOURCE
     src/plugin_trust.c
     src/import_read.c
     src/import_csv.c
+    src/import_md.c
     src/import_validate.c
     src/cmd_settings.c
     src/output.c
@@ -284,6 +285,7 @@ set(REMEMBER_LIB_SOURCES
     src/plugin_trust.c
     src/import_read.c
     src/import_csv.c
+    src/import_md.c
     src/import_validate.c
     src/cmd_settings.c
     src/output.c

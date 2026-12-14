@@ -43,6 +43,9 @@ bool fileio_is_dir(const char *path);
 /* True when path is a regular file (stat follows a symlink): not a folder, a FIFO or a device. */
 bool fileio_is_regular(const char *path);
 
+/* True when path itself is a regular file (lstat: a symlink is not). */
+bool fileio_is_plain_file(const char *path);
+
 /* rename(2). */
 int fileio_rename(const char *from, const char *to, int *sys_errno);
 

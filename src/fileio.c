@@ -182,6 +182,16 @@ bool fileio_is_regular(const char *path)
     return S_ISREG(st.st_mode) != 0;
 }
 
+bool fileio_is_plain_file(const char *path)
+{
+    struct stat st;
+
+    if (lstat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISREG(st.st_mode) != 0;
+}
+
 int fileio_write_new(const char *path, FileWriteFn fn, const void *ctx, int *sys_errno)
 {
     FILE *f = NULL;

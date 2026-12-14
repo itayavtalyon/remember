@@ -19,16 +19,26 @@
 
 enum { ORIGIN_MAX = 64 };
 
-/* Basename for conflicts.origin: last path component after the final '/'. */
-static const char *import_basename(const char *path)
-{
-    const char *slash = NULL;
+enum { BASENAME_BUF = 256 }; /* NAME_MAX is 255 */
 
-    if (path == NULL || path[0] == '\0') {
-        return "";
+/* Basename for conflicts.origin: the last path component, without trailing slashes, so
+   --from-md dir/ is named dir. Copied into buf (a longer name is cut). */
+static const char *import_basename(const char *path, char buf[BASENAME_BUF])
+{
+    size_t end = (path != NULL) ? strlen(path) : 0U;
+    size_t start = 0;
+
+    while (end > 1U && path[end - 1U] == '/') {
+        end--;
     }
-    slash = strrchr(path, '/');
-    return (slash != NULL) ? slash + 1 : path;
+    for (start = end; start > 0U && path[start - 1U] != '/'; start--) {
+    }
+    if (end - start >= (size_t)BASENAME_BUF) {
+        end = start + (size_t)BASENAME_BUF - 1U;
+    }
+    memcpy(buf, (path != NULL) ? path + start : "", end - start);
+    buf[end - start] = '\0';
+    return buf;
 }
 
 /* The import reply: the settings skip warnings (ST-8.3a, the same lines as
@@ -135,9 +145,9 @@ typedef struct {
 } ImportArgs;
 
 /* --origin LABEL, else the source's basename (conflicts.origin). */
-static const char *import_origin(const ImportArgs *a, const char *path)
+static const char *import_origin(const ImportArgs *a, const char *path, char buf[BASENAME_BUF])
 {
-    return (a->origin != NULL) ? a->origin : import_basename(path);
+    return (a->origin != NULL) ? a->origin : import_basename(path, buf);
 }
 
 /* The store's status as the exit code, else the reply; frees the result. */
@@ -175,6 +185,7 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
 {
     ImportDoc doc;
     StoreImportResult result;
+    char label[BASENAME_BUF];
     char before[STORE_DEVICE_ID_LEN + 1] = {0};
     char after[STORE_DEVICE_ID_LEN + 1] = {0};
     int sys_errno = 0;
@@ -228,7 +239,7 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
     }
     /* A failed read leaves "", which can only cost one more record below. */
     (void)store_brain_id(s, before, sizeof(before));
-    st = store_import_doc(s, &doc, now, import_origin(a, path), &result);
+    st = store_import_doc(s, &doc, now, import_origin(a, path, label), &result);
     import_doc_free(&doc);
     if (st == STORE_OK) {
         (void)store_brain_id(s, after, sizeof(after));
@@ -311,16 +322,12 @@ static int import_parse_args(int argc, const char **argv, ImportArgs *a)
 int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
 {
     ImportArgs a = {NULL, NULL, NULL, NULL, NULL, {false, false, {0}}};
+    char label[BASENAME_BUF];
     char now[ISO_TS_BUFSIZE];
     StoreImportResult result;
     StoreStatus st = STORE_OK;
 
     if (import_parse_args(rest_argc, rest_argv, &a) != 0 || cmd_apply_hooks(s, &a.hooks) != 0) {
-        return REMEMBER_ERR;
-    }
-    if (a.from_md != NULL) {
-        /* Markdown and CSV land in plan 23a (decision:plan23-review-g1-md-csv-to-23a). */
-        err_msg(DIAG_USAGE, "--from-md is not implemented yet");
         return REMEMBER_ERR;
     }
     if (utc_now(now, sizeof(now)) != 0) {
@@ -330,11 +337,14 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
     if (a.from_json != NULL) {
         return import_from_file(s, json, &a, a.from_json, import_read_json, now);
     }
+    if (a.from_md != NULL) {
+        return import_from_file(s, json, &a, a.from_md, import_read_md, now);
+    }
     if (a.from_csv != NULL) {
         return import_from_file(s, json, &a, a.from_csv, import_read_csv, now);
     }
     memset(&result, 0, sizeof(result));
-    st = store_import(s, a.from_db, now, import_origin(&a, a.from_db), &result);
+    st = store_import(s, a.from_db, now, import_origin(&a, a.from_db, label), &result);
     if (st == STORE_ERR_SQLITE && store_last_error(s)->import_source) {
         /* The source failed, not the brain: name the --from-db file. */
         err_store_sqlite(store_last_error(s), a.from_db);

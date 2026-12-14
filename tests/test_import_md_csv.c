@@ -1,3 +1,4 @@
+#include "fileio.h"
 #include "fixture_roundtrip.h"
 #include "harness.h"
 #include "register.h"
@@ -587,6 +588,550 @@ TEST(import_csv_round_trip_keeps_memories_links_and_the_settings_tombstone)
     free(dst);
 }
 
+
+/* ---- Markdown folders (stage 2) ---- */
+
+/* The front matter of a memory the way export writes it, then the body. */
+#define FM(id, extra)                                                                              \
+    "---\nremember_export: 1\nid: \"" id "\"\nkey: null\ntags: []\ncreated_by: "                   \
+    "{\"kind\":\"human\",\"id\":null}\nupdated_by: {\"kind\":\"human\",\"id\":null}\ncreated_at: " \
+    "\"" T0 "\"\nupdated_at: \"" T0 "\"\nexpires_at: null\ndeleted_at: null\nversion_vector: "      \
+    "{}\nlinks: " extra "\n---\n"
+#define MD_A FM(ID_A, "[]") "Alpha\n"
+
+/* A new empty folder beside dst; the caller removes it with remove_tree. */
+static char *given_dir(const char *dst, const char *suffix)
+{
+    char *dir = harness_side_path(dst, suffix);
+
+    ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+    return dir;
+}
+
+/* Write text to <dir>/<rel>, making the folder above it. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the folder, the name, the text
+static void put(const char *dir, const char *rel, const char *text)
+{
+    char path[1100];
+    char *slash = NULL;
+
+    (void)snprintf(path, sizeof path, "%s/%s", dir, rel);
+    slash = strrchr(path, '/');
+    *slash = '\0';
+    (void)mkdir(path, 0700);
+    *slash = '/';
+    write_bytes(path, text, strlen(text));
+}
+
+static CmdResult import_md(const char *dst, const char *dir)
+{
+    const char *args[] = {"--json", "import", "--from-md", dir};
+
+    return fixed_run(dst, args, sizeof args / sizeof args[0]);
+}
+
+static void drop_dir(char *dir)
+{
+    fileio_remove_tree(dir);
+    free(dir);
+}
+
+TEST(import_md_reads_the_three_bin_folders_and_nothing_else)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-md");
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    put(dir, "expired/b.md", FM(ID_B, "[]") "Beta\n");
+    put(dir, "deleted/c.md", FM(FIXTURE_ID("0000000000c3"), "[]") "Gamma\n");
+    put(dir, "memories/README.txt", "ignored");
+    put(dir, "memories/sub/d.md", FM(FIXTURE_ID("0000000000d4"), "[]") "Deep\n");
+    put(dir, "e.md", FM(FIXTURE_ID("0000000000e5"), "[]") "Root file beside bin folders\n");
+    put(dir, "manifest.json", "{}");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":3,");
+    ASSERT_STR_CONTAINS(r.out, "\"skipped\":0,");
+    then_query(dst, "SELECT group_concat(body, '~') FROM (SELECT body FROM entries ORDER BY id);",
+               "Alpha~Beta~Gamma");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_without_bin_folders_reads_md_files_in_the_folder)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-flat");
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    put(dir, "b.txt", FM(ID_B, "[]") "Not markdown\n");
+    put(dir, "sub/c.md", FM(FIXTURE_ID("0000000000c3"), "[]") "Deep\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_query(dst, "SELECT body FROM entries;", "Alpha");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_reads_front_matter_fields)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-fm");
+    CmdResult r;
+
+    put(dir, "a.md",
+        "---\nremember_export: 1\nid: \"" ID_A "\"\nkey: \"Project:Alpha\"\ntags: [\"b\", \"a\"]\n"
+        "created_by: {\"kind\":\"agent\",\"id\":\"bot\"}\ncreated_at: \"2025-05-05T05:05:05.005Z\"\n"
+        "expires_at: \"2099-01-01T00:00:00.000Z\"\nversion_vector: {\"" FIXTURE_ID(
+            "000000000001") "\":2}\n---\n\n  Body line\n---\nstill body\n\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_query(dst,
+               "SELECT id || '|' || key || '|' || replace(body, char(10), '/') || '|' || "
+               "created_by || '|' || created_at || '|' || expires_at || '|' || version_vector "
+               "|| '|' || updated_by FROM entries;",
+               ID_A "|project:alpha|Body line/---/still body|{\"kind\":\"agent\",\"id\":\"bot\"}|"
+                    "2025-05-05T05:05:05.005Z|2099-01-01T00:00:00.000Z|{\"" FIXTURE_ID(
+                        "000000000001") "\":2}|{\"kind\":\"import\",\"id\":null}");
+    then_query(dst, "SELECT group_concat(name) FROM (SELECT t.name FROM tags t ORDER BY 1);",
+               "a,b");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body)
+{
+    /* file text, then the stored body with CR and LF spelled out */
+    static const char *const cases[][2] = {
+        {"  \nJust text\n--- not a fence\n\n", "Just text\\n--- not a fence"},
+        {"---\nid: \"x\"\nno closing fence\n", "---\\nid: \"x\"\\nno closing fence"},
+        {" ---\nid: \"x\"\n---\n", "---\\nid: \"x\"\\n---"},
+        {"---\r\nid: \"x\"\r\n---\r\n", "---\\r\\nid: \"x\"\\r\\n---"},
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char *dst = given_brain();
+        char *dir = given_dir(dst, "-nofm");
+        CmdResult r;
+
+        put(dir, "a.md", cases[i][0]);
+        r = import_md(dst, dir);
+        ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+        then_query(dst,
+                   "SELECT replace(replace(body, char(13), '\\r'), char(10), '\\n') FROM entries;",
+                   cases[i][1]);
+        cmd_result_free(&r);
+        drop_dir(dir);
+        free(dst);
+    }
+}
+
+
+/* One file; the folder holds it and a good memory. The result has one error, which names the
+   file, its line and the message. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file text, the line, the message
+static void then_md_bad(const char *text, int line, const char *message)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-bad");
+    char want[256];
+    CmdResult r;
+
+    put(dir, "memories/good.md", MD_A);
+    put(dir, "memories/x--bad.md", text);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    (void)snprintf(want, sizeof want,
+                   "\"skipped\":1,\"errors\":[{\"file\":\"memories/x--bad.md\",\"line\":%d,"
+                   "\"message\":\"%s\"}]",
+                   line, message);
+    then_error(&r, want);
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+#define FM_TOP "---\nid: \"" ID_B "\"\n"
+
+TEST(import_md_bad_front_matter_names_its_line)
+{
+    then_md_bad(FM_TOP "key: null\nkey: null\n---\nb\n", 4, "invalid front matter");
+    then_md_bad(FM_TOP "tags: []\nid: \"" ID_B "\"\n---\nb\n", 4, "invalid front matter");
+    then_md_bad(FM_TOP "just words\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "key:null\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP ": null\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "key: nope\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "key: \"a\" \"b\"\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "key: \"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "updated_by: nope\nupdated_by: null\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "remember_export: 1\nremember_export: 1\n---\nb\n", 4,
+                "invalid front matter");
+    then_md_bad(FM_TOP "links: []\nlinks: []\n---\nb\n", 4, "invalid front matter");
+}
+
+TEST(import_md_bad_fields_name_their_front_matter_line)
+{
+    then_md_bad("---\nid: \"nope\"\n---\nb\n", 2, "id is not a UUID");
+    then_md_bad("---\nid: 5\n---\nb\n", 2, "id is not a UUID");
+    then_md_bad(FM_TOP "key: 5\n---\nb\n", 3, "invalid key or tag");
+    then_md_bad(FM_TOP "key: \"a\\u0001b\"\n---\nb\n", 3, "invalid key or tag");
+    then_md_bad(FM_TOP "tags: [\"  \"]\n---\nb\n", 3, "invalid key or tag");
+    then_md_bad(FM_TOP "tags: {}\n---\nb\n", 3, "invalid key or tag");
+    then_md_bad(FM_TOP "created_by: {}\n---\nb\n", 3, "invalid actor");
+    then_md_bad(FM_TOP "created_by: \"human\"\n---\nb\n", 3, "invalid actor");
+    then_md_bad(FM_TOP "created_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "updated_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "expires_at: 7\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "deleted_at: \"x\"\n---\nb\n", 3, "invalid timestamp");
+    then_md_bad(FM_TOP "version_vector: {\"x\":1}\n---\nb\n", 3, "invalid version_vector");
+    then_md_bad(FM_TOP "links: {}\n---\nb\n", 3, "invalid link");
+}
+
+TEST(import_md_a_link_with_a_repeated_member_is_a_duplicate_field)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-dupf");
+    CmdResult r;
+
+    put(dir, "a.md", FM(ID_A, "[{\"to\":\"" ID_B "\",\"to\":\"" ID_B "\",\"kind\":\"cites\"}]") "A\n");
+    put(dir, "b.md", FM(ID_B, "[]") "B\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    then_error(&r, "\"errors\":[{\"file\":\"a.md\",\"line\":13,\"message\":\"duplicate field\"}]");
+    then_query(dst, "SELECT COUNT(*) FROM entry_links;", "0");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_a_whole_file_problem_is_line_1)
+{
+    then_md_bad(FM_TOP "---\n   \n", 1, "body is empty");
+    then_md_bad("   \n\n", 1, "body is empty");
+}
+
+TEST(import_md_a_repeated_id_in_a_later_file_names_the_id_line)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-dup");
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    put(dir, "b.md", FM(ID_A, "[]") "Other body\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_error(&r, "\"errors\":[{\"file\":\"b.md\",\"line\":3,\"message\":\"duplicate id\"}]");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_links_come_from_the_file_id_and_name_the_links_line)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-links");
+    CmdResult r;
+
+    put(dir, "a.md",
+        FM(ID_A, "[{\"to\":\"" ID_B "\",\"kind\":\"cites\",\"from\":\"" ID_B "\"},"
+                 "{\"to\":\"" FIXTURE_ID("0000000000c3") "\",\"kind\":\"related\"}]") "Alpha\n");
+    put(dir, "b.md", FM(ID_B, "[]") "Beta\n");
+    put(dir, "c.md", "---\nid: null\nlinks: [{\"to\":\"" ID_B "\",\"kind\":\"cites\"}]\n---\nGamma\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":3,");
+    then_query(dst,
+               "SELECT f.id || '>' || t.id || ':' || l.kind FROM entry_links l JOIN entries f ON "
+               "f.local_id = l.from_id JOIN entries t ON t.local_id = l.to_id;",
+               ID_A ">" ID_B ":cites");
+    then_error(&r, "\"skipped\":2,\"errors\":[{\"file\":\"a.md\",\"line\":13,\"message\":\"invalid "
+                   "link\"},{\"file\":\"c.md\",\"line\":3,\"message\":\"invalid link\"}]");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_unknown_front_matter_field_warns_once_and_still_imports)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-unk");
+    char want[1200];
+    CmdResult r;
+
+    put(dir, "a.md", "---\nid: \"" ID_A "\"\nsource: \"x\"\nother: 1\n---\nAlpha\n");
+    put(dir, "b.md", "---\nsync_id: \"" ID_B "\"\n---\nBeta\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    ASSERT_STR_CONTAINS(r.out, "\"code\":\"unknown_field\"");
+    (void)snprintf(want, sizeof want, "\"%s\"", "source");
+    ASSERT_STR_CONTAINS(r.out, want);
+    then_query(dst, "SELECT COUNT(*) FROM entries WHERE id = '" ID_B "';", "0");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_reads_settings_json_in_the_folder)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-set");
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    put(dir, "settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,\"unchanged\":0,\"skipped\":0}");
+    then_query(dst, "SELECT value || '|' || deleted_at FROM settings;", "400|" T0);
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_without_settings_json_writes_no_settings_row)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-noset");
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    put(dir, "memories/settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":0,\"unchanged\":0,\"skipped\":0}");
+    then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_settings_json_that_is_no_settings_document_fails_the_import)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-badset");
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    put(dir, "settings.json", "[]");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"code\":\"import_parse\"");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_bad_setting_value_is_skipped_and_the_rest_writes)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-skipset");
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    put(dir, "settings.json",
+        SETTINGS_DOC(POOL_ROW("\"nope\"", "null") "," SETTING_ROW("remember.search.max_results",
+                                                                  "9", "null")));
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,\"unchanged\":0,\"skipped\":1}");
+    ASSERT_STR_CONTAINS(r.out, "\"code\":\"setting_invalid\"");
+    then_query(dst, "SELECT key FROM settings;", "remember.search.max_results");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_settings_json_that_cannot_be_read_names_the_path)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-setdir");
+    char want[1100];
+    CmdResult r;
+
+    put(dir, "settings.json/x", "a folder where the file should be");
+    put(dir, "memories/a.md", MD_A);
+    r = import_md(dst, dir);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s/settings.json\\\": Invalid argument.", dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, want);
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
+{
+    char *dst = given_brain();
+    char *file = harness_side_path(dst, "-file");
+    char *gone = harness_side_path(dst, "-gone");
+    char want[1100];
+    CmdResult r;
+
+    write_bytes(file, "x", 1);
+    r = import_md(dst, file);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": Not a directory.", file);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, want);
+    cmd_result_free(&r);
+    r = import_md(dst, gone);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": No such file or directory.", gone);
+    ASSERT_STR_CONTAINS(r.out, want);
+    cmd_result_free(&r);
+    free(file);
+    free(gone);
+    free(dst);
+}
+
+TEST(import_md_reads_only_plain_files_named_md)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-plain");
+    char path[1100];
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/folder.md", dir);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    (void)snprintf(path, sizeof path, "%s/fifo.md", dir);
+    ASSERT_EQ_INT(mkfifo(path, 0600), 0);
+    (void)snprintf(path, sizeof path, "%s/link.md", dir);
+    ASSERT_EQ_INT(symlink("a.md", path), 0);
+    put(dir, ".md", "---\nid: \"" ID_B "\"\n---\nshort name is not x.md\n");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    ASSERT_STR_CONTAINS(r.out, "\"skipped\":0,");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_nul_byte_in_any_file_is_import_parse)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-nul");
+    char path[1100];
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/b.md", dir);
+    write_bytes(path, "---\nid: null\n---\nx\0y\n", 20);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_origin_is_the_folder_name)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-origin");
+    char slashed[1100];
+    CmdResult r;
+
+    put(dir, "memories/a.md", MD_A);
+    (void)snprintf(slashed, sizeof slashed, "%s/", dir);
+    r = import_md(dst, slashed);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    cmd_result_free(&r);
+    {
+        const char *args[] = {"--json", "import", "--from-md", slashed, "--origin", "mine"};
+        char *dst2 = given_brain();
+
+        put(dir, "memories/b.md", FM(ID_B, "[]") "Alpha\n");
+        put(dir, "memories/c.md", FM(FIXTURE_ID("0000000000c3"), "[]") "Alpha\n");
+        r = fixed_run(dst2, args, sizeof args / sizeof args[0]);
+        ASSERT_STR_CONTAINS(r.out, "\"conflicts\":{\"count\":2,");
+        ASSERT_STR_CONTAINS(r.out, "\"origin\":\"mine\"");
+        cmd_result_free(&r);
+        free(dst2);
+    }
+    {
+        const char *args[] = {"--json", "import", "--from-md", slashed};
+        char *dst2 = given_brain();
+
+        r = fixed_run(dst2, args, sizeof args / sizeof args[0]);
+        ASSERT_STR_CONTAINS(r.out, "\"origin\":\"test.db-origin\"");
+        cmd_result_free(&r);
+        free(dst2);
+    }
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone)
+{
+    char *src = make_temp_db_path();
+    char *dst = given_brain();
+    char *out = NULL;
+    CmdResult r;
+
+    ASSERT_TRUE(src != NULL);
+    fixture_roundtrip_build(src);
+    fixture_roundtrip_add_tombstone(src);
+    out = harness_side_path(src, "-rt-md");
+    {
+        const char *args[] = {"export", "--format",          "md",            "--out",
+                              out,      "--include-expired", "--include-trash"};
+        r = run_remember(src, args, sizeof args / sizeof args[0], NULL);
+    }
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    {
+        const char *args[] = {"import", "--from-md", out};
+        r = run_remember(dst, args, sizeof args / sizeof args[0], NULL);
+    }
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.out, "inserted 5 updated 0 unchanged 0 conflicts 0 rejected 0 skipped 0\n");
+    cmd_result_free(&r);
+    then_same(src, dst, RT_MEMORIES);
+    then_same(src, dst, RT_TAGS);
+    /* Folders read in name order, so local ids differ: a related link is told by its sorted ends. */
+    then_same(src, dst,
+              "SELECT group_concat(x, ';') FROM (SELECT CASE WHEN l.kind = 'related' AND f.id > "
+              "t.id THEN t.id || '>' || f.id ELSE f.id || '>' || t.id END || ':' || l.kind AS x "
+              "FROM entry_links AS l JOIN entries AS f ON f.local_id = l.from_id JOIN entries AS "
+              "t ON t.local_id = l.to_id WHERE l.deleted_at IS NULL ORDER BY x);");
+    then_same(src, dst, "SELECT key || '|' || value || '|' || deleted_at FROM settings;");
+    drop_dir(out);
+    free(src);
+    free(dst);
+}
+
+TEST(import_md_leaves_the_destination_device_id_unchanged)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-dev");
+    char *side = harness_sidecar_path(dst);
+    size_t blen = 0;
+    size_t alen = 0;
+    char *before = harness_read_file(side, &blen);
+    char *after = NULL;
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
+    after = harness_read_file(side, &alen);
+    ASSERT_TRUE(before != NULL && after != NULL && alen == blen && memcmp(after, before, blen) == 0);
+    cmd_result_free(&r);
+    free(before);
+    free(after);
+    free(side);
+    drop_dir(dir);
+    free(dst);
+}
+
 void register_import_md_csv_tests(void)
 {
     RUN_TEST(import_csv_inserts_a_row);
@@ -614,4 +1159,26 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_bad_setting_value_is_skipped_and_the_rest_writes);
     RUN_TEST(import_csv_settings_file_that_cannot_be_read_names_the_path);
     RUN_TEST(import_csv_round_trip_keeps_memories_links_and_the_settings_tombstone);
+    RUN_TEST(import_md_reads_the_three_bin_folders_and_nothing_else);
+    RUN_TEST(import_md_without_bin_folders_reads_md_files_in_the_folder);
+    RUN_TEST(import_md_reads_front_matter_fields);
+    RUN_TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body);
+    RUN_TEST(import_md_bad_front_matter_names_its_line);
+    RUN_TEST(import_md_bad_fields_name_their_front_matter_line);
+    RUN_TEST(import_md_a_whole_file_problem_is_line_1);
+    RUN_TEST(import_md_a_link_with_a_repeated_member_is_a_duplicate_field);
+    RUN_TEST(import_md_a_repeated_id_in_a_later_file_names_the_id_line);
+    RUN_TEST(import_md_links_come_from_the_file_id_and_name_the_links_line);
+    RUN_TEST(import_md_unknown_front_matter_field_warns_once_and_still_imports);
+    RUN_TEST(import_md_reads_settings_json_in_the_folder);
+    RUN_TEST(import_md_without_settings_json_writes_no_settings_row);
+    RUN_TEST(import_md_settings_json_that_is_no_settings_document_fails_the_import);
+    RUN_TEST(import_md_bad_setting_value_is_skipped_and_the_rest_writes);
+    RUN_TEST(import_md_settings_json_that_cannot_be_read_names_the_path);
+    RUN_TEST(import_md_a_source_that_is_not_a_folder_names_the_path);
+    RUN_TEST(import_md_reads_only_plain_files_named_md);
+    RUN_TEST(import_md_nul_byte_in_any_file_is_import_parse);
+    RUN_TEST(import_md_origin_is_the_folder_name);
+    RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);
+    RUN_TEST(import_md_leaves_the_destination_device_id_unchanged);
 }
