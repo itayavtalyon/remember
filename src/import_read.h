@@ -36,16 +36,16 @@ typedef struct {
     char *body; /* required after validate; may be NULL before */
     char **tags;
     size_t ntags;
-    char *created_by;        /* canonical actor JSON, or NULL */
-    char *created_at;        /* or NULL → now on insert */
-    char *updated_at;        /* or NULL → now on insert */
-    char *expires_at;        /* or NULL */
-    char *deleted_at;        /* or NULL */
-    char *version_vector;    /* or NULL → "{}" on insert */
-    char *file;              /* basename (JSON/CSV) or relative path (MD) */
-    const char *bad_message; /* static message when bad */
-    int line;                /* 1-based line of the entry's '{' */
-    ImportField bad_field;   /* the field a bad record faults, else IF_NONE */
+    char *created_by;         /* canonical actor JSON, or NULL */
+    char *created_at;         /* or NULL → now on insert */
+    char *updated_at;         /* or NULL → now on insert */
+    char *expires_at;         /* or NULL */
+    char *deleted_at;         /* or NULL */
+    char *version_vector;     /* or NULL → "{}" on insert */
+    char *file;               /* basename (JSON/CSV) or relative path (MD) */
+    const char *bad_message;  /* static message when bad */
+    int line;                 /* 1-based line of the entry's '{' */
+    ImportField bad_field;    /* the field a bad record faults, else IF_NONE */
     int field_line[IF_COUNT]; /* Markdown: the front-matter line of each field, else 0 */
     bool bad;
     char pad_[11]; /* explicit tail padding (kept -Wpadded-clean) */

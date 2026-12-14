@@ -63,7 +63,7 @@ typedef struct {
     const char *text;
     size_t len;
     size_t pos;
-    int line; /* 1-based number of the line at pos */
+    int line;     /* 1-based number of the line at pos */
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } Lines;
 
@@ -125,7 +125,7 @@ typedef struct {
     char pad0_[2];      /* explicit padding (kept -Wpadded-clean) */
     int field_line[IF_COUNT];
     int links_line;
-    int bad_line;            /* the front-matter line that made the record bad, or 0 */
+    int bad_line; /* the front-matter line that made the record bad, or 0 */
     char pad_[4];
 } Fields;
 
@@ -143,7 +143,7 @@ static void fields_free(Fields *f)
 typedef enum { LINE_OK, LINE_BAD, LINE_OOM } LineStatus;
 
 /* One front-matter line into f. LINE_BAD sets f->bad_line. An unknown name is kept in
-   *unknown (heap, the first one) and the line is otherwise ignored. */
+ *unknown (heap, the first one) and the line is otherwise ignored. */
 static LineStatus fm_line(Fields *f, const char *s, size_t n, int line, char **unknown)
 {
     const char *colon = memchr(s, ':', n);
@@ -305,8 +305,7 @@ static void lines_fix(ImportDoc *doc, size_t first)
     for (i = first; i < doc->nentries; i++) {
         ImportMemory *m = &doc->entries[i];
 
-        if (m->bad && m->line == 1 && m->bad_field != IF_NONE &&
-            m->field_line[m->bad_field] > 0) {
+        if (m->bad && m->line == 1 && m->bad_field != IF_NONE && m->field_line[m->bad_field] > 0) {
             m->line = m->field_line[m->bad_field];
         }
     }

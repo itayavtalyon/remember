@@ -21,9 +21,8 @@ enum { CSV_COLUMNS = 13, CSV_FIRST_CAP = 64 };
 
 /* The JE-8.3 header, in order. */
 static const char *const k_header[CSV_COLUMNS] = {
-    "id",         "key",        "body",       "tags",           "created_by",
-    "updated_by", "created_at", "updated_at", "expires_at",     "deleted_at",
-    "bin",        "version_vector", "links"};
+    "id",         "key",        "body",       "tags", "created_by",     "updated_by", "created_at",
+    "updated_at", "expires_at", "deleted_at", "bin",  "version_vector", "links"};
 
 /* Column positions of the fields import reads. updated_by and bin are known and ignored. */
 enum {
@@ -204,7 +203,7 @@ static const JsonValue *string_field(const CsvRow *row, int col, JsonValue *slot
 }
 
 /* A JSON cell as a tree. *shape_bad when the cell holds no JSON value. false out of memory.
-   *out stays NULL for an absent cell. */
+ *out stays NULL for an absent cell. */
 static bool json_field(const CsvRow *row, int col, JsonValue **out, bool *shape_bad)
 {
     const char *c = cell_text(row, col);
@@ -378,7 +377,8 @@ int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno)
     }
     free(settings);
     if (memchr(bytes, '\0', len) != NULL) {
-        /* A NUL would cut a cell short, with no error (decision:plan23-review-g3-nul-is-import-parse). */
+        /* A NUL would cut a cell short, with no error
+         * (decision:plan23-review-g3-nul-is-import-parse). */
         rc = import_not_export(doc, import_basename_of(path));
     } else {
         rc = rows_read(bytes, len, import_basename_of(path), doc);

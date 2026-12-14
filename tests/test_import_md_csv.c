@@ -106,27 +106,27 @@ static void then_same(const char *src, const char *dst, const char *query)
 TEST(import_csv_inserts_a_row)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(dst, "-one.csv",
-                             CSV_HEAD "\r\n"
-                                      "\"" ID_A "\",\"project:alpha\",\"Alpha body\",\"[\"\"b\"\",\"\"a\"\"]\"," HUMAN_Q
-                                      ",,\"2026-01-01T00:00:00.000Z\",\"2026-01-01T00:00:00.000Z\",,,\"live\",,\r\n");
+    CmdResult r = import_csv(
+        dst, "-one.csv",
+        CSV_HEAD "\r\n"
+                 "\"" ID_A "\",\"project:alpha\",\"Alpha body\",\"[\"\"b\"\",\"\"a\"\"]\"," HUMAN_Q
+                 ",,\"2026-01-01T00:00:00.000Z\",\"2026-01-01T00:00:00.000Z\",,,\"live\",,\r\n");
 
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
     then_query(dst, "SELECT id || '|' || key || '|' || body || '|' || updated_by FROM entries;",
                ID_A "|project:alpha|Alpha body|{\"kind\":\"import\",\"id\":null}");
-    then_query(dst,
-               "SELECT group_concat(t.name) FROM entry_tags j JOIN tags t ON t.id = j.tag_id;",
+    then_query(dst, "SELECT group_concat(t.name) FROM entry_tags j JOIN tags t ON t.id = j.tag_id;",
                "a,b");
     cmd_result_free(&r);
     free(dst);
 }
 
-
 #define T0 "2026-01-01T00:00:00.000Z"
 /* One CSV row of the JE-8.3 columns, every cell quoted; "" is an empty (absent) cell. */
 #define ROW(id, key, body, tags, vv, links)                                                        \
-    id "," key "," body "," tags "," HUMAN_Q ",,\"" T0 "\",\"" T0 "\",,,\"live\"," vv "," links "\r\n"
+    id "," key "," body "," tags "," HUMAN_Q ",,\"" T0 "\",\"" T0 "\",,,\"live\"," vv "," links    \
+       "\r\n"
 #define Q(x) "\"" x "\""
 
 static void then_error(const CmdResult *r, const char *want_tail)
@@ -143,8 +143,8 @@ TEST(import_csv_accepts_bom_with_crlf_and_plain_lf)
 {
     char *a = given_brain();
     char *b = given_brain();
-    CmdResult r = import_csv(a, "-bom.csv",
-                             "\xef\xbb\xbf" CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("Alpha"), "", "", ""));
+    CmdResult r = import_csv(
+        a, "-bom.csv", "\xef\xbb\xbf" CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("Alpha"), "", "", ""));
     CmdResult r2 = import_csv(b, "-lf.csv", CSV_HEAD "\n" Q(ID_A) ",,\"Alpha\",,,,,,,,,,\n");
 
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
@@ -207,8 +207,8 @@ TEST(import_csv_header_only_imports_nothing)
 TEST(import_csv_quoted_cells_keep_commas_quotes_and_newlines)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(dst, "-q.csv",
-                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a,b \"\"q\"\"\nline2"), "", "", ""));
+    CmdResult r = import_csv(
+        dst, "-q.csv", CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a,b \"\"q\"\"\nline2"), "", "", ""));
 
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
     then_query(dst, "SELECT replace(body, char(10), '|') FROM entries;", "a,b \"q\"|line2");
@@ -246,9 +246,10 @@ TEST(import_csv_empty_cells_mean_absent)
 TEST(import_csv_column_count_is_a_bad_record_with_its_line)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(dst, "-c.csv",
-                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("two\nlines"), "", "", "")
-                                 "a,b\r\n" ROW(Q(ID_B), "", Q("ok"), "", "", ""));
+    CmdResult r =
+        import_csv(dst, "-c.csv",
+                   CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("two\nlines"), "", "",
+                                       "") "a,b\r\n" ROW(Q(ID_B), "", Q("ok"), "", "", ""));
 
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
@@ -258,11 +259,25 @@ TEST(import_csv_column_count_is_a_bad_record_with_its_line)
     free(dst);
 }
 
+TEST(import_csv_a_row_with_too_many_cells_is_a_column_count_error)
+{
+    char *dst = given_brain();
+    CmdResult r = import_csv(
+        dst, "-many.csv",
+        CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("ok"), "", "", "") "x,,\"b\",,,,,,,,,,,extra\r\n");
+
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_error(&r, "\"line\":3,\"message\":\"column count does not match the header\"");
+    cmd_result_free(&r);
+    free(dst);
+}
+
 TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record)
 {
     char *dst = given_brain();
     CmdResult r = import_csv(dst, "-u.csv",
-                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("ok"), "", "", "") Q(ID_B) ",,\"open\r\nx\r\n");
+                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("ok"), "", "", "")
+                                 Q(ID_B) ",,\"open\r\nx\r\n");
 
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
     then_error(&r, "\"line\":3,\"message\":\"column count does not match the header\"");
@@ -317,7 +332,8 @@ TEST(import_csv_bad_cells_are_bad_records)
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("[\"   \"]"), "", ""), "invalid key or tag");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("not json"), "", ""), "invalid key or tag");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("{}"), "", ""), "invalid key or tag");
-    then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\"\":1}"), ""), "invalid version_vector");
+    then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\"\":1}"), ""),
+                     "invalid version_vector");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", Q("nope"), ""), "invalid version_vector");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", "", Q("{}")), "invalid link");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", "", Q("nope")), "invalid link");
@@ -351,12 +367,12 @@ TEST(import_csv_links_come_from_the_row_id)
 TEST(import_csv_a_links_from_is_always_the_row_id)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(
-        dst, "-l2.csv",
-        CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "",
-                            Q("[{\"\"from\"\":\"\"" ID_B "\"\",\"\"to\"\":\"\"" ID_B
-                              "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
-            ROW(Q(ID_B), "", Q("b"), "", "", ""));
+    CmdResult r =
+        import_csv(dst, "-l2.csv",
+                   CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "",
+                                       Q("[{\"\"from\"\":\"\"" ID_B "\"\",\"\"to\"\":\"\"" ID_B
+                                         "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
+                       ROW(Q(ID_B), "", Q("b"), "", "", ""));
 
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
     then_query(dst,
@@ -385,12 +401,12 @@ TEST(import_csv_a_row_without_id_cannot_source_a_link)
 TEST(import_csv_a_link_with_a_repeated_member_is_a_duplicate_field)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(
-        dst, "-l4.csv",
-        CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "",
-                            Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"to\"\":\"\"" ID_B
-                              "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
-            ROW(Q(ID_B), "", Q("b"), "", "", ""));
+    CmdResult r =
+        import_csv(dst, "-l4.csv",
+                   CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "",
+                                       Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"to\"\":\"\"" ID_B
+                                         "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
+                       ROW(Q(ID_B), "", Q("b"), "", "", ""));
 
     then_error(&r, "\"line\":2,\"message\":\"duplicate field\"");
     cmd_result_free(&r);
@@ -432,7 +448,6 @@ TEST(import_csv_leaves_the_destination_device_id_unchanged)
     free(side);
     free(dst);
 }
-
 
 /* A remember-settings-export document of the given rows. */
 #define SETTINGS_DOC(rows)                                                                         \
@@ -564,8 +579,8 @@ TEST(import_csv_round_trip_keeps_memories_links_and_the_settings_tombstone)
     fixture_roundtrip_add_tombstone(src);
     out = harness_side_path(src, "-rt.csv");
     {
-        const char *args[] = {"export", "--format",          "csv",           "--out",
-                              out,      "--include-expired", "--include-trash"};
+        const char *args[] = {
+            "export", "--format", "csv", "--out", out, "--include-expired", "--include-trash"};
         r = run_remember(src, args, sizeof args / sizeof args[0], NULL);
     }
     ASSERT_EQ_INT(r.exit_code, 0);
@@ -588,14 +603,13 @@ TEST(import_csv_round_trip_keeps_memories_links_and_the_settings_tombstone)
     free(dst);
 }
 
-
 /* ---- Markdown folders (stage 2) ---- */
 
 /* The front matter of a memory the way export writes it, then the body. */
 #define FM(id, extra)                                                                              \
     "---\nremember_export: 1\nid: \"" id "\"\nkey: null\ntags: []\ncreated_by: "                   \
     "{\"kind\":\"human\",\"id\":null}\nupdated_by: {\"kind\":\"human\",\"id\":null}\ncreated_at: " \
-    "\"" T0 "\"\nupdated_at: \"" T0 "\"\nexpires_at: null\ndeleted_at: null\nversion_vector: "      \
+    "\"" T0 "\"\nupdated_at: \"" T0 "\"\nexpires_at: null\ndeleted_at: null\nversion_vector: "     \
     "{}\nlinks: " extra "\n---\n"
 #define MD_A FM(ID_A, "[]") "Alpha\n"
 
@@ -685,7 +699,8 @@ TEST(import_md_reads_front_matter_fields)
 
     put(dir, "a.md",
         "---\nremember_export: 1\nid: \"" ID_A "\"\nkey: \"Project:Alpha\"\ntags: [\"b\", \"a\"]\n"
-        "created_by: {\"kind\":\"agent\",\"id\":\"bot\"}\ncreated_at: \"2025-05-05T05:05:05.005Z\"\n"
+        "created_by: {\"kind\":\"agent\",\"id\":\"bot\"}\ncreated_at: "
+        "\"2025-05-05T05:05:05.005Z\"\n"
         "expires_at: \"2099-01-01T00:00:00.000Z\"\nversion_vector: {\"" FIXTURE_ID(
             "000000000001") "\":2}\n---\n\n  Body line\n---\nstill body\n\n");
     r = import_md(dst, dir);
@@ -732,7 +747,6 @@ TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body)
     }
 }
 
-
 /* One file; the folder holds it and a good memory. The result has one error, which names the
    file, its line and the message. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file text, the line, the message
@@ -767,6 +781,7 @@ TEST(import_md_bad_front_matter_names_its_line)
     then_md_bad(FM_TOP "just words\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "key:null\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP ": null\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "key:12\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "key: nope\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "key: \"a\" \"b\"\n---\nb\n", 3, "invalid front matter");
@@ -801,7 +816,8 @@ TEST(import_md_a_link_with_a_repeated_member_is_a_duplicate_field)
     char *dir = given_dir(dst, "-dupf");
     CmdResult r;
 
-    put(dir, "a.md", FM(ID_A, "[{\"to\":\"" ID_B "\",\"to\":\"" ID_B "\",\"kind\":\"cites\"}]") "A\n");
+    put(dir, "a.md",
+        FM(ID_A, "[{\"to\":\"" ID_B "\",\"to\":\"" ID_B "\",\"kind\":\"cites\"}]") "A\n");
     put(dir, "b.md", FM(ID_B, "[]") "B\n");
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
@@ -844,7 +860,8 @@ TEST(import_md_links_come_from_the_file_id_and_name_the_links_line)
         FM(ID_A, "[{\"to\":\"" ID_B "\",\"kind\":\"cites\",\"from\":\"" ID_B "\"},"
                  "{\"to\":\"" FIXTURE_ID("0000000000c3") "\",\"kind\":\"related\"}]") "Alpha\n");
     put(dir, "b.md", FM(ID_B, "[]") "Beta\n");
-    put(dir, "c.md", "---\nid: null\nlinks: [{\"to\":\"" ID_B "\",\"kind\":\"cites\"}]\n---\nGamma\n");
+    put(dir, "c.md",
+        "---\nid: null\nlinks: [{\"to\":\"" ID_B "\",\"kind\":\"cites\"}]\n---\nGamma\n");
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":3,");
     then_query(dst,
@@ -957,7 +974,8 @@ TEST(import_md_settings_json_that_cannot_be_read_names_the_path)
     put(dir, "settings.json/x", "a folder where the file should be");
     put(dir, "memories/a.md", MD_A);
     r = import_md(dst, dir);
-    (void)snprintf(want, sizeof want, "can't read \\\"%s/settings.json\\\": Invalid argument.", dir);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s/settings.json\\\": Invalid argument.",
+                   dir);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, want);
     cmd_result_free(&r);
@@ -1081,8 +1099,8 @@ TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone)
     fixture_roundtrip_add_tombstone(src);
     out = harness_side_path(src, "-rt-md");
     {
-        const char *args[] = {"export", "--format",          "md",            "--out",
-                              out,      "--include-expired", "--include-trash"};
+        const char *args[] = {"export",         "--format", "md", "--out", out, "--include-expired",
+                              "--include-trash"};
         r = run_remember(src, args, sizeof args / sizeof args[0], NULL);
     }
     ASSERT_EQ_INT(r.exit_code, 0);
@@ -1096,7 +1114,8 @@ TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone)
     cmd_result_free(&r);
     then_same(src, dst, RT_MEMORIES);
     then_same(src, dst, RT_TAGS);
-    /* Folders read in name order, so local ids differ: a related link is told by its sorted ends. */
+    /* Folders read in name order, so local ids differ: a related link is told by its sorted ends.
+     */
     then_same(src, dst,
               "SELECT group_concat(x, ';') FROM (SELECT CASE WHEN l.kind = 'related' AND f.id > "
               "t.id THEN t.id || '>' || f.id ELSE f.id || '>' || t.id END || ':' || l.kind AS x "
@@ -1123,7 +1142,8 @@ TEST(import_md_leaves_the_destination_device_id_unchanged)
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
     after = harness_read_file(side, &alen);
-    ASSERT_TRUE(before != NULL && after != NULL && alen == blen && memcmp(after, before, blen) == 0);
+    ASSERT_TRUE(before != NULL && after != NULL && alen == blen &&
+                memcmp(after, before, blen) == 0);
     cmd_result_free(&r);
     free(before);
     free(after);
@@ -1143,6 +1163,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_strips_exactly_one_leading_apostrophe);
     RUN_TEST(import_csv_empty_cells_mean_absent);
     RUN_TEST(import_csv_column_count_is_a_bad_record_with_its_line);
+    RUN_TEST(import_csv_a_row_with_too_many_cells_is_a_column_count_error);
     RUN_TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record);
     RUN_TEST(import_csv_nul_byte_is_import_parse);
     RUN_TEST(import_csv_bad_cells_are_bad_records);

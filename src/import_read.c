@@ -612,7 +612,8 @@ bool import_links_append(ImportDoc *doc, const JsonValue *links, const char *fro
     }
     n = links->u.array.n;
     {
-        ImportLink *grown = (ImportLink *)realloc((void *)doc->links, (doc->nlinks + n) * sizeof(*grown));
+        ImportLink *grown =
+            (ImportLink *)realloc((void *)doc->links, (doc->nlinks + n) * sizeof(*grown));
 
         if (grown == NULL) {
             return false;
@@ -685,7 +686,8 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
 {
     const JsonValue *v = NULL;
     char id_buf[IMPORT_UUID_BUF];
-    int rc = (root->type == JSON_OBJECT) ? read_version(root, doc, base) : import_not_export(doc, base);
+    int rc =
+        (root->type == JSON_OBJECT) ? read_version(root, doc, base) : import_not_export(doc, base);
 
     if (rc != 1) {
         return rc;
