@@ -546,7 +546,8 @@ int dispatch_execute(DispatchJob *job)
     in_fd = in_pipe[1];
     in_at = job->stdin_text != NULL ? job->stdin_text : "";
     in_left = strlen(in_at);
-    (void)fcntl(in_fd, F_SETFL, fcntl(in_fd, F_GETFL) | O_NONBLOCK);
+    /* A fresh pipe has no other status flags to keep. */
+    (void)fcntl(in_fd, F_SETFL, O_NONBLOCK);
     feed_stdin(&in_fd, &in_at, &in_left);
     deadline = mono_ms() + (job->timeout_ms > 0 ? job->timeout_ms : 60000);
     while (!reaped && !timed_out) {
@@ -993,9 +994,9 @@ static void free_argv(char **argv);
 
 /* The pre-flight refused this recipient (H-6.2): C-17 for a trust failure, C-20 for a
    missing or non-executable command, and a failed line in the hooks log. */
-static void preflight_refused(const char *brain, const PreflightPlugin *loaded,
-                              const char *plugin, const char *action, const char *command,
-                              PreflightStatus st, const Recip *recip, const Payload *facts)
+static void preflight_refused(const char *brain, const PreflightPlugin *loaded, const char *plugin,
+                              const char *action, const char *command, PreflightStatus st,
+                              const Recip *recip, const Payload *facts)
 {
     if (st == PREFLIGHT_UNTRUSTED) {
         (void)diag_plugin_untrusted_warning(plugin);
@@ -1005,8 +1006,8 @@ static void preflight_refused(const char *brain, const PreflightPlugin *loaded,
                                            command[0] != '\0' ? command : loaded->folder,
                                            st == PREFLIGHT_MISSING);
     }
-    log_line(brain, plugin, action, facts->event_type, "failed", "", recip->entry,
-             facts->event_id, facts->memory_id, 0, facts->depth);
+    log_line(brain, plugin, action, facts->event_type, "failed", "", recip->entry, facts->event_id,
+             facts->memory_id, 0, facts->depth);
 }
 
 enum { BUILD_READY = 0, BUILD_SKIP = 1, BUILD_REFUSED = 2 };
@@ -1051,7 +1052,8 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         preflight_close(&loaded);
         return BUILD_SKIP;
     }
-    st = act == NULL ? PREFLIGHT_MISSING : preflight_command(&loaded, act, command, sizeof(command));
+    st =
+        act == NULL ? PREFLIGHT_MISSING : preflight_command(&loaded, act, command, sizeof(command));
     if (st == PREFLIGHT_ERROR) {
         preflight_close(&loaded);
         return -1;
@@ -1128,8 +1130,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     }
     job->stderr_path = stderr_path;
     /* The manifest allows any duration; a cast past INT_MAX would wrap (720h read as 60s). */
-    job->timeout_ms =
-        act->run.timeout_ms > (long long)INT_MAX ? INT_MAX : (int)act->run.timeout_ms;
+    job->timeout_ms = act->run.timeout_ms > (long long)INT_MAX ? INT_MAX : (int)act->run.timeout_ms;
     *argv_out = argv;
     preflight_close(&loaded);
     return BUILD_READY;
@@ -1535,8 +1536,7 @@ static int drain(Store *store, const char *brain)
                     int built = build_job(store, brain, row->payload, &facts, &recips[r], false,
                                           &job, &env, &argv);
 
-                    if (built == BUILD_REFUSED &&
-                        refuse_run(&recips[r], &facts, age, now, &step)) {
+                    if (built == BUILD_REFUSED && refuse_run(&recips[r], &facts, age, now, &step)) {
                         changed = true;
                         if (step.delete_row) {
                             drop = true;
