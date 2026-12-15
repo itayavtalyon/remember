@@ -185,14 +185,17 @@ TEST(import_csv_header_with_sync_id_is_import_parse)
     free(dst);
 }
 
+#define HEAD_BIN_FIRST                                                                             \
+    "id,body,key,tags,created_by,updated_by,created_at,updated_at,expires_at,deleted_at,bin,"      \
+    "version_vector,links\r\n"
+
 TEST(import_csv_header_must_be_exact)
 {
     static const char *const heads[] = {
         "",
         "id,key,body\r\n",
         CSV_HEAD ",extra\r\n",
-        ("id,body,key,tags,created_by,updated_by,created_at,updated_at,expires_at,deleted_at,bin,"
-         "version_vector,links\r\n"),
+        HEAD_BIN_FIRST,
     };
     size_t i = 0;
 
@@ -514,6 +517,21 @@ static void write_beside(const char *dst, const char *suffix, const char *text)
     free(path);
 }
 
+/* True when "-p.probe" and "-P.probe" beside dst are different files (macOS is not). */
+static bool fs_is_case_sensitive(const char *dst)
+{
+    char *lower = harness_side_path(dst, "-p.probe");
+    char *upper = harness_side_path(dst, "-P.probe");
+    struct stat info;
+    bool sensitive = false;
+
+    write_bytes(lower, "x", 1);
+    sensitive = stat(upper, &info) != 0;
+    free(lower);
+    free(upper);
+    return sensitive;
+}
+
 static CmdResult import_one_csv(const char *dst)
 {
     return import_csv(dst, "-s.csv", CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", ""));
@@ -553,7 +571,9 @@ TEST(import_csv_reads_no_other_settings_file_name)
 
     write_beside(dst, "-settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
     write_beside(dst, "-s.csv.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
-    write_beside(dst, "-S.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+    if (fs_is_case_sensitive(dst)) {
+        write_beside(dst, "-S.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+    }
     r = import_one_csv(dst);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":0,\"unchanged\":0,\"skipped\":0}");

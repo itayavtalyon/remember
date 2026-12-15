@@ -104,7 +104,7 @@ static const char *cell_quoted(const char *p, const char *end, CellBuf *b, int *
 /* True when p is at the end of a record's text: LF, CRLF or the end of the file. */
 static bool at_terminator(const char *p, const char *end)
 {
-    return p >= end || *p == '\n' || (*p == '\r' && p + 1 < end && p[1] == '\n');
+    return (bool)(p >= end || *p == '\n' || (*p == '\r' && p + 1 < end && p[1] == '\n'));
 }
 
 /* One cell from p. Returns the position of the delimiter, terminator or end. */
@@ -275,9 +275,18 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     }
     fine = (st == JSONREAD_OK);
     if (fine) {
-        f[IF_TAGS] = tags_bad ? &poison : tags;
-        f[IF_CREATED_BY] = actor_bad ? &poison : actor;
-        f[IF_VERSION_VECTOR] = vv_bad ? &poison : vvec;
+        f[IF_TAGS] = tags;
+        f[IF_CREATED_BY] = actor;
+        f[IF_VERSION_VECTOR] = vvec;
+        if (tags_bad) {
+            f[IF_TAGS] = &poison;
+        }
+        if (actor_bad) {
+            f[IF_CREATED_BY] = &poison;
+        }
+        if (vv_bad) {
+            f[IF_VERSION_VECTOR] = &poison;
+        }
         fine = import_memory_from_fields(f, m);
     }
     if (fine && (links_bad || (links != NULL && links->type != JSON_ARRAY))) {
@@ -295,7 +304,10 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     if (st == JSONREAD_ERR_NUL) {
         return 0;
     }
-    return fine ? 1 : -1;
+    if (fine) {
+        return 1;
+    }
+    return -1;
 }
 
 /* The settings file beside path: <basename without .csv>.settings.json in the same folder.

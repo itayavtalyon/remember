@@ -87,7 +87,7 @@ static bool line_next(Lines *l, const char **out, size_t *n)
 
 static bool is_fence(const char *s, size_t n)
 {
-    return n == 3U && memcmp(s, "---", 3) == 0;
+    return (bool)(n == 3U && memcmp(s, "---", 3) == 0);
 }
 
 /* Front matter exists only when line 1 is exactly --- and a later line is exactly ---
@@ -291,12 +291,18 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
         fields_free(&f);
         return 1;
     }
-    body = has_fm ? import_dup_bytes(text + span.body_at, len - span.body_at)
-                  : import_dup_bytes(text, len);
-    fine = body != NULL && record_fill(doc, m, &f, body, rel);
+    if (has_fm) {
+        body = import_dup_bytes(text + span.body_at, len - span.body_at);
+    } else {
+        body = import_dup_bytes(text, len);
+    }
+    fine = (bool)(body != NULL && record_fill(doc, m, &f, body, rel));
     free(body);
     fields_free(&f);
-    return fine ? 1 : -1;
+    if (fine) {
+        return 1;
+    }
+    return -1;
 }
 
 /* After validation a bad record names its front-matter line, or line 1 (D37). */
@@ -330,7 +336,7 @@ static void names_free(char **names, size_t n)
 
 static bool ends_with_md(const char *name, size_t len)
 {
-    return len >= (size_t)MD_NAME_MIN && strcmp(name + len - 3U, ".md") == 0;
+    return (bool)(len >= (size_t)MD_NAME_MIN && strcmp(name + len - 3U, ".md") == 0);
 }
 
 /* The *.md names directly inside dir (heap, sorted). -1 with *sys_errno on failure. */
@@ -477,7 +483,10 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
     }
     memset(doc, 0, sizeof(*doc));
     if (!fileio_is_dir(dir)) {
-        *sys_errno = fileio_exists(dir) ? ENOTDIR : ENOENT;
+        *sys_errno = ENOENT;
+        if (fileio_exists(dir)) {
+            *sys_errno = ENOTDIR;
+        }
         return -1;
     }
     settings = fileio_join(dir, "settings.json", sys_errno);
