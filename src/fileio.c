@@ -319,7 +319,8 @@ void fileio_remove_tree(const char *path)
     (void)nftw(path, remove_one, FTW_FDS, FTW_DEPTH | FTW_PHYS);
 }
 
-int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)
+int fileio_read_all(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
+                    int *sys_errno)
 {
     FILE *f = NULL;
     char *buf = NULL;
@@ -356,6 +357,10 @@ int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sy
         want = cap - n - 1U; /* keep one byte for the NUL */
         got = fread(buf + n, 1U, want, f);
         n += got;
+        if (n > max_bytes) {
+            errno = EFBIG;
+            goto fail;
+        }
         if (got < want) {
             break; /* end of file or an error: never read the stream again */
         }
