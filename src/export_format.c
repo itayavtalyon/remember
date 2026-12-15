@@ -351,13 +351,15 @@ static int cmp_link_from(const void *key, const void *elem)
 static int write_own_links(FILE *out, const StoreExportSnapshot *snap, const char *id)
 {
     const StoreExportLink *hit = NULL;
-    const StoreExportLink *end = snap->links + snap->nlinks;
+    const StoreExportLink *end = NULL;
     bool first = true;
 
     if (fputc('[', out) == EOF) {
         return -1;
     }
+    /* No links: the array is NULL, and NULL + 0 is undefined. */
     if (snap->nlinks > 0U) {
+        end = snap->links + snap->nlinks;
         hit = (const StoreExportLink *)bsearch(id, snap->links, snap->nlinks, sizeof(*snap->links),
                                                cmp_link_from);
     }
