@@ -1,0 +1,45 @@
+# Import: Markdown, CSV and `--from-db`
+
+`remember import --from-md PATH | --from-csv PATH [--origin LABEL]`, and how `--from-db` memories merge. The rules for JSON, settings and the merge itself are in [plan 23](../implementation-plans/23-import-formats.md) and [SETTINGS.md](SETTINGS.md); this spec is what plan 23a built. Keys: `decision:g2-16`, `decision:r3-00b`, `decision:plan23-import-csv-formula-unescape`, `decision:plan23-review-g1-md-csv-to-23a`, `decision:plan23-review-g2-from-db-actors`, `decision:plan23-review-g3-nul-is-import-parse`, `decision:plan23-review-g4-shape-is-import-parse`, `decision:plan23-review-g6-normalize-keys-tags`.
+
+A pick that no decision makes is marked **open** below. The questions are in the plan's question file.
+
+## One reader family, one merge
+
+Each reader fills one `ImportDoc` (memories, links, the settings document). `store_import_doc` writes it: the same merge as `--from-json` (E7.2 equality, `key_clash`, keyless tag union, JE-5.1 link bumps, `updated_by` `{import, null}`, the file's `created_by`). Import never reads or writes the sidecar and never changes the device id. A bad record is listed in `errors[]` and the good records commit. A whole-file failure is exit 1 `import_parse` and the brain is unchanged.
+
+Keys and tags are stored normalized, a NUL is refused, and the `id` is lowercased, as for JSON (`decision:plan23-review-g6-normalize-keys-tags`, `decision:plan23-review-g3-nul-is-import-parse`).
+
+## `--from-csv`
+
+(`decision:g2-16`, `decision:r3-00b`, `decision:plan23-import-csv-formula-unescape`)
+
+- The header must be exactly the JE-8.3 header: `id,key,body,tags,created_by,updated_by,created_at,updated_at,expires_at,deleted_at,bin,version_vector,links`. A file with `sync_id` in the header, any other header, or no header is `import_parse`. No old-name reader.
+- A BOM is accepted and not required. CRLF and LF both end a row (P10). Cells are RFC 4180: a `"` quotes, `""` is a quote, a quoted cell may hold commas and line breaks.
+- From every cell that starts with `'`, exactly one leading `'` is removed before anything else reads the cell. An empty cell means absent (D31). `updated_by` and `bin` are read and ignored.
+- `tags`, `created_by`, `version_vector` and `links` are JSON text. `links` is the memory's own links; each link's `from` is the row's `id` whatever the object says. A row with links and no `id` gets `invalid link` for each link.
+- A row with another number of cells than the header is a bad record `column count does not match the header`; `errors[].line` is the physical line where the row starts (the header is line 1); `file` is the CSV's basename.
+- A NUL anywhere in the file, or a `\u0000` escape in a JSON cell, is `import_parse`.
+- Settings: `<CSV name without .csv>.settings.json` in the same folder, and no other name (`brain.csv` reads `brain.settings.json`; a `settings.json` beside it is not read). Absent: no settings row. Present and not a `remember-settings-export` document: `import_parse`. Present and unreadable: exit 1 `import_parse`, naming that file.
+
+**Open:** quoting that RFC 4180 refuses (a quote in an unquoted cell, text after a closing quote, an unterminated quote, a blank line) is read leniently, and ends as the column-count error when it swallows rows. A JSON cell that is not JSON gives the field's own message. A CSV name without `.csv` reads `<name>.settings.json`. The sentence for a settings file that is no settings document is the JSON one. Invalid UTF-8 in a body makes the record bad with `body is missing`, the message the body check gives today (the message is open).
+
+## `--from-md`
+
+(`decision:g2-16`, `decision:r3-00b`, `decision:plan23-review-g1-md-csv-to-23a`)
+
+- The folder holds `memories/`, `expired/` and `deleted/`: when any exists, only `*.md` files directly inside the ones that exist are read, in that order, each in name order. Otherwise only `*.md` files directly in the folder. No recursion. Only regular files count; a symlink, a FIFO or a folder named `x.md` is skipped. `README.txt`, `manifest.json` and every other file are ignored. `settings.json` in the folder itself is the settings document.
+- Front matter exists only when line 1 is exactly `---` and a later line is exactly `---` (D32). Otherwise the whole file, trimmed, is the body. A body line that is `---` after the closing fence stays in the body.
+- Each front-matter line is `<field>: <JSON>`. Fields: `id`, `key`, `tags`, `created_by`, `created_at`, `updated_at`, `expires_at`, `deleted_at`, `version_vector`, `links`; `updated_by` and `remember_export` are known and ignored. A repeated known field, a line of another shape (a field name that is not valid UTF-8 included), or a value that is not JSON is the bad record `invalid front matter`, at that line.
+- A bad record's `errors[].line` is the front-matter line of the field at fault (`id is not a UUID` at the `id` line, `invalid timestamp` at the timestamp's line, `duplicate id` at the repeat's `id` line); `body is empty` and other whole-file problems are line 1. `file` is the path relative to the folder (`memories/x--abc.md`). A link's line is the `links:` line.
+- `links` objects get `from` equal to the file's `id`, whatever the object says. A file with links and no `id` gets `invalid link` for each. A link object with a repeated member is `duplicate field`.
+- A NUL in any file, or a `\u0000` escape in a front-matter value, is `import_parse` for the whole import.
+- `conflicts.origin` is the folder's name (trailing slashes ignored), or `--origin`.
+
+**Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. Names ending `.md` include dot files. The settings sentence is as for CSV.
+
+## `--from-db`
+
+(`decision:plan23-review-g2-from-db-actors`)
+
+A source row that passes the field checks (the `rejected` list and its field order are unchanged) becomes one `ImportMemory` and goes through the same merge as a file record. A row whose E7.2 fields equal the local row's is `unchanged`, also when its version vector is ahead; `expires_at` counts in that equality. Links, prefixes and settings are as before.

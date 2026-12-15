@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-enum { IMPORT_TAIL_PAD = 7 }; /* explicit tail padding (kept -Wpadded-clean) */
+enum {
+    IMPORT_TAIL_PAD = 7,
+    IMPORT_MEMORY_PAD = 11
+}; /* explicit tail padding (kept -Wpadded-clean) */
 
 /*
  * In-memory import document (plan 23). Readers fill this; validate marks bad
@@ -12,23 +15,43 @@ enum { IMPORT_TAIL_PAD = 7 }; /* explicit tail padding (kept -Wpadded-clean) */
  * a later stage.
  */
 
+/* The memory fields a file reader can fault. A bad record names one, so the Markdown
+   reader can report that front-matter line (plan 23, D37). IF_NONE is a problem with
+   no field of its own (a body, a whole record). */
+typedef enum {
+    IF_NONE = 0,
+    IF_ID,
+    IF_KEY,
+    IF_BODY,
+    IF_TAGS,
+    IF_CREATED_BY,
+    IF_CREATED_AT,
+    IF_UPDATED_AT,
+    IF_EXPIRES_AT,
+    IF_DELETED_AT,
+    IF_VERSION_VECTOR,
+    IF_COUNT
+} ImportField;
+
 typedef struct {
     char *id;   /* lowercase UUID, or NULL when absent */
     char *key;  /* NULL when absent */
     char *body; /* required after validate; may be NULL before */
     char **tags;
     size_t ntags;
-    char *created_by;        /* canonical actor JSON, or NULL */
-    char *created_at;        /* or NULL → now on insert */
-    char *updated_at;        /* or NULL → now on insert */
-    char *expires_at;        /* or NULL */
-    char *deleted_at;        /* or NULL */
-    char *version_vector;    /* or NULL → "{}" on insert */
-    char *file;              /* basename (JSON/CSV) or relative path (MD) */
-    const char *bad_message; /* static message when bad */
-    int line;                /* 1-based line of the entry's '{' */
+    char *created_by;         /* canonical actor JSON, or NULL */
+    char *created_at;         /* or NULL → now on insert */
+    char *updated_at;         /* or NULL → now on insert */
+    char *expires_at;         /* or NULL */
+    char *deleted_at;         /* or NULL */
+    char *version_vector;     /* or NULL → "{}" on insert */
+    char *file;               /* basename (JSON/CSV) or relative path (MD) */
+    const char *bad_message;  /* static message when bad */
+    int line;                 /* 1-based line of the entry's '{' */
+    ImportField bad_field;    /* the field a bad record faults, else IF_NONE */
+    int field_line[IF_COUNT]; /* Markdown: the front-matter line of each field, else 0 */
     bool bad;
-    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[IMPORT_MEMORY_PAD];
 } ImportMemory;
 
 typedef struct {
@@ -57,6 +80,7 @@ typedef struct {
     /* Whole-file failure (import_parse). parse_message is heap when set. */
     char *parse_message;
     char *parse_fix;   /* optional heap fix; NULL → catalog */
+    char *io_path;     /* heap: the file a failed read could not read, when not the source itself */
     long long version; /* document version when known */
     bool version_too_new;
     char pad_[IMPORT_TAIL_PAD];
@@ -64,11 +88,27 @@ typedef struct {
 
 void import_doc_free(ImportDoc *doc);
 
+/* The name of an import source for conflicts.origin and messages: the last path component,
+   without trailing slashes, so --from-md dir/ is named dir. Heap, NULL out of memory. */
+char *import_source_name(const char *path);
+
 /*
  * Read a remember-export JSON file through fileio + jsonread. On a whole-file
  * failure, returns 0 with doc->parse_message set. On I/O failure returns -1
  * and sets *sys_errno. Settings are ignored until stage 6.
  */
 int import_read_json(const char *path, ImportDoc *doc, int *sys_errno);
+
+/*
+ * Read a Markdown export folder (plan 23a) the same way: the three bin folders,
+ * or the folder itself, then settings.json. Same return values.
+ */
+int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno);
+
+/*
+ * Read a CSV export file (plan 23a) and the settings file beside it. Same return
+ * values.
+ */
+int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno);
 
 #endif /* REMEMBER_IMPORT_READ_H */

@@ -9453,27 +9453,6 @@ static int tags_equal(char *const *a, size_t count_a, char *const *b, size_t cou
     return 1;
 }
 
-/* Identical content = body+tags+key+delete state (not expires/source/links). */
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-static int content_identical(const Entry *local, const char *body, const char *key,
-                             const char *deleted_at, char *const *tags, size_t ntags)
-// NOLINTEND(bugprone-easily-swappable-parameters)
-{
-    if (local == NULL || body == NULL || local->body == NULL) {
-        return 0;
-    }
-    if (strcmp(local->body, body) != 0) {
-        return 0;
-    }
-    if (!keys_equal(local->key, key)) {
-        return 0;
-    }
-    if (!delete_state_equal(local->deleted_at, deleted_at)) {
-        return 0;
-    }
-    return tags_equal(local->tags, local->ntags, tags, ntags);
-}
-
 /* True if key is taken by a row whose sync_id != except_sync_id (NULL = any). */
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 static StoreStatus key_taken_by_other(sqlite3 *db, const char *key, const char *except_sync_id,
@@ -9865,24 +9844,6 @@ static StoreStatus import_row_from_stmt_v6(sqlite3 *src, sqlite3_stmt *stmt, Imp
     return STORE_OK;
 }
 
-static void import_row_as_entry(ImportRow *r, Entry *e)
-{
-    memset(e, 0, sizeof(*e));
-    e->id = r->foreign_id; /* snapshot id from foreign; cosmetic in conflict JSON */
-    e->sync_id = r->sync_id;
-    e->key = r->key;
-    e->body = r->body;
-    e->tags = r->tags;
-    e->ntags = r->ntags;
-    e->created_by = r->actor_json; /* aliases the row; do not free the view */
-    e->updated_by = import_alias(k_import_actor);
-    e->created_at = r->created_at;
-    e->updated_at = r->updated_at;
-    e->expires_at = r->expires_at;
-    e->deleted_at = r->deleted_at;
-    e->version_vector = r->version_vector;
-}
-
 /* Doubling growth for the two result lists. */
 static StoreStatus import_grow(void **items, size_t n, size_t *cap, size_t size)
 {
@@ -10023,137 +9984,6 @@ void store_import_result_free(StoreImportResult *r)
     memset(r, 0, sizeof(*r));
 }
 
-static StoreStatus import_insert_new(sqlite3 *dst, ImportRow *row, const char *now,
-                                     StoreImportResult *counts, StoreError *serr)
-{
-    int taken = 0;
-    long long occ = 0;
-    long long new_id = 0;
-    StoreStatus st = STORE_OK;
-    Entry view;
-
-    if (row->key != NULL) {
-        st = key_taken_by_other(dst, row->key, NULL, &occ, &taken, serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        if (taken) {
-            long long conflict_id = 0;
-
-            import_row_as_entry(row, &view);
-            st = record_clash(dst, occ, &view, now, STORE_CONFLICT_KEY_CLASH, row->sync_id,
-                              g_import_origin, &conflict_id, serr);
-            return import_note_conflict(counts, st, conflict_id);
-        }
-    } else {
-        st = hash_taken_by_other(dst, row->body_hash, NULL, &occ, &taken, serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        if (taken) {
-            long long conflict_id = 0;
-
-            import_row_as_entry(row, &view);
-            st = record_clash(dst, occ, &view, now, STORE_CONFLICT_HASH_CLASH, row->sync_id,
-                              g_import_origin, &conflict_id, serr);
-            return import_note_conflict(counts, st, conflict_id);
-        }
-    }
-    st = insert_entry_imported(dst, row->key, row->body, row->body_hash, row->actor_json,
-                               k_import_actor, row->created_at, row->updated_at, row->expires_at,
-                               row->sync_id, row->deleted_at, row->version_vector, &new_id, serr);
-    if (st != STORE_OK) {
-        return st;
-    }
-    st = union_tags(dst, new_id, (const char *const *)row->tags, row->ntags, serr);
-    if (st != STORE_OK) {
-        return st;
-    }
-    st = fts_resync(dst, new_id, serr);
-    if (st != STORE_OK) {
-        return st;
-    }
-    counts->inserted++;
-    return STORE_OK;
-}
-
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
-static StoreStatus import_merge_present(sqlite3 *dst, const char *device_id, ImportRow *row,
-                                        const Entry *local, const char *now,
-                                        StoreImportResult *counts, StoreError *serr)
-{
-    int cmp = 0;
-    StoreStatus st = STORE_OK;
-    int taken = 0;
-    long long occ = 0;
-    Entry view;
-
-    st = vv_compare(dst, local->version_vector, row->version_vector, &cmp, serr);
-    if (st != STORE_OK) {
-        return st;
-    }
-    if (cmp > 0) {
-        /* Incoming dominates — check unique before apply. */
-        if (row->key != NULL) {
-            st = key_taken_by_other(dst, row->key, row->sync_id, &occ, &taken, serr);
-        } else {
-            st = hash_taken_by_other(dst, row->body_hash, row->sync_id, &occ, &taken, serr);
-        }
-        if (st != STORE_OK) {
-            return st;
-        }
-        if (taken) {
-            long long conflict_id = 0;
-
-            import_row_as_entry(row, &view);
-            st = record_clash(dst, occ, &view, now,
-                              row->key != NULL ? STORE_CONFLICT_KEY_CLASH
-                                               : STORE_CONFLICT_HASH_CLASH,
-                              row->sync_id, g_import_origin, &conflict_id, serr);
-            return import_note_conflict(counts, st, conflict_id);
-        }
-        st = apply_incoming_fields(dst, local->id, row->key, row->body, row->body_hash,
-                                   row->actor_json, k_import_actor, row->expires_at,
-                                   row->deleted_at, row->updated_at, row->tags, row->ntags, serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        st = vv_union_bump(dst, local->id, local->version_vector, row->version_vector, device_id,
-                           NULL, serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        counts->updated++;
-        return STORE_OK;
-    }
-    if (cmp < 0 ||
-        content_identical(local, row->body, row->key, row->deleted_at, row->tags, row->ntags)) {
-        /* Local dominates, or concurrent/equal with identical content. */
-        char maxed[VV_OUT_MAX];
-
-        st = vv_pairwise_max(dst, local->version_vector, row->version_vector, maxed, sizeof(maxed),
-                             serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        st = write_version_vector(dst, local->id, maxed, serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        counts->unchanged++;
-        return STORE_OK;
-    }
-    /* Concurrent + different → conflict (pairwise-max + idempotent row). */
-    {
-        long long conflict_id = 0;
-
-        import_row_as_entry(row, &view);
-        st = record_concurrent_vv(dst, local, &view, row->version_vector, now, g_import_origin,
-                                  &conflict_id, serr);
-        return import_note_conflict(counts, st, conflict_id);
-    }
-}
-
 /* A peer token is kept only as a local write would store it
    (decision:import-control-bytes-followup). */
 static bool import_token_canonical(const char *token)
@@ -10222,27 +10052,34 @@ static const char *import_row_bad_field(const ImportRow *row)
     return NULL;
 }
 
-static StoreStatus import_one_entry(sqlite3 *dst, const char *device_id, ImportRow *row,
-                                    const char *now, StoreImportResult *counts, StoreError *serr)
+static StoreStatus import_doc_one(Store *dst, const ImportMemory *m, const char *now,
+                                  StoreImportResult *counts);
+
+/* One --from-db row through the file merge (plan 23a): a row whose fields a local write could
+   not have produced is rejected and counted; any other is an ImportMemory over the row's own
+   strings, merged by import_doc_one like a record of any file format. */
+static StoreStatus import_one_entry(Store *dst, ImportRow *row, const char *now,
+                                    StoreImportResult *counts)
 {
-    Entry local;
-    StoreStatus st = STORE_OK;
     const char *bad = import_row_bad_field(row);
+    ImportMemory m;
 
     if (bad != NULL) {
         return import_note_reject(counts, row->foreign_id, bad);
     }
-    memset(&local, 0, sizeof(local));
-    st = load_entry_by_sync_id(dst, row->sync_id, &local, serr);
-    if (st == STORE_ERR_NOT_FOUND) {
-        return import_insert_new(dst, row, now, counts, serr);
-    }
-    if (st != STORE_OK) {
-        return st;
-    }
-    st = import_merge_present(dst, device_id, row, &local, now, counts, serr);
-    store_entry_free(&local);
-    return st;
+    memset(&m, 0, sizeof(m));
+    m.id = row->sync_id;
+    m.key = row->key;
+    m.body = row->body;
+    m.tags = row->tags;
+    m.ntags = row->ntags;
+    m.created_by = row->actor_json;
+    m.created_at = row->created_at;
+    m.updated_at = row->updated_at;
+    m.expires_at = row->expires_at;
+    m.deleted_at = row->deleted_at;
+    m.version_vector = row->version_vector;
+    return import_doc_one(dst, &m, now, counts);
 }
 
 static StoreStatus import_doc_one_link(Store *dst, const ImportLink *link, const char *now,
@@ -10386,7 +10223,7 @@ static StoreStatus import_all_rows(Store *dst, sqlite3 *src, sqlite3_stmt *sel, 
         if (st != STORE_OK) {
             return st;
         }
-        st = import_one_entry(dst->db, dst->device_id, &row, now, out, &dst->last);
+        st = import_one_entry(dst, &row, now, out);
         import_row_free(&row);
         if (st != STORE_OK) {
             return st;

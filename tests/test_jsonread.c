@@ -119,8 +119,8 @@ TEST(jsonread_rejects_nan_and_infinity)
 /* decision:plan23-review-g3-nul-is-import-parse: a NUL escape in a string or a key. */
 TEST(jsonread_rejects_a_nul_escape)
 {
-    parse_fails(JSONREAD_ERR_SYNTAX, "\"a\\u0000b\"", strlen("\"a\\u0000b\""));
-    parse_fails(JSONREAD_ERR_SYNTAX, "{\"\\u0000\":1}", strlen("{\"\\u0000\":1}"));
+    parse_fails(JSONREAD_ERR_NUL, "\"a\\u0000b\"", strlen("\"a\\u0000b\""));
+    parse_fails(JSONREAD_ERR_NUL, "{\"\\u0000\":1}", strlen("{\"\\u0000\":1}"));
     jsonread_free(parse_ok("\"\\u0001\""));
 }
 
@@ -220,6 +220,7 @@ TEST(jsonread_status_string_is_stable)
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_SYNTAX), "syntax");
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_UTF8), "utf8");
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_NESTING), "nesting");
+    ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_NUL), "nul");
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_OOM), "oom");
     ASSERT_STREQ(jsonread_status_string(JSONREAD_ERR_INTERNAL), "internal");
 }

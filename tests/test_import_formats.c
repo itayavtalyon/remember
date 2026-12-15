@@ -2060,6 +2060,7 @@ TEST(import_json_newer_keyed_export_updates)
 
 void register_import_formats_tests(void)
 {
+    register_import_md_csv_tests();
     RUN_TEST(import_json_inserts_a_keyed_memory_into_an_empty_brain);
     RUN_TEST(import_json_keeps_brain_id_when_the_target_is_not_empty);
     RUN_TEST(import_json_key_clash_does_not_upsert);

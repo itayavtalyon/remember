@@ -19,6 +19,7 @@ typedef enum {
     JSONREAD_ERR_SYNTAX,  /* bad token, trailing garbage, NaN/Infinity, … */
     JSONREAD_ERR_UTF8,    /* invalid UTF-8 or a lone surrogate escape */
     JSONREAD_ERR_NESTING, /* deeper than JSONREAD_NESTING_MAX */
+    JSONREAD_ERR_NUL,     /* a \u0000 escape: an import refuses the whole file (g3) */
     JSONREAD_ERR_OOM,
     JSONREAD_ERR_INTERNAL /* caller contract (NULL out, and similar) */
 } JsonReadStatus;

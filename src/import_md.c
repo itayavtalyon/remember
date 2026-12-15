@@ -1,0 +1,514 @@
+#include "fileio.h"
+#include "import_read.h"
+#include "import_reader.h"
+#include "import_validate.h"
+#include "jsonread.h"
+#include "normalize.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_alloc.h" /* IWYU pragma: keep */
+
+/*
+ * The Markdown reader (plan 23a): an export folder into an ImportDoc. A file is
+ * front matter (D32) and a body. The front matter lines are `<field>: <JSON>`.
+ */
+
+enum { MD_FIRST_CAP = 32, MD_NAME_MIN = 4, MD_BINS = 3 };
+
+/* The three bin folders export writes, in the order import reads them. */
+static const char *const k_bin_dirs[MD_BINS] = {"memories", "expired", "deleted"};
+
+/* The front-matter names import knows. remember_export and updated_by are known and ignored. */
+typedef struct {
+    const char *name;
+    ImportField field; /* IF_NONE for a known name import does not read */
+    bool links;
+    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
+} MdName;
+
+static const MdName k_names[] = {
+    {"id", IF_ID, false, {0}},
+    {"key", IF_KEY, false, {0}},
+    {"tags", IF_TAGS, false, {0}},
+    {"created_by", IF_CREATED_BY, false, {0}},
+    {"created_at", IF_CREATED_AT, false, {0}},
+    {"updated_at", IF_UPDATED_AT, false, {0}},
+    {"expires_at", IF_EXPIRES_AT, false, {0}},
+    {"deleted_at", IF_DELETED_AT, false, {0}},
+    {"version_vector", IF_VERSION_VECTOR, false, {0}},
+    {"links", IF_NONE, true, {0}},
+    {"updated_by", IF_NONE, false, {0}},
+    {"remember_export", IF_NONE, false, {0}},
+};
+
+static const MdName *name_find(const char *name, size_t len)
+{
+    size_t i = 0;
+
+    for (i = 0; i < sizeof k_names / sizeof k_names[0]; i++) {
+        if (strlen(k_names[i].name) == len && memcmp(k_names[i].name, name, len) == 0) {
+            return &k_names[i];
+        }
+    }
+    return NULL;
+}
+
+/* One file's lines. text is the whole file; a line runs to '\n' (not included). */
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    int line;     /* 1-based number of the line at pos */
+    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
+} Lines;
+
+/* The next line: *out and *n. false at the end of the text. */
+static bool line_next(Lines *l, const char **out, size_t *n)
+{
+    const char *eol = NULL;
+
+    if (l->pos >= l->len) {
+        return false;
+    }
+    *out = l->text + l->pos;
+    eol = (const char *)memchr(*out, '\n', l->len - l->pos);
+    *n = (eol != NULL) ? (size_t)(eol - *out) : l->len - l->pos;
+    l->pos += *n + ((eol != NULL) ? 1U : 0U);
+    l->line++;
+    return true;
+}
+
+static bool is_fence(const char *s, size_t n)
+{
+    return n == 3U && memcmp(s, "---", 3) == 0;
+}
+
+/* Front matter exists only when line 1 is exactly --- and a later line is exactly ---
+   (D32). On true, *body_at is where the body starts and *fm_end where the fence line starts. */
+typedef struct {
+    size_t start;   /* first byte of the front-matter lines */
+    size_t end;     /* where the closing fence line starts */
+    size_t body_at; /* first byte after the closing fence line */
+} FrontMatter;
+
+static bool front_matter_span(const char *text, size_t len, FrontMatter *span)
+{
+    Lines l = {text, len, 0, 0, {0}};
+    const char *s = NULL;
+    size_t n = 0;
+
+    if (!line_next(&l, &s, &n) || !is_fence(s, n)) {
+        return false;
+    }
+    span->start = l.pos;
+    while (true) {
+        span->end = l.pos;
+        if (!line_next(&l, &s, &n)) {
+            return false;
+        }
+        if (is_fence(s, n)) {
+            span->body_at = l.pos;
+            return true;
+        }
+    }
+}
+
+/* One parsed file's pieces while its fields are read. */
+typedef struct {
+    JsonValue *values[IF_COUNT];
+    JsonValue *links;
+    bool seen[IF_COUNT];
+    bool seen_links;
+    bool seen_other[2]; /* updated_by, remember_export */
+    char pad0_[2];      /* explicit padding (kept -Wpadded-clean) */
+    int field_line[IF_COUNT];
+    int links_line;
+    int bad_line; /* the front-matter line that made the record bad, or 0 */
+    char pad_[4];
+} Fields;
+
+static void fields_free(Fields *f)
+{
+    size_t i = 0;
+
+    for (i = 0; i < (size_t)IF_COUNT; i++) {
+        jsonread_free(f->values[i]);
+    }
+    jsonread_free(f->links);
+    memset(f, 0, sizeof(*f));
+}
+
+/* LINE_NUL: a value holds a \u0000 escape, a whole-file failure
+   (decision:plan23-review-g3-nul-is-import-parse). */
+typedef enum { LINE_OK, LINE_BAD, LINE_NUL, LINE_OOM } LineStatus;
+
+/* One front-matter line into f. LINE_BAD sets f->bad_line. An unknown name is kept in
+ *unknown (heap, the first one) and the line is otherwise ignored. */
+typedef struct {
+    const char *text;
+    size_t len;
+    int line;
+    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
+} FmLine;
+
+static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
+{
+    const char *s = fml->text;
+    size_t n = fml->len;
+    int line = fml->line;
+    const char *colon = (const char *)memchr(s, ':', n);
+    const MdName *name = NULL;
+    JsonValue *value = NULL;
+    JsonReadStatus st = JSONREAD_OK;
+    bool *seen = NULL;
+    size_t nlen = 0;
+
+    f->bad_line = line;
+    if (colon == NULL || (size_t)(colon - s) + 1U >= n || colon[1] != ' ') {
+        return LINE_BAD;
+    }
+    nlen = (size_t)(colon - s);
+    if (nlen == 0U || !utf8_is_valid(s, nlen)) {
+        return LINE_BAD; /* no JSON member name could be this: the unknown_field reply prints it */
+    }
+    name = name_find(s, nlen);
+    if (name == NULL) {
+        if (*unknown == NULL) {
+            *unknown = import_dup_bytes(s, nlen);
+            return (*unknown == NULL) ? LINE_OOM : LINE_OK;
+        }
+        return LINE_OK;
+    }
+    if (name->links) {
+        seen = &f->seen_links;
+    } else if (name->field != IF_NONE) {
+        seen = &f->seen[name->field];
+    } else {
+        seen = &f->seen_other[(name->name[0] == 'u') ? 0 : 1];
+    }
+    if (*seen) {
+        return LINE_BAD;
+    }
+    *seen = true;
+    st = jsonread_parse(colon + 2, n - nlen - 2U, &value);
+    if (st == JSONREAD_ERR_OOM) {
+        return LINE_OOM;
+    }
+    if (st == JSONREAD_ERR_NUL) {
+        return LINE_NUL;
+    }
+    if (st != JSONREAD_OK) {
+        return LINE_BAD;
+    }
+    if (name->links) {
+        f->links = value;
+        f->links_line = line;
+    } else if (name->field != IF_NONE) {
+        f->values[name->field] = value;
+        f->field_line[name->field] = line;
+    } else {
+        jsonread_free(value);
+    }
+    f->bad_line = 0;
+    return LINE_OK;
+}
+
+/* The fields into m, then its links. false out of memory. */
+static bool record_fill(ImportDoc *doc, ImportMemory *m, Fields *f, char *body, const char *rel)
+{
+    JsonValue bodyv;
+    const JsonValue *vals[IF_COUNT] = {NULL};
+    size_t i = 0;
+    bool fine = true;
+
+    memset(&bodyv, 0, sizeof(bodyv));
+    bodyv.type = JSON_STRING;
+    bodyv.u.string.bytes = body;
+    bodyv.u.string.len = strlen(body);
+    for (i = (size_t)IF_ID; i < (size_t)IF_COUNT; i++) {
+        vals[i] = f->values[i];
+        m->field_line[i] = f->field_line[i];
+    }
+    vals[IF_BODY] = &bodyv;
+    fine = import_memory_from_fields(vals, m);
+    if (fine && f->links != NULL && f->links->type != JSON_ARRAY) {
+        if (!m->bad) {
+            m->bad = true;
+            m->bad_message = "invalid link";
+            m->line = f->links_line;
+        }
+    } else if (fine) {
+        fine = import_links_append(doc, f->links, &(ImportLinkSource){m->id, rel, f->links_line});
+    }
+    return fine;
+}
+
+/* One file into doc: a memory, bad or not, and its links. 1 fine, 0 not an export (a NUL escape),
+   -1 out of memory. */
+static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, const char *rel)
+{
+    FrontMatter span = {0, 0, 0};
+    bool has_fm = front_matter_span(text, len, &span);
+    Fields f;
+    Lines l = {text, span.end, span.start, 1, {0}};
+    const char *s = NULL;
+    size_t n = 0;
+    LineStatus st = LINE_OK;
+    ImportMemory *m = NULL;
+    char *body = NULL;
+    bool fine = true;
+
+    memset(&f, 0, sizeof(f));
+    if (!import_entries_grow(doc, cap)) {
+        return -1;
+    }
+    m = &doc->entries[doc->nentries];
+    memset(m, 0, sizeof(*m));
+    doc->nentries++;
+    m->line = 1;
+    m->file = import_dup_bytes(rel, strlen(rel));
+    if (m->file == NULL) {
+        return -1;
+    }
+    while (has_fm && st == LINE_OK && line_next(&l, &s, &n)) {
+        st = fm_line(&f, &(FmLine){s, n, l.line, {0}}, &doc->unknown_field);
+    }
+    if (st == LINE_OOM || st == LINE_NUL) {
+        fields_free(&f);
+        return (st == LINE_NUL) ? 0 : -1;
+    }
+    if (st == LINE_BAD) {
+        m->bad = true;
+        m->bad_message = "invalid front matter";
+        m->line = f.bad_line;
+        fields_free(&f);
+        return 1;
+    }
+    body = has_fm ? import_dup_bytes(text + span.body_at, len - span.body_at)
+                  : import_dup_bytes(text, len);
+    fine = body != NULL && record_fill(doc, m, &f, body, rel);
+    free(body);
+    fields_free(&f);
+    return fine ? 1 : -1;
+}
+
+/* After validation a bad record names its front-matter line, or line 1 (D37). */
+static void lines_fix(ImportDoc *doc, size_t first)
+{
+    size_t i = 0;
+
+    for (i = first; i < doc->nentries; i++) {
+        ImportMemory *m = &doc->entries[i];
+
+        if (m->bad && m->line == 1 && m->bad_field != IF_NONE && m->field_line[m->bad_field] > 0) {
+            m->line = m->field_line[m->bad_field];
+        }
+    }
+}
+
+static int cmp_names(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void names_free(char **names, size_t n)
+{
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        free(names[i]);
+    }
+    free((void *)names);
+}
+
+static bool ends_with_md(const char *name, size_t len)
+{
+    return len >= (size_t)MD_NAME_MIN && strcmp(name + len - 3U, ".md") == 0;
+}
+
+/* The *.md names directly inside dir (heap, sorted). -1 with *sys_errno on failure. */
+static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno)
+{
+    DIR *d = opendir(dir);
+    const struct dirent *e = NULL;
+    char **names = NULL;
+    size_t n = 0;
+    size_t cap = 0;
+
+    *out = NULL;
+    *nout = 0;
+    if (d == NULL) {
+        *sys_errno = errno;
+        return -1;
+    }
+    errno = 0;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) one thread: readdir's buffer is not shared
+    while ((e = readdir(d)) != NULL) {
+        size_t len = strlen(e->d_name);
+
+        if (!ends_with_md(e->d_name, len)) {
+            continue;
+        }
+        if (n == cap) {
+            size_t next = (cap == 0U) ? (size_t)MD_FIRST_CAP : cap * 2U;
+            char **grown = (char **)realloc((void *)names, next * sizeof(*grown));
+
+            if (grown == NULL) {
+                names_free(names, n);
+                (void)closedir(d);
+                *sys_errno = ENOMEM;
+                return -1;
+            }
+            names = grown;
+            cap = next;
+        }
+        names[n] = import_dup_bytes(e->d_name, len);
+        if (names[n] == NULL) {
+            names_free(names, n);
+            (void)closedir(d);
+            *sys_errno = ENOMEM;
+            return -1;
+        }
+        n++;
+    }
+    (void)closedir(d);
+    if (n > 1U) {
+        qsort((void *)names, n, sizeof(*names), cmp_names);
+    }
+    *out = names;
+    *nout = n;
+    return 0;
+}
+
+/* Every *.md directly in <dir>/<sub> (sub NULL: dir itself). 1 fine, 0 not an export (a NUL),
+   -1 with *sys_errno. Only regular files count: a folder, a FIFO, a symlink named x.md is not
+   read. */
+static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char *sub,
+                       int *sys_errno)
+{
+    char *where =
+        (sub != NULL) ? fileio_join(dir, sub, sys_errno) : import_dup_bytes(dir, strlen(dir));
+    char **names = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    int rc = 1;
+
+    if (where == NULL) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    if (names_list(where, &names, &n, sys_errno) != 0) {
+        free(where);
+        return -1;
+    }
+    for (i = 0; i < n && rc == 1; i++) {
+        char *path = fileio_join(where, names[i], sys_errno);
+        char *rel = (sub != NULL) ? fileio_join(sub, names[i], sys_errno)
+                                  : import_dup_bytes(names[i], strlen(names[i]));
+        char *bytes = NULL;
+        size_t len = 0;
+
+        if (path == NULL || rel == NULL) {
+            *sys_errno = ENOMEM;
+            rc = -1;
+        } else if (fileio_is_plain_file(path)) {
+            /* The descriptor is checked too: a FIFO put there after lstat is EINVAL, not a hang. */
+            if (fileio_read_regular(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
+                rc = -1;
+            } else if (memchr(bytes, '\0', len) != NULL) {
+                rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
+            } else {
+                rc = file_read(doc, cap, bytes, len, rel);
+                if (rc < 0) {
+                    *sys_errno = ENOMEM;
+                }
+            }
+        }
+        free(bytes);
+        free(path);
+        free(rel);
+    }
+    names_free(names, n);
+    free(where);
+    return rc;
+}
+
+/* The bin folders that exist, else the folder itself. 1 fine, 0 not an export, -1 failure. */
+static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
+{
+    size_t cap = 0;
+    size_t b = 0;
+    bool any = false;
+    int rc = 1;
+
+    for (b = 0; b < (size_t)MD_BINS && rc == 1; b++) {
+        char *sub = fileio_join(dir, k_bin_dirs[b], sys_errno);
+
+        if (sub == NULL) {
+            *sys_errno = ENOMEM;
+            return -1;
+        }
+        if (fileio_is_dir(sub)) {
+            any = true;
+            rc = folder_read(doc, &cap, dir, k_bin_dirs[b], sys_errno);
+        }
+        free(sub);
+    }
+    if (rc == 1 && !any) {
+        rc = folder_read(doc, &cap, dir, NULL, sys_errno);
+    }
+    return rc;
+}
+
+int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
+{
+    char *settings = NULL;
+    int rc = 0;
+
+    if (doc == NULL || dir == NULL || sys_errno == NULL) {
+        return -1;
+    }
+    memset(doc, 0, sizeof(*doc));
+    if (!fileio_is_dir(dir)) {
+        *sys_errno = fileio_exists(dir) ? ENOTDIR : ENOENT;
+        return -1;
+    }
+    settings = fileio_join(dir, "settings.json", sys_errno);
+    if (settings == NULL) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    rc = import_read_settings_file(settings, doc, sys_errno);
+    free(settings);
+    if (rc < 0) {
+        return -1; /* doc holds only io_path */
+    }
+    rc = folders_read(doc, dir, sys_errno);
+    if (rc == 0) {
+        char *name = import_source_name(dir); /* dir/ is named dir, as in conflicts.origin */
+
+        *sys_errno = ENOMEM; /* read only when name is NULL */
+        rc = (name != NULL) ? import_not_export(doc, name) : -1;
+        free(name);
+    }
+    if (rc == 1) {
+        rc = (import_validate_memories(doc->entries, doc->nentries) == 0) ? 1 : -1;
+        *sys_errno = ENOMEM;
+    }
+    if (rc < 0) {
+        import_doc_free(doc);
+        return -1;
+    }
+    if (rc == 1) {
+        lines_fix(doc, 0);
+        import_validate_links(doc->links, doc->nlinks);
+    }
+    return 0;
+}

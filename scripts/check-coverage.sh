@@ -177,6 +177,10 @@ DEFENSIVE = re.compile(
     |^\s*import_row_free\s*\(
     |^\s*(free_items|free_members|free_value|free_tags)\s*\(   # plan 23: error-tail cleanup
     |^\s*(conflict_row_free|import_doc_free|store_import_result_free)\s*\(
+    |^\s*(row_free|fields_free|names_free|link_free)\s*\(   # plan 23a: error-tail cleanup after a realloc or malloc failure
+    |^\s*\(void\)closedir\s*\(
+    |^\s*\*sys_errno\s*=\s*ENOMEM\s*;   # plan 23a: out of memory, as a read failure
+    |^\s*return\s+LINE_OOM\s*;
     |^\s*store_setting_import_free\s*\(
     |^\s*snapshot_fields_free\s*\(
     |^\s*free_tag_list\s*\(
