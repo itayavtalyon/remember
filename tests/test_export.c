@@ -1322,6 +1322,51 @@ TEST(export_csv_escapes_formula_cells)
     given_free(&g);
 }
 
+/* A brain with memories and no links: the snapshot's links array is NULL, and
+   md and csv still write an empty links list for each memory. */
+TEST(export_md_csv_brain_without_links)
+{
+    char *db = make_temp_db_path();
+    char *dir = NULL;
+    char md_dir[PATH_BUF];
+    char csv_path[PATH_BUF];
+    const char *add[] = {"add", "--", "Lonely memory."};
+    const char *md_args[] = {"export", "--format", "md", "--out", md_dir};
+    const char *csv_args[] = {"export", "--format", "csv", "--out", csv_path};
+    char *text = NULL;
+    CmdResult r;
+
+    ASSERT_TRUE(db != NULL);
+    dir = dir_of_path(db);
+    (void)snprintf(md_dir, sizeof md_dir, "%s/nolinks-md", dir);
+    (void)snprintf(csv_path, sizeof csv_path, "%s/nolinks.csv", dir);
+    r = export_run(db, add, sizeof add / sizeof add[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+
+    r = export_run(db, md_args, sizeof md_args / sizeof md_args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    text = read_in(md_dir, "memories/lonely-memory--000000001002.md");
+    ASSERT_TRUE(text != NULL);
+    if (text != NULL) {
+        ASSERT_STR_CONTAINS(text, "\nlinks: []\n");
+    }
+    free(text);
+
+    r = export_run(db, csv_args, sizeof csv_args / sizeof csv_args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    text = read_in(dir, "nolinks.csv");
+    ASSERT_TRUE(text != NULL);
+    if (text != NULL) {
+        ASSERT_STR_CONTAINS(text, ",\"[]\"\r\n");
+    }
+    free(text);
+    free(dir);
+    free(db);
+}
+
 /* The basename drops its last extension only; a leading dot is no extension. */
 TEST(export_csv_manifest_names)
 {
@@ -1756,6 +1801,7 @@ void register_export_tests(void)
     RUN_TEST(export_every_file_fault_keeps_the_old_output);
     RUN_TEST(export_csv_every_bin);
     RUN_TEST(export_csv_escapes_formula_cells);
+    RUN_TEST(export_md_csv_brain_without_links);
     RUN_TEST(export_csv_manifest_names);
     RUN_TEST(export_csv_existing_manifest);
     RUN_TEST(export_help);
