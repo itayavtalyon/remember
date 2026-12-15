@@ -514,26 +514,15 @@ static void unknown_field_mark(const char *path)
 static char *unknown_field_message(DiagUnknownField field)
 {
     char *name = text_json_escaped(field.name);
-    int need = 0;
     char *buf = NULL;
 
     if (name == NULL) {
         return NULL;
     }
     if (field.path != NULL) {
-        need = snprintf(NULL, 0, k_unknown_file, field.path, name);
+        buf = str_fmt(k_unknown_file, field.path, name);
     } else {
-        need = snprintf(NULL, 0, k_unknown_stream, name);
-    }
-    if (need >= 0) {
-        buf = (char *)malloc((size_t)need + 1U);
-    }
-    if (buf != NULL &&
-        (field.path != NULL ? snprintf(buf, (size_t)need + 1U, k_unknown_file, field.path, name)
-                            : snprintf(buf, (size_t)need + 1U, k_unknown_stream, name)) != need) {
-        free(buf);
-        free(name);
-        return NULL;
+        buf = str_fmt(k_unknown_stream, name);
     }
     free(name);
     return buf;
@@ -654,11 +643,10 @@ int diag_brain_id_cloned(const char *path, const char *new_id)
     static const char k_message[] =
         "brain \"%s\" looks like a copy of another brain, so it got its own new id, %s. The "
         "original keeps the old id. Both now sync and run hooks as separate brains.";
-    int need = snprintf(NULL, 0, k_message, path, new_id);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path, new_id);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path, new_id) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAIN_ID_CLONED,
             (DiagSplit){.message = message, .fix = "Run 'remember brain list' to see both."}, NULL,
@@ -671,11 +659,10 @@ int diag_brain_id_cloned(const char *path, const char *new_id)
 int diag_brain_missing(const char *path)
 {
     static const char k_message[] = "brain \"%s\" is in the list but isn't on disk.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAIN_MISSING,
             (DiagSplit){.message = message,
@@ -691,11 +678,10 @@ int diag_brains_json_unreadable(const char *path)
 {
     static const char k_message[] = "can't read brains.json (%s), so remember isn't recording this "
                                     "brain or checking it for copies.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAINS_JSON_UNREADABLE,
             (DiagSplit){.message = message,
@@ -788,11 +774,10 @@ int diag_plugin_unsupported(void)
 int diag_sweep_failed(const char *path)
 {
     static const char k_message[] = "the expiry check of brain \"%s\" failed.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_SWEEP_FAILED,
             (DiagSplit){.message = message, .fix = "It will run again after your next command."},

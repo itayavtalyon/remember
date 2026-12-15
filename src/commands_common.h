@@ -23,10 +23,12 @@ enum { ISO_TS_BUFSIZE = 32 };
 #endif
 
 /* After the parameter list, so clang-format 18 keeps a pointer return on one line. */
+#ifndef REMEMBER_PRINTF
 #ifdef __GNUC__
 #define REMEMBER_PRINTF(fmt_at, args_at) __attribute__((format(printf, fmt_at, args_at)))
 #else
 #define REMEMBER_PRINTF(fmt_at, args_at)
+#endif
 #endif
 
 void err_msg(DiagCode code, const char *msg);
