@@ -1,4 +1,5 @@
-# A PR that changes src/ must change specs/ too, or say why in its body:
+# A PR that changes src/ must change specs/ too, unless it is a bug fix
+# (title starts with "fix:" or the "bug" label), or say why in its body:
 # a line that starts with "No spec change:" and gives the reason
 # (specs/README.md). Its own workflow, so editing the PR body re-runs only
 # this check and not the build jobs in ci.yml.
@@ -6,7 +7,7 @@ name: spec-drift
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -20,9 +21,11 @@ jobs:
         with:
           fetch-depth: 2
 
-      # HEAD is the PR merge commit; HEAD^1 is the base tip. The body goes
-      # through env, never into the script text.
+      # HEAD is the PR merge commit; HEAD^1 is the base tip. The body, title
+      # and labels go through env, never into the script text.
       - name: Check the changed paths
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: git diff --name-only HEAD^1 HEAD | ./scripts/spec-drift.sh
