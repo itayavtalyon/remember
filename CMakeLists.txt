@@ -449,6 +449,7 @@ add_executable(remember_store_tests
     src/plugin_settings.c
     src/plugin_trust.c
     src/import_validate.c
+    src/util.c
     src/test_alloc.c
     tests/test_unicode.c
     tests/test_search_terms.c

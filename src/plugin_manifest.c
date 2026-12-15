@@ -3,6 +3,7 @@
 #include "jsonread.h"
 #include "normalize.h"
 #include "settings.h"
+#include "util.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -195,55 +196,6 @@ static char *dup_text(const char *text)
     return out;
 }
 
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wallocator-wrappers"
-#endif
-static char *vfmt_alloc(const char *fmt, va_list args) __attribute__((format(printf, 1, 0)));
-
-/* A heap string exactly as long as the sentence (standard:c). NULL on OOM.
-   ponytail: the second vfmt helper (commands_common.c fmt_valloc is static and CLI-layer), and
-   cmd_settings, commands_common, diag and import_read measure with snprintf(NULL, 0) inline. One
-   shared text helper would replace them all; that is its own change. */
-static char *vfmt_alloc(const char *fmt, va_list args)
-{
-    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list again;
-    int n = 0;
-    char *out = NULL;
-
-    va_copy(again, args);
-    /* clang-analyzer-valist.Uninitialized is a false positive on both calls below: only LLVM 18
-       on x86_64 (array va_list) reports it. The caller's va_start and the va_copy above run
-       first; LLVM 22 and aarch64 report nothing. */
-    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
-    n = vsnprintf(NULL, 0, fmt, args);
-    out = (char *)malloc((size_t)n + 1U);
-    if (out != NULL) {
-        /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) */
-        (void)vsnprintf(out, (size_t)n + 1U, fmt, again);
-    }
-    va_end(again);
-    return out;
-}
-
-static char *fmt_alloc(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-
-static char *fmt_alloc(const char *fmt, ...)
-{
-    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list args;
-    char *out = NULL;
-
-    va_start(args, fmt);
-    out = vfmt_alloc(fmt, args);
-    va_end(args);
-    return out;
-}
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
-
 /* items with room for one more; NULL (items untouched) on OOM. */
 static void *room_for_one(void *items, size_t count, size_t *cap, size_t size)
 {
@@ -325,10 +277,10 @@ static char *where_message(const char *path, const char *fmt, ...)
     char *out = NULL;
 
     va_start(args, fmt);
-    body = vfmt_alloc(fmt, args);
+    body = str_vfmt(fmt, args);
     va_end(args);
     if (body != NULL && escaped != NULL) {
-        out = fmt_alloc("plugin.json%s%s: %s", path[0] == '\0' ? "" : " ", escaped, body);
+        out = str_fmt("plugin.json%s%s: %s", path[0] == '\0' ? "" : " ", escaped, body);
     }
     free(body);
     free(escaped);
@@ -339,14 +291,14 @@ static char *where_message(const char *path, const char *fmt, ...)
 static void err_must_be(PluginManifest *man, const char *rule, const char *path, const char *what)
 {
     add_invalid(man, rule, path, where_message(path, "must be %s.", what),
-                fmt_alloc("Use %s.", what));
+                str_fmt("Use %s.", what));
 }
 
 /* R25-2 sentence 3: path names the object that lacks the member. */
 static void err_missing(PluginManifest *man, const char *rule, const char *path, const char *field)
 {
     add_invalid(man, rule, path, where_message(path, "\"%s\" is missing.", field),
-                fmt_alloc("Add \"%s\".", field));
+                str_fmt("Add \"%s\".", field));
 }
 
 /* R25-2 sentence 8. detail_path is the pointer of the repeated thing. A repeated member or item is
@@ -366,7 +318,7 @@ static void err_twice(PluginManifest *man, const char *rule, const char *where_p
     if (rename) {
         fix = dup_text("Rename one of them.");
     } else {
-        fix = fmt_alloc("Keep one \"%s\".", escaped);
+        fix = str_fmt("Keep one \"%s\".", escaped);
     }
     add_error(man, (Report){.code = k_invalid, .rule = rule, .path = detail_path, .place = place},
               where_message(where_path, "\"%s\" appears more than once.", escaped), fix);
@@ -535,9 +487,9 @@ static void err_unknown(PluginManifest *man, const char *rule, const char *path,
         }
     }
     if (near_count == 1U) {
-        fix = fmt_alloc("Did you mean \"%s\"?", near);
+        fix = str_fmt("Did you mean \"%s\"?", near);
     } else if (escaped != NULL) {
-        fix = fmt_alloc("Remove \"%s\".", escaped);
+        fix = str_fmt("Remove \"%s\".", escaped);
     }
     if (child == NULL || escaped == NULL || fix == NULL) {
         free(fix);
@@ -605,8 +557,7 @@ static void check_repeats(PluginManifest *man, const JsonValue *value, const cha
             child->type != JSON_ARRAY) {
             continue;
         }
-        child_path_ =
-            member != NULL ? pointer_join(path, member->key) : fmt_alloc("%s/%zu", path, i);
+        child_path_ = member != NULL ? pointer_join(path, member->key) : str_fmt("%s/%zu", path, i);
         if (child_path_ == NULL) {
             man->oom = true;
         } else {
@@ -1064,8 +1015,8 @@ static void err_name(PluginManifest *man, const char *path, const char *bad)
         man->oom = true;
     } else if (strchr(bad, '-') != NULL && name_ok(fold)) { /* G5 A: the fix must be valid */
         add_invalid(man, "R2.22", path,
-                    fmt_alloc("\"%s\" in plugin.json can't contain \"-\".", escaped),
-                    fmt_alloc("Use \"%s\".", escaped_fold));
+                    str_fmt("\"%s\" in plugin.json can't contain \"-\".", escaped),
+                    str_fmt("Use \"%s\".", escaped_fold));
     } else {
         add_invalid(man, "R2.22", path, where_message(path, "\"%s\" isn't a valid name.", escaped),
                     dup_text("Use a lowercase letter, then lowercase letters, digits, or \"_\", up "
@@ -1722,7 +1673,7 @@ static void parse_setting(PluginManifest *man, const JsonValue *value, const cha
             message = dup_text("this plugin declares a setting named \"enabled\", and that name is "
                                "reserved.");
         } else if (escaped != NULL) {
-            message = fmt_alloc(
+            message = str_fmt(
                 "\"%s\" declares a setting named \"enabled\", and that name is reserved.", escaped);
         }
         child_path(child, path, "key");
@@ -1973,8 +1924,8 @@ static void check_supported(PluginManifest *man, const JsonValue *root, const ch
         subject = dup_text("this plugin");
         fix = dup_text("Update remember, or install an older version of the plugin.");
     } else if (escaped != NULL) {
-        subject = fmt_alloc("\"%s\"", escaped);
-        fix = fmt_alloc("Update remember, or install an older version of \"%s\".", escaped);
+        subject = str_fmt("\"%s\"", escaped);
+        fix = str_fmt("Update remember, or install an older version of \"%s\".", escaped);
     }
     if (subject != NULL) {
         message = where_message(path, "%s %s %s, and this remember reads %s %d.", subject, verb,
@@ -2086,7 +2037,7 @@ static void reject_misplaced(PluginManifest *man, const JsonValue *root)
         if (strcmp(key, "filter") == 0) {
             fix = dup_text("Move \"filter\" into an action.");
         } else {
-            fix = fmt_alloc("Move \"%s\" into an action or a filter.", key);
+            fix = str_fmt("Move \"%s\" into an action or a filter.", key);
         }
         if (child == NULL || fix == NULL) {
             free(fix);

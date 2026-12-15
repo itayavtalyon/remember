@@ -6,6 +6,7 @@
 #include "output.h"
 #include "plugin_manifest.h"
 #include "plugin_settings.h"
+#include "util.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -1506,14 +1507,8 @@ static char *build_body(const PluginTrustSubject *subject, const TrustRecord *ol
 
     if (subject->kind == PLUGIN_TRUST_KIND_HOOK) {
         char *line = shell_line(&subject->commands[0]);
-        int need = line != NULL
-                       ? snprintf(NULL, 0, "Allow hook \"%s\" to run %s?", subject->name, line)
-                       : -1;
-
-        body = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+        body = line != NULL ? str_fmt("Allow hook \"%s\" to run %s?", subject->name, line) : NULL;
         if (body != NULL) {
-            (void)snprintf(body, (size_t)need + 1U, "Allow hook \"%s\" to run %s?", subject->name,
-                           line);
             output_mask_in_place(body); /* one line: no value can add one */
         }
         free(line);

@@ -505,7 +505,6 @@ static int report_unknown(const SettingsRegistry *reg, const char *key)
     const char *fix = diag_code_fix(DIAG_SETTING_UNKNOWN);
     char *msg = NULL;
     char plugin[PLUGIN_NAME_BUF];
-    int n = 0;
 
     if (plugin_manifest_key(key)) {
         fix = k_manifest_fix;
@@ -520,24 +519,13 @@ static int report_unknown(const SettingsRegistry *reg, const char *key)
         return REMEMBER_NOT_FOUND;
     }
     if (suggest != NULL) {
-        n = snprintf(NULL, 0, "unknown setting \"%s\". Did you mean \"%s\"?", key, suggest);
+        msg = str_fmt("unknown setting \"%s\". Did you mean \"%s\"?", key, suggest);
     } else {
-        n = snprintf(NULL, 0, "unknown setting \"%s\".", key);
+        msg = str_fmt("unknown setting \"%s\".", key);
     }
-    if (n < 0) {
-        err_msg(DIAG_INTERNAL, "internal error");
-        return REMEMBER_ERR;
-    }
-    msg = (char *)malloc((size_t)n + 1U);
     if (msg == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
-    }
-    if (suggest != NULL) {
-        (void)snprintf(msg, (size_t)n + 1U, "unknown setting \"%s\". Did you mean \"%s\"?", key,
-                       suggest);
-    } else {
-        (void)snprintf(msg, (size_t)n + 1U, "unknown setting \"%s\".", key);
     }
     (void)diag_error_fix(DIAG_SETTING_UNKNOWN, msg, fix);
     free(msg);
