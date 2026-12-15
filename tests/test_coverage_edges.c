@@ -19,7 +19,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wchar.h>
 
 /*
  * Extra edges for production line coverage: util/output/cli unit paths and
@@ -1332,8 +1331,9 @@ TEST(str_fmt_allocation_failure_gives_null)
 
 TEST(str_fmt_encoding_error_gives_null)
 {
-    /* A lone surrogate (U+D800) has no UTF-8 encoding: %ls fails to convert it. */
-    static const wchar_t bad[] = {(wchar_t)0xD800, L'\0'};
+    /* A lone surrogate (U+D800) has no UTF-8 encoding: %ls fails to convert it.
+       __WCHAR_TYPE__ is wchar_t; spelling it so keeps -Wc++-keyword (newer clang) quiet. */
+    static const __WCHAR_TYPE__ bad[] = {(__WCHAR_TYPE__)0xD800, L'\0'};
     const char *old = setlocale(LC_CTYPE, NULL);
     char *saved = old != NULL ? strdup(old) : NULL;
     char *s = NULL;
