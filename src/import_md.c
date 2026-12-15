@@ -78,7 +78,7 @@ static bool line_next(Lines *l, const char **out, size_t *n)
         return false;
     }
     *out = l->text + l->pos;
-    eol = memchr(*out, '\n', l->len - l->pos);
+    eol = (const char *)memchr(*out, '\n', l->len - l->pos);
     *n = (eol != NULL) ? (size_t)(eol - *out) : l->len - l->pos;
     l->pos += *n + ((eol != NULL) ? 1U : 0U);
     l->line++;
@@ -163,7 +163,7 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     const char *s = fml->text;
     size_t n = fml->len;
     int line = fml->line;
-    const char *colon = memchr(s, ':', n);
+    const char *colon = (const char *)memchr(s, ':', n);
     const MdName *name = NULL;
     JsonValue *value = NULL;
     JsonReadStatus st = JSONREAD_OK;

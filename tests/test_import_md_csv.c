@@ -46,16 +46,16 @@ static void write_bytes(const char *path, const char *text, size_t n)
     /* NOLINTNEXTLINE(android-cloexec-fopen) */
     FILE *f = fopen(path, "wb");
 
-    size_t put = 0;
+    size_t wrote = 0;
     int closed = -1;
 
     if (f == NULL) {
         ASSERT_TRUE(f != NULL);
         return;
     }
-    put = fwrite(text, 1, n, f);
+    wrote = fwrite(text, 1, n, f);
     closed = fclose(f);
-    ASSERT_EQ_INT(put, n);
+    ASSERT_EQ_INT(wrote, n);
     ASSERT_EQ_INT(closed, 0);
 }
 
