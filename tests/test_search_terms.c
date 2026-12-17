@@ -3,6 +3,7 @@
 #include "test.h"
 #include "test_alloc.h"
 #include "unicode.h"
+#include <assert.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,7 +115,12 @@ static void given_repeated(char *buf, size_t cap, const char *unit, const char *
 /* a, then b, into buf. */
 static void given_join(char *buf, size_t cap, const char *a, const char *b)
 {
-    (void)snprintf(buf, cap, "%s%s", a, b);
+    size_t used = strlen(a);
+
+    assert(used < cap);
+    memcpy(buf, a, used + 1U);
+    assert(strlen(b) < cap - used);
+    memcpy(buf + used, b, strlen(b) + 1U);
 }
 
 /* ---- tokens (E2.2 steps 1-3) ------------------------------------------- */
@@ -255,7 +261,8 @@ TEST(search_tokens_cap_before_the_fold)
     static const char *const want[] = {"\xd7\xa1"};
 
     given_repeated(marks, sizeof marks, "\xd6\xb5", "", SEARCH_TOKEN_CPS_MAX - 1);
-    (void)snprintf(query, sizeof query, "\xd7\xa1%s\xd7\xa4", marks);
+    given_join(query, sizeof query, "\xd7\xa1", marks);
+    given_join(query, sizeof query, query, "\xd7\xa4");
     assert_tokens(query, want, COUNT_OF(want));
 }
 

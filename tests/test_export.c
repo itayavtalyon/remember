@@ -5,6 +5,7 @@
 #include "register.h"
 #include "store.h"
 #include "test.h"
+#include <assert.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -28,6 +29,19 @@ enum {
     FILE_MODE = 0600,
     FAULT_PAD = 7,
 };
+
+/* Join a directory and a name with "/" by copying bytes: snprintf's %s can trip gcc's
+   -Wformat-truncation because it cannot bound the inputs. The test asserts both fit. */
+static void join_path(char *dst, size_t cap, const char *dir, const char *name)
+{
+    size_t used = strlen(dir);
+    size_t rest = strlen(name);
+
+    assert(used + 1U + rest < cap);
+    memcpy(dst, dir, used + 1U);
+    dst[used] = '/';
+    memcpy(dst + used + 1U, name, rest + 1U);
+}
 
 /* The test CLI's fixed ids stop the clock, so exported_at is FIXTURE_AT. */
 static CmdResult export_run(const char *db, const char *const *args, size_t nargs)
@@ -665,9 +679,9 @@ static void list_tree(const char *dir, char *buf, size_t cap)
             struct stat st;
 
             /* d_type is not in the POSIX dirent this tree builds with. */
-            (void)snprintf(file, sizeof file, "%s/%s", path, ent->d_name);
+            join_path(file, sizeof file, path, ent->d_name);
             if (stat(file, &st) == 0 && S_ISREG(st.st_mode)) {
-                (void)snprintf(names[n++], sizeof names[0], "%s/%s", subs[i], ent->d_name);
+                join_path(names[n++], sizeof names[0], subs[i], ent->d_name);
             }
         }
         (void)closedir(d);

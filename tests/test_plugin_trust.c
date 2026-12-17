@@ -13,6 +13,7 @@
 #include "test.h"
 #include "test_alloc.h"
 
+#include <assert.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +37,45 @@
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 enum { PATH_BUF = 1024, FIXED_MTIME = 1700000000, BODY_BUF = 2048 };
+
+/* Build strings by copying bytes instead of snprintf: gcc's -Wformat-truncation cannot bound
+   a %s or %zu argument. Each test asserts the pieces fit. */
+static void join_text(char *dst, size_t cap, const char *prefix, const char *middle,
+                      const char *suffix)
+{
+    size_t plen = strlen(prefix);
+    size_t mlen = strlen(middle);
+    size_t slen = strlen(suffix);
+
+    assert(plen + mlen + slen < cap);
+    memcpy(dst, prefix, plen + 1U);
+    memcpy(dst + plen, middle, mlen + 1U);
+    memcpy(dst + plen + mlen, suffix, slen + 1U);
+}
+
+/* "<dir>/<letter><index>" */
+static void join_index(char *dst, size_t cap, const char *dir, const char *tag, size_t index)
+{
+    char digits[32];
+    size_t ndigits = 0;
+    size_t used = strlen(dir);
+    size_t pos = 0;
+
+    do {
+        digits[ndigits++] = (char)('0' + (index % 10U));
+        index /= 10U;
+    } while (index > 0U);
+    assert(used + 2U + ndigits < cap);
+    memcpy(dst, dir, used);
+    dst[used] = '/';
+    assert(strlen(tag) == 1U);
+    dst[used + 1U] = tag[0];
+    pos = used + 2U;
+    while (ndigits > 0U) {
+        dst[pos++] = digits[--ndigits];
+    }
+    dst[pos] = '\0';
+}
 
 #define MANIFEST_TEXT "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"wake\"}"
 #define RUN_SH_TEXT "#!/bin/sh\necho wake\n"
@@ -355,8 +395,8 @@ TEST(interpreter_hashed)
     argv[0] = fake_py;
     argv[1] = "run.sh";
     ASSERT_EQ_STATUS(allow_command(data, argv, 2U, NULL), PLUGIN_TRUST_OK);
-    (void)snprintf(want, sizeof(want),
-                   "\"interpreter\":{\"path\":\"%s\",\"sha256\":\"" FAKE_PY_SHA "\"}", fake_py);
+    join_text(want, sizeof(want), "\"interpreter\":{\"path\":\"", fake_py,
+              "\",\"sha256\":\"" FAKE_PY_SHA "\"}");
     text = trust_text(data);
     ASSERT_STR_CONTAINS(text, want);
     free(text);
@@ -381,8 +421,8 @@ TEST(interpreter_after_usr_bin_env_is_found_in_the_search_path)
     /* A file that is not executable comes first and is passed over. */
     (void)snprintf(search, sizeof(search), "%s/plain:%s:%s/later", data, bin, data);
     ASSERT_EQ_STATUS(allow_command(data, argv, 3U, search), PLUGIN_TRUST_OK);
-    (void)snprintf(want, sizeof(want),
-                   "\"interpreter\":{\"path\":\"%s/python3\",\"sha256\":\"" FAKE_PY_SHA "\"}", bin);
+    join_text(want, sizeof(want), "\"interpreter\":{\"path\":\"", bin,
+              "/python3\",\"sha256\":\"" FAKE_PY_SHA "\"}");
     text = trust_text(data);
     ASSERT_STR_CONTAINS(text, want);
     free(text);
@@ -1254,8 +1294,7 @@ TEST(a_relative_argv_item_is_looked_up_in_the_commands_working_directory)
     ping.command = (PluginTrustCommand){.argv = argv, .argc = 2U, .cwd = work};
     ASSERT_EQ_STATUS(plugin_trust_allow(data, &env, &ping.subject, NOW), PLUGIN_TRUST_OK);
     text = trust_text(data);
-    (void)snprintf(want, sizeof(want), "{\"path\":\"%s/backup.sh\",\"sha256\":\"" TOOL_SHA "\"",
-                   work);
+    join_text(want, sizeof(want), "{\"path\":\"", work, "/backup.sh\",\"sha256\":\"" TOOL_SHA "\"");
     ASSERT_STR_CONTAINS(text, want);
     free(text);
     ASSERT_EQ_STATUS(plugin_trust_check(data, &ping.subject), PLUGIN_TRUST_OK);
@@ -1668,7 +1707,7 @@ static void given_many_files(const char *data, size_t count)
         char path[PATH_BUF];
         int fd = -1;
 
-        (void)snprintf(path, sizeof(path), "%s/f%zu", dir, i);
+        join_index(path, sizeof(path), dir, "f", i);
         fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         ASSERT_TRUE(fd >= 0);
         if (fd >= 0) {
@@ -2194,7 +2233,7 @@ static void given_many_dirs(const char *data, size_t count)
     for (i = 0; i < count; i++) {
         char sub[PATH_BUF];
 
-        (void)snprintf(sub, sizeof(sub), "%s/d%zu", dir, i);
+        join_index(sub, sizeof(sub), dir, "d", i);
         ASSERT_EQ_INT(mkdir(sub, 0700), 0);
     }
 }

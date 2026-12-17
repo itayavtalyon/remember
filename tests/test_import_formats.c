@@ -1,9 +1,11 @@
+#include "fileio.h"
 #include "fixture_roundtrip.h"
 #include "harness.h"
 #include "normalize.h"
 #include "register.h"
 #include "test.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2058,8 +2060,40 @@ TEST(import_json_newer_keyed_export_updates)
     free(dst);
 }
 
+TEST(read_all_stops_an_endless_source_at_the_cap_with_efbig)
+{
+    char *bytes = NULL;
+    size_t len = 0;
+    int sys_errno = 0;
+
+    ASSERT_EQ_INT(fileio_read_all("/dev/zero", 100U, &bytes, &len, &sys_errno), -1);
+    ASSERT_EQ_INT(sys_errno, EFBIG);
+    ASSERT_TRUE(bytes == NULL);
+    ASSERT_EQ_INT((int)len, 0);
+}
+
+TEST(read_all_reads_a_file_of_exactly_the_cap)
+{
+    char *path = make_temp_db_path();
+    char *bytes = NULL;
+    size_t len = 0;
+    int sys_errno = 0;
+
+    ASSERT_TRUE(path != NULL);
+    harness_write_file(path, "12345");
+    ASSERT_EQ_INT(fileio_read_all(path, 5U, &bytes, &len, &sys_errno), 0);
+    ASSERT_EQ_INT((int)len, 5);
+    free(bytes);
+    bytes = NULL;
+    ASSERT_EQ_INT(fileio_read_all(path, 4U, &bytes, &len, &sys_errno), -1);
+    ASSERT_EQ_INT(sys_errno, EFBIG);
+    free(path);
+}
+
 void register_import_formats_tests(void)
 {
+    RUN_TEST(read_all_stops_an_endless_source_at_the_cap_with_efbig);
+    RUN_TEST(read_all_reads_a_file_of_exactly_the_cap);
     RUN_TEST(import_json_inserts_a_keyed_memory_into_an_empty_brain);
     RUN_TEST(import_json_keeps_brain_id_when_the_target_is_not_empty);
     RUN_TEST(import_json_key_clash_does_not_upsert);
