@@ -156,7 +156,10 @@ int store_user_db_ensure(const char *path, char *err, size_t errlen);
 /* The registry the settings calls below look keys up in: the compiled-in rows plus the keys of
    the installed plugins (plugin_settings_load). The Store does not own it. The opener frees it
    after store_close. Without one, or with NULL, only the compiled-in rows are keys. */
-void store_set_settings_registry(Store *s, const SettingsRegistry *reg);
+void store_set_settings_registry(Store *s, SettingsRegistry *reg);
+/* The registry remember_app installed, mutable so a command can register a plugin it just
+   installed (plan 34). NULL when the store has none. */
+SettingsRegistry *store_settings_registry_mut(const Store *s);
 const SettingsRegistry *store_settings_registry(const Store *s);
 
 /* Memory events (plan 31; events.h, specs/EVENTS.md). The types are events.h's; the store only

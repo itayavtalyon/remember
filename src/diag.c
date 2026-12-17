@@ -91,6 +91,9 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_HOOK_APPROVAL_REQUIRED] = "hook_approval_required",
     [DIAG_PLUGIN_APPROVAL_DENIED] = "plugin_approval_denied",
     [DIAG_PLUGIN_UNTRUSTED] = "plugin_untrusted",
+    [DIAG_PLUGIN_EXISTS] = "plugin_exists",
+    [DIAG_PLUGIN_MANIFEST_INVALID] = "plugin_manifest_invalid",
+    [DIAG_PLUGIN_UNSUPPORTED] = "plugin_unsupported",
 };
 
 /* error.fix per code (decision:plan21-error-fix-drafts-c42). The SQLite codes
@@ -151,6 +154,10 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_PLUGIN_APPROVAL_DENIED] = "Run the command again and type the name to allow it.",
     [DIAG_PLUGIN_UNTRUSTED] = "Run 'remember plugin trust' with the plugin's name to review the "
                               "changes and allow it again.",
+    /* Callers pass C-18, the parser's fix, or C-23. These rows are the fallback. */
+    [DIAG_PLUGIN_EXISTS] = "Give your plugin another name in its plugin.json.",
+    [DIAG_PLUGIN_MANIFEST_INVALID] = "Fix plugin.json and try again.",
+    [DIAG_PLUGIN_UNSUPPORTED] = "Use a build of remember that can start programs.",
 };
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); remember_run */
@@ -188,6 +195,9 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_SWEEP_FAILED] = "sweep_failed",
     [DIAG_WARN_BRAINS_JSON_UNREADABLE] = "brains_json_unreadable",
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "plugin_untrusted",
+    [DIAG_WARN_PLUGIN_MISSING] = "plugin_missing",
+    [DIAG_WARN_PLUGIN_LOOP_HALTED] = "plugin_loop_halted",
+    [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "plugin_not_installed",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -207,6 +217,9 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_SWEEP_FAILED] = "warning: ",
     [DIAG_WARN_BRAINS_JSON_UNREADABLE] = "warning: ",
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_MISSING] = "warning: ",
+    [DIAG_WARN_PLUGIN_LOOP_HALTED] = "warning: ",
+    [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
@@ -772,6 +785,56 @@ int diag_plugin_untrusted_warning(const char *name)
 int diag_plugin_untrusted_error(const char *name)
 {
     return plugin_untrusted(true, name) == 0 ? REMEMBER_ERR : -1;
+}
+
+int diag_plugin_missing(const char *name)
+{
+    char *message =
+        fmt_alloc("plugin \"%s\" is turned on for this brain but isn't installed.", name);
+    char *fix = fmt_alloc("The brain's setting \"plugin.%s.enabled\" is still there.", name);
+    int rc = -1;
+
+    if (message != NULL && fix != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_MISSING,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
+    free(fix);
+    return rc;
+}
+
+int diag_plugin_not_installed(const char *name)
+{
+    char *message = fmt_alloc("\"%s\" isn't installed, so there was nothing to remove.", name);
+    const char *fix = "Run 'remember plugin list' to see installed plugins.";
+    int rc = -1;
+
+    if (message != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_NOT_INSTALLED,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
+    return rc;
+}
+
+int diag_plugin_loop_halted(const char *name, const char *event_id)
+{
+    char *message = fmt_alloc(
+        "\"%s\" was stopped after 100 hook runs in a row set each other off. The write was saved.",
+        name);
+    char *fix = fmt_alloc(
+        "To run it once more, run 'remember plugin rerun %s %s' within 7 days. To clear this "
+        "warning without rerunning, run 'remember plugin status --ack %s'.",
+        name, event_id != NULL ? event_id : "", name);
+    int rc = -1;
+
+    if (message != NULL && fix != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_LOOP_HALTED,
+                                       (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
+    }
+    free(message);
+    free(fix);
+    return rc;
 }
 
 int diag_plugin_unsupported(void)

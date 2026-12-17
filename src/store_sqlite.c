@@ -44,8 +44,8 @@ struct Store {
     StoreError last; /* last captured SQLite failure (zero when none) */
     char *path;
     char *device_id;
-    MigrationWarning *warnings;       /* this open's v6 step; nwarnings items */
-    const SettingsRegistry *registry; /* not owned; NULL is the compiled-in rows */
+    MigrationWarning *warnings; /* this open's v6 step; nwarnings items */
+    SettingsRegistry *registry; /* not owned; NULL is the compiled-in rows */
     size_t nwarnings;
     ChangeSeqTx change_tx;
     StoreEvents ev; /* plan 31: what the write events need; pointers are not owned */
@@ -3098,11 +3098,19 @@ StoreSettingWarning store_open_warning(const Store *s, size_t i)
                                  .reason = s->warnings[i].reason};
 }
 
-void store_set_settings_registry(Store *s, const SettingsRegistry *reg)
+void store_set_settings_registry(Store *s, SettingsRegistry *reg)
 {
     if (s != NULL) {
         s->registry = reg;
     }
+}
+
+SettingsRegistry *store_settings_registry_mut(const Store *s)
+{
+    if (s == NULL) {
+        return NULL;
+    }
+    return s->registry;
 }
 
 const SettingsRegistry *store_settings_registry(const Store *s)
