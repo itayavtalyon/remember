@@ -2,7 +2,7 @@
 
 A spec describes what `remember` does today. It is normative.
 
-- The plan that ships a behavior edits its spec in the same PR. A spec never describes planned behavior. CI fails a PR that changes `src/` and not `specs/`, unless a line of the PR body starts with `No spec change:` and gives the reason ([`spec-drift.yml`](../.github/workflows/spec-drift.yml)).
+- The plan that ships a behavior edits its spec in the same PR. A spec never describes planned behavior. CI fails a PR that changes `src/` and not `specs/`, unless it is a bug fix (its title starts with `fix:` or it has the `bug` label) or a line of the PR body starts with `No spec change:` and gives the reason ([`spec-drift.yml`](../.github/workflows/spec-drift.yml)).
 - Each section names the decision keys behind it (`decision:…`). The rationale and its later changes live as linked entries in the maintainer's Remember brain, tagged `subject:<name>`.
 - When a spec and a design log disagree, the spec wins. Design logs in [`design-logs/`](../design-logs/index.md) are frozen history (2026-10-31).
 - The roadmap is the Remember entry `roadmap:remember`.
@@ -16,6 +16,7 @@ A spec describes what `remember` does today. It is normative.
 | [PLUGIN-MANIFEST.md](PLUGIN-MANIFEST.md) | `subject:plugins` | The `plugin.json` parser: accepted fields, defaults, limits, errors and warnings |
 | [LIBRARY-API.md](LIBRARY-API.md) | `subject:library`, `subject:engine` | The handle API: `remember_open`, `remember_call`, `remember_close`, the env, the requests, the errors, threads |
 | [API-SURFACE.md](API-SURFACE.md) | `subject:engine` | The engine verb table: every CLI verb and `remember_call` request, with rights, surfaces, plan and members |
+| [PLUGIN-TRUST.md](PLUGIN-TRUST.md) | `subject:plugins` | `trust.json`: what a record holds, the code hash, the confirm callback and the typed-name prompt, the check, and the `settings set` enable guard |
 | [JSON-STYLE.md](JSON-STYLE.md) | `subject:json-envelope` | JSON value rules for every surface |
 | [JSON-ENVELOPE.md](JSON-ENVELOPE.md) | `subject:json-envelope` | Message envelope for CLI `--json` |
 | [OUTBOX-DELIVERY.md](OUTBOX-DELIVERY.md) | `subject:plugins-and-hooks` | Recipient state machine: backoff retry, pre-flight failure, 100-hop halt, 7-day drop, lanes |

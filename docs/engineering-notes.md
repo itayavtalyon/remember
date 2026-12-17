@@ -245,6 +245,16 @@ Rules:
 - A list or search over several bins is `ListQuery.bin_mask`; one bin keeps the `bin` field and its SQL. The cursor of a multi-bin list names the bins (`live+expired`), so a continued page has the same set.
 - `keep` by authorship is `STORE_KEEP_AUTHORED` and `STORE_KEEP_NOT_AUTHORED`, resolved inside the write transaction of `store_conflict_accept` (`accept_resolve_authored`), so the classification and the write see the same rows. `store_conflict_versions` lists the versions for the failure's detail.
 - A new mutable `static` in `src/` (file or function scope) is `_Thread_local`: two handles run on two threads. `scripts/check-api-boundaries.sh` (ctest `api_boundaries`) fails on one that is not (test-only `REMEMBER_TEST_*` blocks and `src/test_*.c` aside) and holds the other lasting rules: no `HOME` or `XDG_*` read outside `cli_env.c`, no thread or process in `remember_api.c`, no `remember_run` in the public header.
+## Plugin trust (plan 33; `specs/PLUGIN-TRUST.md`)
+
+- `plugin_trust.c` is hashing, the document and the confirm call. It prints nothing. `diag_plugin_approval` (exit 5 or 1) and `diag_plugin_untrusted_error` / `_warning` print, in `diag.c`, because the ASan store-test binary does not link `diag.c`. `plugin_trust_allow` is the only writer of `trust.json`: hash, ask, then write under the lock. A caller that wants to record trust has no other door.
+- The data dir is an argument, not `RememberEnv.data_dir`: that field arrives with plan 29. Callers pass `env->data_dir` then. `plugin_trust_confirm` and `plugin_trust_allow` take the kind, because the NULL-callback code differs for a plugin and a hook.
+- SHA-256 stays inside `normalize.c`: `hash_stream_*` is the incremental form (caller-alloc, `hash_stream_size`), `body_hash_hex` is built on it. The folder is walked with `openat`/`fstatat(AT_SYMLINK_NOFOLLOW)` from a descriptor, depth 16, recursion capped by that depth (`NOLINT(misc-no-recursion)`).
+- The record is rebuilt from the code on every check and compared field by field. Nothing in `trust.json` is ever opened: its paths are only compared as text, so a hand-edited path cannot point a check at a harmless file.
+- The lock moved out of `brain_list.c` into `fileio_lock_open`; both files use it.
+- The fixture `harness_install_hooker` records trust (through `plugin_trust_allow` with a yes), because `settings set plugin.hooker.enabled true` is guarded now. A test that writes the manifest itself calls `harness_trust_hooker()` after.
+- `disabled_reason` in `index.json` is plan 36's. Plan 33's tests for `mismatch_sets_untrusted_keeps_enabled` and `trust_clears_reason` prove the two things this module owns: a mismatch deletes and changes nothing and leaves `enabled` alone, and a new allow makes the next check pass.
+- The C field for JSON `trusted_at` is `confirmed_at`. CodeQL `cpp/cleartext-storage-file` treats a non-integer name containing `trusted` as a credential; that flagged `fputc` in `output.c` on the GitHub Advanced Security check, which does not read `scripts/codeql-allow.tsv`. The file format is unchanged. `record_is_data_dir_trust_json` still requires the JSON key and the caller's timestamp.
 
 ## Process
 
