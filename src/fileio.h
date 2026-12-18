@@ -65,11 +65,9 @@ void fileio_remove_tree(const char *path);
 
 /*
  * Read the whole file at path into a heap buffer (*out_bytes, *out_len).
- * At most max_bytes: a longer source fails with EFBIG. On failure *out_bytes is NULL and
- * *sys_errno is set.
+ * No size cap (plan 23). On failure *out_bytes is NULL and *sys_errno is set.
  */
-int fileio_read_all(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
-                    int *sys_errno);
+int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno);
 
 /*
  * Read the file at path for a file that another program may have replaced

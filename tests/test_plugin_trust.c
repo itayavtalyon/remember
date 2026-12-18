@@ -13,7 +13,6 @@
 #include "test.h"
 #include "test_alloc.h"
 
-#include <assert.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,7 +38,8 @@
 enum { PATH_BUF = 1024, FIXED_MTIME = 1700000000, BODY_BUF = 2048 };
 
 /* Build strings by copying bytes instead of snprintf: gcc's -Wformat-truncation cannot bound
-   a %s or %zu argument. Each test asserts the pieces fit. */
+   a %s or %zu argument. The helpers assert the pieces fit; when they do not, the result is the
+   empty string and the assert has already failed the test. */
 static void join_text(char *dst, size_t cap, const char *prefix, const char *middle,
                       const char *suffix)
 {
@@ -47,30 +47,38 @@ static void join_text(char *dst, size_t cap, const char *prefix, const char *mid
     size_t mlen = strlen(middle);
     size_t slen = strlen(suffix);
 
-    assert(plen + mlen + slen < cap);
+    ASSERT_TRUE(plen + mlen + slen < cap);
+    if (plen + mlen + slen >= cap) {
+        dst[0] = '\0';
+        return;
+    }
     memcpy(dst, prefix, plen + 1U);
     memcpy(dst + plen, middle, mlen + 1U);
     memcpy(dst + plen + mlen, suffix, slen + 1U);
 }
 
-/* "<dir>/<letter><index>" */
+/* "<dir>/<tag><index>" */
 static void join_index(char *dst, size_t cap, const char *dir, const char *tag, size_t index)
 {
     char digits[32];
     size_t ndigits = 0;
     size_t used = strlen(dir);
+    size_t tlen = strlen(tag);
     size_t pos = 0;
 
     do {
         digits[ndigits++] = (char)('0' + (index % 10U));
         index /= 10U;
     } while (index > 0U);
-    assert(used + 2U + ndigits < cap);
+    ASSERT_TRUE(used + 1U + tlen + ndigits < cap);
+    if (used + 1U + tlen + ndigits >= cap) {
+        dst[0] = '\0';
+        return;
+    }
     memcpy(dst, dir, used);
     dst[used] = '/';
-    assert(strlen(tag) == 1U);
-    dst[used + 1U] = tag[0];
-    pos = used + 2U;
+    memcpy(dst + used + 1U, tag, tlen);
+    pos = used + 1U + tlen;
     while (ndigits > 0U) {
         dst[pos++] = digits[--ndigits];
     }

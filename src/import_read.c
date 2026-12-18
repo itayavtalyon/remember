@@ -707,11 +707,6 @@ static void find_unknown_field(const JsonValue *root, ImportDoc *doc)
     }
 }
 
-/* Largest --from-json file read. The specs set no import size policy (settings import's 16 MiB
-   is for a small settings file, not a whole brain), so this is picked so no real export of a
-   big brain is refused while an endless source (/dev/zero) still ends in EFBIG. 256 MiB. */
-enum { IMPORT_JSON_MAX = 256 * 1024 * 1024 };
-
 int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
 {
     char *bytes = NULL;
@@ -725,7 +720,7 @@ int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
         return -1;
     }
     memset(doc, 0, sizeof(*doc));
-    if (fileio_read_all(path, (size_t)IMPORT_JSON_MAX, &bytes, &len, sys_errno) != 0) {
+    if (fileio_read_all(path, &bytes, &len, sys_errno) != 0) {
         return -1;
     }
     *sys_errno = ENOMEM; /* every later -1 is out of memory */

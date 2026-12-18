@@ -5,7 +5,6 @@
 #include "register.h"
 #include "store.h"
 #include "test.h"
-#include <assert.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -31,13 +30,18 @@ enum {
 };
 
 /* Join a directory and a name with "/" by copying bytes: snprintf's %s can trip gcc's
-   -Wformat-truncation because it cannot bound the inputs. The test asserts both fit. */
+   -Wformat-truncation because it cannot bound the inputs. The test asserts both fit; when they
+   do not, the result is the empty string and the assert has already failed the test. */
 static void join_path(char *dst, size_t cap, const char *dir, const char *name)
 {
     size_t used = strlen(dir);
     size_t rest = strlen(name);
 
-    assert(used + 1U + rest < cap);
+    ASSERT_TRUE(used + 1U + rest < cap);
+    if (used + 1U + rest >= cap) {
+        dst[0] = '\0';
+        return;
+    }
     memcpy(dst, dir, used + 1U);
     dst[used] = '/';
     memcpy(dst + used + 1U, name, rest + 1U);
