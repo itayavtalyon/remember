@@ -2415,7 +2415,7 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     /* No data dir means no folder to check: untrusted, never a pass. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
-    status = util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0
+    status = util_resolve_data_dir(app_env(), dir, sizeof(dir), err, sizeof(err)) != 0
                  ? PLUGIN_TRUST_UNTRUSTED
                  : plugin_trust_check_installed(dir, name, search_path);
     if (status == PLUGIN_TRUST_OK) {
