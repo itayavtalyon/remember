@@ -189,19 +189,6 @@ void err_msg(DiagCode code, const char *msg)
     (void)diag_error(code, msg);
 }
 
-/* cppcheck-suppress staticFunction ; public API (commands_common.h) */
-char *fmt_alloc(const char *fmt, ...)
-{
-    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list vargs;
-    char *buf = NULL;
-
-    va_start(vargs, fmt);
-    buf = str_vfmt(fmt, vargs);
-    va_end(vargs);
-    return buf;
-}
-
 void err_fmt(DiagCode code, const char *fmt, ...)
 {
     /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
@@ -647,12 +634,12 @@ int exit_wrong_list(StoreStatus st, const char *label)
     }
     if (st == STORE_ERR_NOT_DELETED) {
         /* The C-01 wrong_bin row: purge of a row that is neither deleted nor expired. */
-        message = fmt_alloc("\"%s\" isn't deleted, so it can't be purged.", label);
-        fix = fmt_alloc("Run 'remember delete %s' first.", label);
+        message = str_fmt("\"%s\" isn't deleted, so it can't be purged.", label);
+        fix = str_fmt("Run 'remember delete %s' first.", label);
     } else if (st == STORE_ERR_DELETED) {
-        message = fmt_alloc("\"%s\" is in the Trash.", label);
+        message = str_fmt("\"%s\" is in the Trash.", label);
     } else {
-        message = fmt_alloc("\"%s\" has expired.", label);
+        message = str_fmt("\"%s\" has expired.", label);
     }
     if (message == NULL || (st == STORE_ERR_NOT_DELETED && fix == NULL)) {
         free(message);

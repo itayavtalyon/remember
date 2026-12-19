@@ -509,7 +509,7 @@ static int report_unknown(const SettingsRegistry *reg, const char *key)
     if (plugin_manifest_key(key)) {
         fix = k_manifest_fix;
     } else if (setting_plugin_missing(reg, key, plugin, sizeof(plugin))) {
-        msg = fmt_alloc("unknown setting \"%s\": plugin %s isn't installed.", key, plugin);
+        msg = str_fmt("unknown setting \"%s\": plugin %s isn't installed.", key, plugin);
         if (msg == NULL) {
             err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
             return REMEMBER_ERR;
@@ -1586,11 +1586,11 @@ static int report_prefix(const SettingSpec *spec, const WriteOpts *opt)
     fields[0].name = "item";
     fields[0].value = shown;
     if (other == SIZE_MAX) {
-        msg = fmt_alloc("\"%s\" isn't a bucket prefix.", shown);
+        msg = str_fmt("\"%s\" isn't a bucket prefix.", shown);
     } else if (strcmp(shown, opt->items[other]) == 0) {
-        msg = fmt_alloc("\"%s\" is in the list twice.", shown);
+        msg = str_fmt("\"%s\" is in the list twice.", shown);
     } else {
-        msg = fmt_alloc("\"%s\" and \"%s\" are the same prefix.", shown, opt->items[other]);
+        msg = str_fmt("\"%s\" and \"%s\" are the same prefix.", shown, opt->items[other]);
         fields[1].name = "other";
         fields[1].value = opt->items[other];
         nfields = 2U;
@@ -1603,9 +1603,9 @@ static int report_prefix(const SettingSpec *spec, const WriteOpts *opt)
 static int report_text_invalid(const SettingSpec *spec)
 {
     char *msg =
-        fmt_alloc("\"%s\" must be plain text of %d bytes or fewer, with no control characters.",
+        str_fmt("\"%s\" must be plain text of %d bytes or fewer, with no control characters.",
                   spec->key, SETTING_TEXT_MAX);
-    char *fix = fmt_alloc("Remove any control characters and keep it to %d bytes or fewer.",
+    char *fix = str_fmt("Remove any control characters and keep it to %d bytes or fewer.",
                           SETTING_TEXT_MAX);
     int rc = REMEMBER_ERR;
 
@@ -1659,9 +1659,9 @@ static int report_enum_invalid(const SettingSpec *spec, const char *value)
 {
     char *list = enum_phrase(spec);
     char *msg = list != NULL
-                    ? fmt_alloc("\"%s\" must be %s; you gave \"%s\".", spec->key, list, value)
+                    ? str_fmt("\"%s\" must be %s; you gave \"%s\".", spec->key, list, value)
                     : NULL;
-    char *fix = list != NULL ? fmt_alloc("Use %s.", list) : NULL;
+    char *fix = list != NULL ? str_fmt("Use %s.", list) : NULL;
     int rc = REMEMBER_ERR;
 
     if (msg == NULL || fix == NULL) {
@@ -1685,20 +1685,20 @@ static int report_scalar_invalid(const SettingSpec *spec, const char *value)
     char *msg = NULL;
 
     if (spec->type == SETTING_BOOLEAN) {
-        msg = fmt_alloc("\"%s\" must be true or false; you gave \"%s\".", spec->key, value);
+        msg = str_fmt("\"%s\" must be true or false; you gave \"%s\".", spec->key, value);
         return emit_invalid(spec, value, msg, "Use true or false.", NULL, 0U);
     }
     if (spec->type == SETTING_ENUM) {
         return report_enum_invalid(spec, value);
     }
     if (spec->type == SETTING_SIZE && size_shape(value)) {
-        msg = fmt_alloc("\"%s\" can't be \"%s\": a size must be a whole number of bytes.",
+        msg = str_fmt("\"%s\" can't be \"%s\": a size must be a whole number of bytes.",
                         spec->key, value);
         return emit_invalid(spec, value, msg, "Use a whole number of bytes, like 512B or 2KiB.",
                             NULL, 0U);
     }
     if (spec->type == SETTING_SIZE) {
-        msg = fmt_alloc("\"%s\" needs a size with a unit; you gave \"%s\".", spec->key, value);
+        msg = str_fmt("\"%s\" needs a size with a unit; you gave \"%s\".", spec->key, value);
         return emit_invalid(spec, value, msg,
                             "Use a number with B, KiB, or MiB, like 512KiB or 2MiB.", NULL, 0U);
     }
@@ -1708,20 +1708,20 @@ static int report_scalar_invalid(const SettingSpec *spec, const char *value)
 
     if (spec->type == SETTING_DURATION && duration_shape(value)) {
         msg =
-            fmt_alloc("\"%s\" can't be \"%s\": a duration must be a whole number of milliseconds.",
+            str_fmt("\"%s\" can't be \"%s\": a duration must be a whole number of milliseconds.",
                       spec->key, value);
         return emit_invalid(spec, value, msg, k_sub_ms_fix, NULL, 0U);
     }
     if (spec->type == SETTING_DURATION) {
-        msg = fmt_alloc("\"%s\" needs a duration with a unit; you gave \"%s\".", spec->key, value);
+        msg = str_fmt("\"%s\" needs a duration with a unit; you gave \"%s\".", spec->key, value);
         return emit_invalid(spec, value, msg, k_duration_fix, NULL, 0U);
     }
     if (spec->type == SETTING_INTEGER) {
-        msg = fmt_alloc("\"%s\" needs a whole number; you gave \"%s\".", spec->key, value);
+        msg = str_fmt("\"%s\" needs a whole number; you gave \"%s\".", spec->key, value);
         return emit_invalid(spec, value, msg, k_integer_fix, NULL, 0U);
     }
     if (spec->type == SETTING_STRING) {
-        msg = fmt_alloc("\"%s\" isn't a helper id.", value);
+        msg = str_fmt("\"%s\" isn't a helper id.", value);
         return emit_invalid(spec, value, msg, k_helper_fix, NULL, 0U);
     }
     /* string_list errors carry a sentence and are reported before this. */
@@ -1738,8 +1738,8 @@ static int report_invalid(const SettingSpec *spec, const WriteOpts *opt)
     }
     /* C-42-style drafts (decision:plan20-scalar-shape-draft). */
     if (opt->clear) {
-        char *fix = fmt_alloc("Set a value, or run 'remember settings reset %s'.", spec->key);
-        char *msg = fmt_alloc("\"%s\" isn't a list, so --clear can't empty it.", spec->key);
+        char *fix = str_fmt("Set a value, or run 'remember settings reset %s'.", spec->key);
+        char *msg = str_fmt("\"%s\" isn't a list, so --clear can't empty it.", spec->key);
 
         if (fix == NULL) {
             free(msg);
@@ -1750,7 +1750,7 @@ static int report_invalid(const SettingSpec *spec, const WriteOpts *opt)
         return REMEMBER_ERR;
     }
     if (opt->nitems > 1U) {
-        char *msg = fmt_alloc("\"%s\" takes one value; you gave %zu.", spec->key, opt->nitems);
+        char *msg = str_fmt("\"%s\" takes one value; you gave %zu.", spec->key, opt->nitems);
 
         return emit_invalid(spec, NULL, msg, "Give one value.", NULL, 0U);
     }
@@ -1772,9 +1772,9 @@ static int report_list_range(const SettingSpec *spec, const WriteOpts *opt)
 
     (void)snprintf(given, sizeof(given), "%zu", opt->nitems);
     (void)snprintf(most, sizeof(most), "%d", spec->max_items);
-    msg = fmt_alloc("\"%s\" can hold at most %s item%s; you gave %s.", spec->key, most,
+    msg = str_fmt("\"%s\" can hold at most %s item%s; you gave %s.", spec->key, most,
                     spec->max_items == 1 ? "" : "s", given);
-    fix = fmt_alloc("Give at most %s item%s.", most, spec->max_items == 1 ? "" : "s");
+    fix = str_fmt("Give at most %s item%s.", most, spec->max_items == 1 ? "" : "s");
     if (msg == NULL || fix == NULL) {
         free(msg);
         free(fix);
@@ -1827,15 +1827,15 @@ static int report_range(const SettingSpec *spec, const WriteOpts *opt)
     }
     if (range_ends(spec) == RANGE_AT_LEAST) {
         msg =
-            fmt_alloc("\"%s\" must be at least %s; you gave %s.", spec->key, lower, opt->items[0]);
-        fix = fmt_alloc("Use %s or more.", lower);
+            str_fmt("\"%s\" must be at least %s; you gave %s.", spec->key, lower, opt->items[0]);
+        fix = str_fmt("Use %s or more.", lower);
     } else if (range_ends(spec) == RANGE_AT_MOST) {
-        msg = fmt_alloc("\"%s\" must be at most %s; you gave %s.", spec->key, upper, opt->items[0]);
-        fix = fmt_alloc("Use %s or less.", upper);
+        msg = str_fmt("\"%s\" must be at most %s; you gave %s.", spec->key, upper, opt->items[0]);
+        fix = str_fmt("Use %s or less.", upper);
     } else {
-        msg = fmt_alloc("\"%s\" can be %s to %s; you gave %s.", spec->key, lower, upper,
+        msg = str_fmt("\"%s\" can be %s to %s; you gave %s.", spec->key, lower, upper,
                         opt->items[0]);
-        fix = fmt_alloc("Set a value from %s to %s.", lower, upper);
+        fix = str_fmt("Set a value from %s to %s.", lower, upper);
     }
     if (msg == NULL || fix == NULL) {
         free(msg);
@@ -1886,14 +1886,14 @@ static int report_scope(const SettingSpec *spec, const WriteOpts *opt)
     }
     if (requested == SETTING_LAYER_USER && !spec->allow_user) {
         char *msg =
-            fmt_alloc("\"%s\" is a brain setting; it can't be set for your user.", spec->key);
+            str_fmt("\"%s\" is a brain setting; it can't be set for your user.", spec->key);
 
         return emit_scope(spec, msg, k_brain_scope_fix);
     }
     if (requested == SETTING_LAYER_BRAIN && !spec->allow_brain) {
         /* C-42-style draft (decision:plan20-user-only-scope-draft). */
         char *msg =
-            fmt_alloc("\"%s\" is a user setting; it can't be set for one brain.", spec->key);
+            str_fmt("\"%s\" is a user setting; it can't be set for one brain.", spec->key);
 
         return emit_scope(spec, msg, k_user_scope_fix);
     }
@@ -1914,7 +1914,7 @@ static int report_value_quota(const char *key)
 {
     char *msg = NULL;
 
-    msg = fmt_alloc("the value for \"%s\" is over 16 KiB, the most a setting can hold.", key);
+    msg = str_fmt("the value for \"%s\" is over 16 KiB, the most a setting can hold.", key);
     if (msg == NULL) {
         return report_oom();
     }
@@ -2695,9 +2695,9 @@ static int report_confirm(int argc, const char **argv, size_t count)
     command = settings_command(argc, argv);
     /* "1 setting" is a C-42-style draft of C-11 (decision:plan20-reset-count-zero-one). */
     msg = command != NULL
-              ? fmt_alloc("this resets %zu %s.", count, count == 1U ? "setting" : "settings")
+              ? str_fmt("this resets %zu %s.", count, count == 1U ? "setting" : "settings")
               : NULL;
-    fix = (command != NULL && msg != NULL) ? fmt_alloc("Run '%s' to confirm.", command) : NULL;
+    fix = (command != NULL && msg != NULL) ? str_fmt("Run '%s' to confirm.", command) : NULL;
     free(command);
     if (msg == NULL || fix == NULL) {
         free(msg);
@@ -2717,7 +2717,7 @@ static int write_c10(const char *key, const char *display)
     char *line = NULL;
     bool failed = false;
 
-    line = fmt_alloc("\"%s\" was reset. It's now %s.", key, display);
+    line = str_fmt("\"%s\" was reset. It's now %s.", key, display);
     if (line == NULL) {
         return report_oom();
     }
@@ -3234,7 +3234,7 @@ static int report_unreadable(const char *path)
     }
     /* The CLI is one thread (the same strerror use as store_sqlite.c). */
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
-    return emit_fix(DIAG_IMPORT_PARSE, fmt_alloc("can't read \"%s\": %s.", path, strerror(saved)),
+    return emit_fix(DIAG_IMPORT_PARSE, str_fmt("can't read \"%s\": %s.", path, strerror(saved)),
                     diag_code_fix(DIAG_IMPORT_PARSE));
 }
 
@@ -3245,18 +3245,18 @@ static int report_document(const char *path, const SettingImportReport *rep)
         /* decision:plan20-import-mixed-scope-draft (C-43 draft). */
         return emit_fix(
             DIAG_INVALID_ARGUMENT,
-            fmt_alloc("\"%s\" has user and brain settings; remember imports one scope at a time.",
+            str_fmt("\"%s\" has user and brain settings; remember imports one scope at a time.",
                       path),
             "Run the command again with --scope user, then with --scope brain.");
     }
     if (rep->doc_error == SETTING_DOC_VERSION) {
         return emit_fix(
             DIAG_IMPORT_PARSE,
-            fmt_alloc("\"%s\" is settings file version %lld; this remember reads version 1.", path,
+            str_fmt("\"%s\" is settings file version %lld; this remember reads version 1.", path,
                       rep->version),
             "Update remember, then try again.");
     }
-    return emit_fix(DIAG_IMPORT_PARSE, fmt_alloc("\"%s\" isn't a remember settings file.", path),
+    return emit_fix(DIAG_IMPORT_PARSE, str_fmt("\"%s\" isn't a remember settings file.", path),
                     diag_code_fix(DIAG_IMPORT_PARSE));
 }
 
@@ -3311,7 +3311,7 @@ static const char *row_scope_name(const SettingImportRow *row)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int warn_skipped(const SettingImportRow *row, const char *why, const char *fix)
 {
-    char *msg = fmt_alloc("skipped \"%s\": %s.", row->key, why);
+    char *msg = str_fmt("skipped \"%s\": %s.", row->key, why);
     const DiagDetailField fields[] = {{.name = "key", .value = row->key},
                                       {.name = "scope", .value = row_scope_name(row)},
                                       {.name = "reason", .value = skip_reason_name(row->reason)}};
@@ -3355,7 +3355,7 @@ static int warn_invalid_value(const SettingsRegistry *reg, char *msg, const char
         scope_flag = " --scope brain";
     }
     fix =
-        fmt_alloc("Set a valid value with 'remember settings set %s <value>%s'.", key, scope_flag);
+        str_fmt("Set a valid value with 'remember settings set %s <value>%s'.", key, scope_flag);
     if (fix == NULL) {
         free(msg);
         return report_oom();
@@ -3384,7 +3384,7 @@ static int warn_refused_layer(const SettingsRegistry *reg, const SettingSpec *sp
     fields[1].value = value;
 
     return warn_invalid_value(reg,
-                              fmt_alloc("ignored the stored \"%s\": \"%s\" isn't a valid value, so "
+                              str_fmt("ignored the stored \"%s\": \"%s\" isn't a valid value, so "
                                         "the next layer's value is used.",
                                         spec->key, value),
                               spec->key, layer, fields, sizeof(fields) / sizeof(fields[0]));
@@ -3414,7 +3414,7 @@ static int warn_skip(const SettingsRegistry *reg, const SettingImportRow *row, b
                                           {.name = "value", .value = row->value},
                                           {.name = "reason", .value = "bad_shape"}};
 
-        return warn_invalid(fmt_alloc("skipped row %zu in the settings file because it isn't a "
+        return warn_invalid(str_fmt("skipped row %zu in the settings file because it isn't a "
                                       "setting (each row needs a \"key\").",
                                       row->position),
                             "Add a \"key\" to that row, then import the file again.", fields,
@@ -3428,7 +3428,7 @@ static int warn_skip(const SettingsRegistry *reg, const SettingImportRow *row, b
         /* One fix for every field (decision:open-2026-11-16-warning-fix-setting-invalid-leftovers).
          */
         return warn_invalid(
-            fmt_alloc("skipped \"%s\": its \"%s\" isn't valid.", row->key, row->field),
+            str_fmt("skipped \"%s\": its \"%s\" isn't valid.", row->key, row->field),
             "Fix that field in the file, then import it again.", fields,
             sizeof(fields) / sizeof(fields[0]));
     }
@@ -3444,7 +3444,7 @@ static int warn_skip(const SettingsRegistry *reg, const SettingImportRow *row, b
             tail = " This brain wasn't changed.";
         }
         return warn_invalid_value(
-            reg, fmt_alloc("skipped \"%s\": \"%s\" isn't a valid value.%s", row->key, value, tail),
+            reg, str_fmt("skipped \"%s\": \"%s\" isn't a valid value.%s", row->key, value, tail),
             row->key, row->scope, fields, sizeof(fields) / sizeof(fields[0]));
     }
     if (row->reason == SETTING_SKIP_UNKNOWN_KEY) {
@@ -3465,8 +3465,8 @@ static int warn_skip(const SettingsRegistry *reg, const SettingImportRow *row, b
             return REMEMBER_ERR;
         }
         /* E3B-1 entry 8 (decision:2026-11-12-copy-batch-e3b-warning-splits). */
-        why = fmt_alloc("plugin %s isn't installed", plugin);
-        fix = fmt_alloc("Install plugin %s, then import the file again.", plugin);
+        why = str_fmt("plugin %s isn't installed", plugin);
+        fix = str_fmt("Install plugin %s, then import the file again.", plugin);
         rc = why != NULL && fix != NULL ? warn_skipped(row, why, fix) : report_oom();
         free(why);
         free(fix);
@@ -3685,7 +3685,7 @@ static GetOpts view_get_opts(const ViewOpts *opt)
 /* decision:plan20-list-limit-draft (C-43 draft): the C-06 flag form, no key. */
 static int report_limit(const char *value)
 {
-    char *msg = fmt_alloc("--limit can be 1 to 1000; you gave %s.", value);
+    char *msg = str_fmt("--limit can be 1 to 1000; you gave %s.", value);
     const DiagDetailField fields[] = {{.name = "flag", .value = "--limit"},
                                       {.name = "value", .value = value},
                                       {.name = "min", .value = "1"},

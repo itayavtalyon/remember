@@ -486,13 +486,13 @@ static void warn_open_settings(const Store *s)
         char *dup_fix = NULL;
         if (strcmp(w.reason, "bad_prefix_shape") == 0) {
             line =
-                fmt_alloc("dropped \"%s\" from \"%s\": it isn't a bucket prefix.", w.value, w.key);
+                str_fmt("dropped \"%s\" from \"%s\": it isn't a bucket prefix.", w.value, w.key);
             fix = k_bad_prefix_fix;
         } else {
-            line = fmt_alloc("skipped \"%s\" in \"%s\": it matches \"%s\", which the brain already "
+            line = str_fmt("skipped \"%s\" in \"%s\": it matches \"%s\", which the brain already "
                              "keeps.",
                              w.value, w.key, w.kept);
-            dup_fix = fmt_alloc("Use \"%s\" for this prefix.", w.kept);
+            dup_fix = str_fmt("Use \"%s\" for this prefix.", w.kept);
             fix = dup_fix;
         }
         if (line != NULL) {
@@ -678,7 +678,7 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
         return REMEMBER_ERR;
     }
     if (st == PLUGIN_SETTINGS_DIR) {
-        char *msg = fmt_alloc("can't read the plugins folder (%s).", dir);
+        char *msg = str_fmt("can't read the plugins folder (%s).", dir);
 
         if (msg == NULL) {
             err_msg(DIAG_OUT_OF_MEMORY, "out of memory");

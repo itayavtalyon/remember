@@ -9,6 +9,7 @@
 #include "diag.h"
 #include "normalize.h"
 #include "store.h"
+#include "util.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -22,19 +23,8 @@ enum { ISO_TS_BUFSIZE = 32 };
 #define REMEMBER_VERSION "0.3.0"
 #endif
 
-/* After the parameter list, so clang-format 18 keeps a pointer return on one line. */
-#ifndef REMEMBER_PRINTF
-#ifdef __GNUC__
-#define REMEMBER_PRINTF(fmt_at, args_at) __attribute__((format(printf, fmt_at, args_at)))
-#else
-#define REMEMBER_PRINTF(fmt_at, args_at)
-#endif
-#endif
-
 void err_msg(DiagCode code, const char *msg);
 void err_fmt(DiagCode code, const char *fmt, ...) REMEMBER_PRINTF(2, 3);
-/* printf into a new buffer the caller frees. NULL when out of memory. */
-char *fmt_alloc(const char *fmt, ...) REMEMBER_PRINTF(1, 2);
 /* Days in a Gregorian month; 0 for a month outside 1..12. */
 int days_in_month(int year, int month);
 

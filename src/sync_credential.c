@@ -4,6 +4,7 @@
 #include "normalize.h"
 #include "settings.h"
 #include "store.h"
+#include "util.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -17,23 +18,14 @@
 static const char k_unavailable_fmt[] = "the sync credential helper \"%s\" did not return a token.";
 
 /* Key is set and nothing usable came back. Wipes token before the notice. */
-/* intentional: fmt_alloc lives in the CLI's commands_common, which the
-   library does not include. One %s, sized by strlen, needs no second pass. */
 static int emit_unavailable(const char *id, char *token, size_t token_cap)
 {
     const char *shown = id != NULL ? id : "";
-    size_t cap = strlen(shown) + sizeof(k_unavailable_fmt);
-    char *message = (char *)malloc(cap);
-    int wrote = 0;
+    char *message = str_fmt(k_unavailable_fmt, shown);
 
     sync_credential_wipe(token, token_cap);
     if (message == NULL) {
         (void)diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
-        return 1;
-    }
-    wrote = snprintf(message, cap, k_unavailable_fmt, shown);
-    if (wrote < 0 || (size_t)wrote >= cap) {
-        free(message);
         return 1;
     }
     (void)diag_error_fix(DIAG_SYNC_CREDENTIAL_UNAVAILABLE, message,

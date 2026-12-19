@@ -708,14 +708,14 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
         code = kind == PLUGIN_TRUST_KIND_HOOK ? DIAG_HOOK_APPROVAL_REQUIRED
                                               : DIAG_PLUGIN_APPROVAL_REQUIRED;
         message =
-            fmt_alloc("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
+            str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
                       "Nothing was installed.",
                       name);
-        fix = fmt_alloc("Run '%s' in your own terminal.", command);
+        fix = str_fmt("Run '%s' in your own terminal.", command);
     } else {
         code = DIAG_PLUGIN_APPROVAL_DENIED;
-        message = fmt_alloc("\"%s\" wasn't allowed, so nothing was installed.", name);
-        fix = fmt_alloc("To try again, run '%s' and type \"%s\" to allow it.", command, name);
+        message = str_fmt("\"%s\" wasn't allowed, so nothing was installed.", name);
+        fix = str_fmt("To try again, run '%s' and type \"%s\" to allow it.", command, name);
     }
     if (message != NULL && fix != NULL &&
         diag_error_split(code, (DiagSplit){.message = message, .fix = fix}) == 0) {
@@ -732,9 +732,9 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
 /* C-17, E3B-1 entry 11: the two sentences are the same for the warning and the error. */
 static int plugin_untrusted(bool as_error, const char *name)
 {
-    char *message = fmt_alloc("\"%s\" changed since you allowed it, so it didn't run.", name);
+    char *message = str_fmt("\"%s\" changed since you allowed it, so it didn't run.", name);
     char *fix =
-        fmt_alloc("Run 'remember plugin trust %s' to review the changes and allow it again.", name);
+        str_fmt("Run 'remember plugin trust %s' to review the changes and allow it again.", name);
     DiagSplit split = {.message = message, .fix = fix};
     int rc = -1;
 
