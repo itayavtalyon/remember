@@ -1,7 +1,6 @@
 #include "diag.h"
 
 #include "appio.h"
-#include "commands_common.h"
 #include "exit_codes.h"
 #include "normalize.h"
 #include "output.h"
