@@ -7,13 +7,8 @@
 #include "util.h"
 
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef REMEMBER_TEST_HOOKS
-#include "test_alloc.h"
-#endif
 
 static const char k_unavailable_fmt[] = "the sync credential helper \"%s\" did not return a token.";
 

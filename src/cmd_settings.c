@@ -1604,9 +1604,9 @@ static int report_text_invalid(const SettingSpec *spec)
 {
     char *msg =
         str_fmt("\"%s\" must be plain text of %d bytes or fewer, with no control characters.",
-                  spec->key, SETTING_TEXT_MAX);
+                spec->key, SETTING_TEXT_MAX);
     char *fix = str_fmt("Remove any control characters and keep it to %d bytes or fewer.",
-                          SETTING_TEXT_MAX);
+                        SETTING_TEXT_MAX);
     int rc = REMEMBER_ERR;
 
     if (msg == NULL || fix == NULL) {
@@ -1692,8 +1692,8 @@ static int report_scalar_invalid(const SettingSpec *spec, const char *value)
         return report_enum_invalid(spec, value);
     }
     if (spec->type == SETTING_SIZE && size_shape(value)) {
-        msg = str_fmt("\"%s\" can't be \"%s\": a size must be a whole number of bytes.",
-                        spec->key, value);
+        msg = str_fmt("\"%s\" can't be \"%s\": a size must be a whole number of bytes.", spec->key,
+                      value);
         return emit_invalid(spec, value, msg, "Use a whole number of bytes, like 512B or 2KiB.",
                             NULL, 0U);
     }
@@ -1707,8 +1707,7 @@ static int report_scalar_invalid(const SettingSpec *spec, const char *value)
     }
 
     if (spec->type == SETTING_DURATION && duration_shape(value)) {
-        msg =
-            str_fmt("\"%s\" can't be \"%s\": a duration must be a whole number of milliseconds.",
+        msg = str_fmt("\"%s\" can't be \"%s\": a duration must be a whole number of milliseconds.",
                       spec->key, value);
         return emit_invalid(spec, value, msg, k_sub_ms_fix, NULL, 0U);
     }
@@ -1773,7 +1772,7 @@ static int report_list_range(const SettingSpec *spec, const WriteOpts *opt)
     (void)snprintf(given, sizeof(given), "%zu", opt->nitems);
     (void)snprintf(most, sizeof(most), "%d", spec->max_items);
     msg = str_fmt("\"%s\" can hold at most %s item%s; you gave %s.", spec->key, most,
-                    spec->max_items == 1 ? "" : "s", given);
+                  spec->max_items == 1 ? "" : "s", given);
     fix = str_fmt("Give at most %s item%s.", most, spec->max_items == 1 ? "" : "s");
     if (msg == NULL || fix == NULL) {
         free(msg);
@@ -1826,15 +1825,14 @@ static int report_range(const SettingSpec *spec, const WriteOpts *opt)
         return REMEMBER_ERR;
     }
     if (range_ends(spec) == RANGE_AT_LEAST) {
-        msg =
-            str_fmt("\"%s\" must be at least %s; you gave %s.", spec->key, lower, opt->items[0]);
+        msg = str_fmt("\"%s\" must be at least %s; you gave %s.", spec->key, lower, opt->items[0]);
         fix = str_fmt("Use %s or more.", lower);
     } else if (range_ends(spec) == RANGE_AT_MOST) {
         msg = str_fmt("\"%s\" must be at most %s; you gave %s.", spec->key, upper, opt->items[0]);
         fix = str_fmt("Use %s or less.", upper);
     } else {
-        msg = str_fmt("\"%s\" can be %s to %s; you gave %s.", spec->key, lower, upper,
-                        opt->items[0]);
+        msg =
+            str_fmt("\"%s\" can be %s to %s; you gave %s.", spec->key, lower, upper, opt->items[0]);
         fix = str_fmt("Set a value from %s to %s.", lower, upper);
     }
     if (msg == NULL || fix == NULL) {
@@ -1885,15 +1883,13 @@ static int report_scope(const SettingSpec *spec, const WriteOpts *opt)
         requested = opt->scope;
     }
     if (requested == SETTING_LAYER_USER && !spec->allow_user) {
-        char *msg =
-            str_fmt("\"%s\" is a brain setting; it can't be set for your user.", spec->key);
+        char *msg = str_fmt("\"%s\" is a brain setting; it can't be set for your user.", spec->key);
 
         return emit_scope(spec, msg, k_brain_scope_fix);
     }
     if (requested == SETTING_LAYER_BRAIN && !spec->allow_brain) {
         /* C-42-style draft (decision:plan20-user-only-scope-draft). */
-        char *msg =
-            str_fmt("\"%s\" is a user setting; it can't be set for one brain.", spec->key);
+        char *msg = str_fmt("\"%s\" is a user setting; it can't be set for one brain.", spec->key);
 
         return emit_scope(spec, msg, k_user_scope_fix);
     }
@@ -3246,14 +3242,14 @@ static int report_document(const char *path, const SettingImportReport *rep)
         return emit_fix(
             DIAG_INVALID_ARGUMENT,
             str_fmt("\"%s\" has user and brain settings; remember imports one scope at a time.",
-                      path),
+                    path),
             "Run the command again with --scope user, then with --scope brain.");
     }
     if (rep->doc_error == SETTING_DOC_VERSION) {
         return emit_fix(
             DIAG_IMPORT_PARSE,
             str_fmt("\"%s\" is settings file version %lld; this remember reads version 1.", path,
-                      rep->version),
+                    rep->version),
             "Update remember, then try again.");
     }
     return emit_fix(DIAG_IMPORT_PARSE, str_fmt("\"%s\" isn't a remember settings file.", path),
@@ -3354,8 +3350,7 @@ static int warn_invalid_value(const SettingsRegistry *reg, char *msg, const char
     if (scope == SETTING_LAYER_BRAIN && spec != NULL && spec->allow_user) {
         scope_flag = " --scope brain";
     }
-    fix =
-        str_fmt("Set a valid value with 'remember settings set %s <value>%s'.", key, scope_flag);
+    fix = str_fmt("Set a valid value with 'remember settings set %s <value>%s'.", key, scope_flag);
     if (fix == NULL) {
         free(msg);
         return report_oom();
@@ -3385,8 +3380,8 @@ static int warn_refused_layer(const SettingsRegistry *reg, const SettingSpec *sp
 
     return warn_invalid_value(reg,
                               str_fmt("ignored the stored \"%s\": \"%s\" isn't a valid value, so "
-                                        "the next layer's value is used.",
-                                        spec->key, value),
+                                      "the next layer's value is used.",
+                                      spec->key, value),
                               spec->key, layer, fields, sizeof(fields) / sizeof(fields[0]));
 }
 
@@ -3415,8 +3410,8 @@ static int warn_skip(const SettingsRegistry *reg, const SettingImportRow *row, b
                                           {.name = "reason", .value = "bad_shape"}};
 
         return warn_invalid(str_fmt("skipped row %zu in the settings file because it isn't a "
-                                      "setting (each row needs a \"key\").",
-                                      row->position),
+                                    "setting (each row needs a \"key\").",
+                                    row->position),
                             "Add a \"key\" to that row, then import the file again.", fields,
                             sizeof(fields) / sizeof(fields[0]));
     }

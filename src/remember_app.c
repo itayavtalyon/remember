@@ -485,13 +485,12 @@ static void warn_open_settings(const Store *s)
         char *line = NULL;
         char *dup_fix = NULL;
         if (strcmp(w.reason, "bad_prefix_shape") == 0) {
-            line =
-                str_fmt("dropped \"%s\" from \"%s\": it isn't a bucket prefix.", w.value, w.key);
+            line = str_fmt("dropped \"%s\" from \"%s\": it isn't a bucket prefix.", w.value, w.key);
             fix = k_bad_prefix_fix;
         } else {
             line = str_fmt("skipped \"%s\" in \"%s\": it matches \"%s\", which the brain already "
-                             "keeps.",
-                             w.value, w.key, w.kept);
+                           "keeps.",
+                           w.value, w.key, w.kept);
             dup_fix = str_fmt("Use \"%s\" for this prefix.", w.kept);
             fix = dup_fix;
         }

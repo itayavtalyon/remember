@@ -707,10 +707,9 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
     if (status == PLUGIN_TRUST_NO_CALLBACK) {
         code = kind == PLUGIN_TRUST_KIND_HOOK ? DIAG_HOOK_APPROVAL_REQUIRED
                                               : DIAG_PLUGIN_APPROVAL_REQUIRED;
-        message =
-            str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
-                      "Nothing was installed.",
-                      name);
+        message = str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
+                          "Nothing was installed.",
+                          name);
         fix = str_fmt("Run '%s' in your own terminal.", command);
     } else {
         code = DIAG_PLUGIN_APPROVAL_DENIED;

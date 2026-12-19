@@ -149,8 +149,8 @@ int brain_note_open(Store *store, bool warn_unreadable)
 
         emit_error_path(cause,
                         str_fmt("can't tell whether %s is a copy of this brain or the same brain "
-                                  "moved.",
-                                  still.path),
+                                "moved.",
+                                still.path),
                         str_fmt("Run the command again once %s can be read.", still.path));
         return -1;
     }
@@ -196,7 +196,7 @@ int brain_note_id_is_taken(const Store *store, const char *brain_id)
                 emit_error_path(
                     code_for_store_class(why.error_class),
                     str_fmt("can't check whether %s still holds this file's brain.",
-                              list.rows[i].path),
+                            list.rows[i].path),
                     str_fmt("Try again once %s is free and can be read.", list.rows[i].path));
             }
         }
