@@ -16,7 +16,8 @@
 
 /* Precedence: --db > REMEMBER_DB > the absolute path in ~/.remember/default-db
  * > ~/.remember/remember.db (specs/DEFAULT-DB.md). Never creates default-db.
- * Rejects "-" (REMEMBER_DB_DASH_ERR), :memory: and file: URIs (silent data-loss via sqlite open flags).
+ * Rejects "-" (REMEMBER_DB_DASH_ERR), :memory: and file: URIs (silent data-loss via sqlite
+ * open flags).
  */
 int util_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err, size_t errlen);
 
