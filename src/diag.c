@@ -91,7 +91,6 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_HOOK_APPROVAL_REQUIRED] = "hook_approval_required",
     [DIAG_PLUGIN_APPROVAL_DENIED] = "plugin_approval_denied",
     [DIAG_PLUGIN_UNTRUSTED] = "plugin_untrusted",
-    [DIAG_PLUGIN_EXISTS] = "plugin_exists",
     [DIAG_PLUGIN_MANIFEST_INVALID] = "plugin_manifest_invalid",
     [DIAG_PLUGIN_UNSUPPORTED] = "plugin_unsupported",
 };
@@ -154,8 +153,7 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_PLUGIN_APPROVAL_DENIED] = "Run the command again and type the name to allow it.",
     [DIAG_PLUGIN_UNTRUSTED] = "Run 'remember plugin trust' with the plugin's name to review the "
                               "changes and allow it again.",
-    /* Callers pass C-18, the parser's fix, or C-23. These rows are the fallback. */
-    [DIAG_PLUGIN_EXISTS] = "Give your plugin another name in its plugin.json.",
+    /* Callers pass the parser's fix, or C-23. These rows are the fallback. */
     [DIAG_PLUGIN_MANIFEST_INVALID] = "Fix plugin.json and try again.",
     [DIAG_PLUGIN_UNSUPPORTED] = "Use a build of remember that can start programs.",
 };

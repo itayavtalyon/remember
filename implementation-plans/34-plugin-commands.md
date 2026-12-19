@@ -16,7 +16,7 @@ The user installs, lists, enables, disables, trusts and removes plugins and hook
 - 007 tests 10 and 30: `plugin enable` and `plugin disable --scope brain`; `hook add url-expand` creates `url_expand` (now `plugin hook url-expand`).
 - `decision:2026-11-18-hook-under-plugin`: `remember hook add` is `remember plugin hook`; request `plugin.hook`, reply `plugin.hook.result`; `hook_approval_required` does not change. `decision:2026-11-18-plugin-reads-stay` and `decision:2026-11-18-plugin-enable-stays`: `list`, `show`, `status`, `enable` and `disable` stay. `decision:2026-11-18-top-level-approvals`: `plugin` is an approved top-level noun. None of these commands has a REST route or an MCP tool (`decision:2026-11-18-surfaces-catalog-plus-rekey`).
 - Spec: `specs/API-SURFACE.md`: each row this plan ships moves from planned to shipped.
-- Copy: C-18, C-19, C-25, C-35, C-36, C-37 and the D-14 `skipped_source` line in `COPY-PENDING.md`.
+- Copy: C-19, C-25, C-35, C-36, C-37 and the D-14 `skipped_source` line in `COPY-PENDING.md`.
 - Spec: `specs/PLUGIN-CLI.md` (new).
 
 ## Out of scope
@@ -41,7 +41,7 @@ Synopsis (this plan's commands only):
 
 Search path: `plugin_search_dirs()` returns, in order, the daemon's plugin dir argument when set (plan 40 fills it; empty here), then `RememberEnv.plugins_dir`. Built-ins (`hybrid`) are always present.
 
-Install: once per user into `<plugins_dir>/<name>/`. `plugin add DIR` copies the folder after a true confirm (plan 33). An installed name updates: confirm, copy, new hash, then `shutdown` reason `upgrade` (sent by plan 36 when processes exist; a no-op here). `plugin add` of a built-in name fails with `plugin_exists` and C-18. `plugin add --dev <dir>` uses the folder in place, re-hashes at each start, needs a terminal, and marks searches with `plugin_dev_mode` (C-25).
+Install: once per user into `<plugins_dir>/<name>/`. `plugin add DIR` copies the folder after a true confirm (plan 33). An installed name updates: confirm, copy, new hash, then `shutdown` reason `upgrade` (sent by plan 36 when processes exist; a no-op here). `plugin add --dev <dir>` uses the folder in place, re-hashes at each start, needs a terminal, and marks searches with `plugin_dev_mode` (C-25).
 
 `plugin hook`: writes `plugin.json` with one once-action named `run`. The name is the typed name with `-` replaced by `_`, and it must match a settings segment. The action holds the command, the events, the filter, `timeout` default `60s` range `1s`–`1h`, and `working_directory` default `~`. After a true confirm, write `plugin.<name>.enabled` true on the user layer. `--disabled` writes no enabled row. `--command` takes the rest of argv until the next `plugin hook` flag; `--` passes arguments that start with `-`. `--origin` default is `local`. `--not-caused-by` is a plugin name (every entry) or `plugin/<name>/<entry>`.
 
@@ -49,7 +49,7 @@ Install: once per user into `<plugins_dir>/<name>/`. `plugin add DIR` copies the
 
 A brain where `enabled` resolves true for a plugin that is not installed lists `missing` and warns `plugin_missing` (C-19).
 
-`plugin remove NAME` deletes the install and the trust record and keeps every `<brain>.d/plugins/<name>/` (C-37). `--delete-data` also deletes those folders for brains in `brains.json`. No prompt. Reserved built-in `hybrid`: trusted, no filter entry, `plugin add hybrid` is `plugin_exists`.
+`plugin remove NAME` deletes the install and the trust record and keeps every `<brain>.d/plugins/<name>/` (C-37). `--delete-data` also deletes those folders for brains in `brains.json`. No prompt.
 
 Unknown manifest field at `plugin add` warns `unknown_field` with the C-35 file line. `plugin.json` members `run`, `permissions`, and `filter` are `plugin_manifest_invalid`, not C-35. A hyphen in a manifest name is `plugin_manifest_invalid` with C-36.
 

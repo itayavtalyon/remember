@@ -677,7 +677,7 @@ static int meet_newer_brain(const Store *s, const CliArgs *args)
     return 0;
 }
 
-/* The keys the brain's settings calls know: the compiled-in rows, plugin.hybrid.enabled, and
+/* The keys the brain's settings calls know: the compiled-in rows and
    the keys of each plugin in <data dir>/plugins (plan 30). With no data dir (HOME and
    XDG_DATA_HOME unset) no plugin is installed, as far as anyone can tell. mans gets the
    manifests behind those keys (plan 31). 0, or the exit code. */
@@ -718,7 +718,7 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
     SettingsRegistry *reg = settings_registry_new();
 
     *out = reg;
-    if (reg == NULL || plugin_settings_register_hybrid(reg) != PLUGIN_SETTINGS_OK) {
+    if (reg == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }

@@ -184,17 +184,7 @@ DEFENSIVE = re.compile(
     |^\s*update_parse_free\s*\(
     |^\s*list_parse_free\s*\(
     |^\s*brain_list_free\s*\(              # plan 32: brain sweep --all error tails
-    |^\s*plugin_manifest_free\s*\(        # plan 34: manifest error tails
-    |^\s*plugin_trust_installed_free\s*\(
-    |^\s*plugin_settings_unregister\s*\(
-    |^\s*jsonread_free\s*\(
-    |^\s*plugs_free\s*\(
-    |^\s*slot_rollback\s*\(
-    |^\s*\(void\)closedir\s*\(
-    |^\s*\(void\)unlink\s*\(
     |^\s*free\s*\(
-    |^\s*return\s+PLUGIN_(SETTINGS|TRUST)_OOM\b
-    |^\s*return\s+trust_failed\s*\(
     |^\s*size_t\s+\w+\s*(=\s*0U?\s*)?;      # decl (init-variables may add = 0)
     |^\s*end_opts\s*=
     |^\s*g_fail_\w+\s*--
@@ -253,6 +243,9 @@ DEFENSIVE = re.compile(
     """
 )
 
+MARKER = re.compile(r"coverage: ignore - \S")
+MARKER_ABOVE = re.compile(r"^\s*//\s*coverage: ignore - \S")
+
 sf = None
 zeros = []  # (file, line, code)
 for line in lcov:
@@ -282,6 +275,11 @@ for path, ln in zeros:
     if prev.rstrip().endswith(",") and re.match(
         r"^\s*err_(msg|fmt|store|norm)\s*\(", prev
     ):
+        defensive += 1
+        continue
+    # A written, per-line exclusion (quality:coverage-100): `coverage: ignore - <reason>` on the
+    # line itself or alone on the comment line above it. A marker with no reason does not count.
+    if MARKER.search(code) or MARKER_ABOVE.match(prev):
         defensive += 1
         continue
     if DEFENSIVE.match(code):

@@ -66,7 +66,7 @@ Plan corrections (the plan text above stands as written):
 
 - `RememberEnv.data_dir` does not exist on main (plan 29 adds it). Every function takes `data_dir` as an argument; plan 29's callers pass `env->data_dir`. `src/remember_env.h` is not touched.
 - `plugin_trust_confirm` and `plugin_trust_allow` take the kind (`PLUGIN_TRUST_KIND_PLUGIN` or `_HOOK`), because the plan makes the NULL-callback code depend on it.
-- `plugin_trust_check(name)` takes the code to hash (`PluginTrustSubject`): a check that read the paths out of `trust.json` would let a hand-edited file point it at a harmless folder. `plugin_trust_check_installed(data_dir, name, search_path)` is the by-name form.
+- `plugin_trust_check(name)` takes the code to hash (`PluginTrustSubject`): a check that read the paths out of `trust.json` would let a hand-edited file point it at a harmless folder. This holds for `plugin_trust_check`. It does not hold for the by-name form on a dev install: plan 34 reads the dev record's `path` from `trust.json` and hashes that folder, so a hand-edited dev record can steer that check (accepted, PR #92 Q1 B). `plugin_trust_check_installed(data_dir, name, search_path)` is the by-name form.
 - `plugin_trust_allow` is the one writer: hash, ask, then write under the lock. No code path records trust without a true confirm return.
 - `disabled_reason` in `index.json` is plan 36's. `mismatch_sets_untrusted_keeps_enabled` and `trust_clears_reason` prove this module's part: a mismatch changes and deletes nothing and leaves `enabled` alone, and an allow after the edit makes the next check pass.
 - The hook's `hook_approval_required` has no approved words; it prints C-15's. C-15's and C-16's `<command>` is a parameter of `diag_plugin_approval`.

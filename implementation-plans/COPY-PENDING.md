@@ -180,10 +180,6 @@ Sync apply, Cloud, migration, and import. Warning, no fix: `remember: warning: s
 
 `plugin_untrusted`. `remember: warning: "<name>" changed since you allowed it, so it didn't run. Run 'remember plugin trust <name>' to review the changes and allow it again.` Plan 25.
 
-## C-18
-
-`plugin_exists`. Message: `"<name>" is built in, so you can't add a plugin with that name.` Fix: `Give your plugin another name in its plugin.json.` Plan 25.
-
 ## C-19
 
 `plugin_missing`. `remember: warning: plugin "<name>" is turned on for this brain but isn't installed. The brain's setting "plugin.<name>.enabled" is still there.` Plan 25.

@@ -83,7 +83,6 @@ static const char *const k_error_codes[] = {
     "hook_approval_required",
     "plugin_approval_denied",
     "plugin_untrusted",
-    "plugin_exists",
     "plugin_manifest_invalid",
     "plugin_unsupported",
 };
@@ -139,7 +138,6 @@ static const ExpectedFix k_error_fixes[] = {
     {"Run 'remember plugin trust' with the plugin's name to review the changes and allow it "
      "again.",
      "false"},
-    {"Give your plugin another name in its plugin.json.", "false"},
     {"Fix plugin.json and try again.", "false"},
     {"Use a build of remember that can start programs.", "false"},
 };

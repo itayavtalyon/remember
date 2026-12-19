@@ -1348,14 +1348,6 @@ static PluginTrustStatus commit_record(const char *data_dir, TrustRecord *rec)
 /* ---- check, confirm, allow --------------------------------------------------------------------
  */
 
-static bool is_builtin(const PluginTrustSubject *subject)
-{
-    if (subject->kind != PLUGIN_TRUST_KIND_PLUGIN || subject->name == NULL) {
-        return false;
-    }
-    return strcmp(subject->name, PLUGIN_HYBRID_NAME) == 0;
-}
-
 static bool same_code(const TrustRecord *stored, const TrustRecord *now)
 {
     size_t i = 0;
@@ -1388,9 +1380,6 @@ PluginTrustStatus plugin_trust_check(const char *data_dir, const PluginTrustSubj
     TrustRecord now;
     PluginTrustStatus status = PLUGIN_TRUST_OK;
 
-    if (is_builtin(subject)) {
-        return PLUGIN_TRUST_OK;
-    }
     file = plugin_trust_file_path(data_dir);
     if (file == NULL) {
         return PLUGIN_TRUST_OOM;
@@ -1555,9 +1544,6 @@ PluginTrustStatus plugin_trust_allow(const char *data_dir, const RememberEnv *en
     char *body = NULL;
     PluginTrustStatus status = PLUGIN_TRUST_OK;
 
-    if (is_builtin(subject)) {
-        return PLUGIN_TRUST_OK;
-    }
     status = build_record(subject, &rec);
     if (status != PLUGIN_TRUST_OK) {
         return status;
@@ -1737,10 +1723,6 @@ static PluginTrustStatus check_named(const char *data_dir, const char *plugins_d
 
     memset(&installed, 0, sizeof(installed));
 
-    if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
-        free(file);
-        return PLUGIN_TRUST_OK;
-    }
     if (file == NULL) {
         return PLUGIN_TRUST_OOM;
     }

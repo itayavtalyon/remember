@@ -35,4 +35,9 @@ void plugin_log_set_follow_rounds(int rounds);
    ms is the poll budget. */
 int plugin_log_stdin_wait(int ms);
 
+#ifdef REMEMBER_TEST_HOOKS
+/* Test-only: the clock read after n more succeed fails (0 = the next one); -1 turns it off. */
+void cmd_plugin_test_fail_clock_after(int n);
+#endif
+
 #endif /* REMEMBER_CMD_PLUGIN_H */

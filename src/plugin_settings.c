@@ -32,17 +32,15 @@ static bool key_of(char *out, size_t cap, const char *name, const char *tail)
     return (size_t)n < cap;
 }
 
-static PluginSettingsStatus add_enabled(SettingsRegistry *reg, const char *name)
+/* key is plugin.<name>.enabled, which the caller found free. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugin name, then its key
+static PluginSettingsStatus add_enabled(SettingsRegistry *reg, const char *name, const char *key)
 {
-    char key[SETTING_KEY_MAX + 1];
     char text[DESCRIPTION_CAP];
     SettingSpec row;
 
     memset(&row, 0, sizeof(row));
     (void)snprintf(text, sizeof(text), "Turns the \"%s\" plugin on or off.", name);
-    if (!key_of(key, sizeof(key), name, "enabled") || setting_by_key(reg, key) != NULL) {
-        return PLUGIN_SETTINGS_REFUSED;
-    }
     row.key = key;
     row.default_text = "false";
     row.description = text;
@@ -228,11 +226,10 @@ PluginSettingsStatus plugin_settings_register(const PluginManifest *m, SettingsR
     PluginSettingsStatus st = PLUGIN_SETTINGS_OK;
     size_t i = 0;
 
-    if (strcmp(m->name, PLUGIN_HYBRID_NAME) == 0 || !key_of(key, sizeof(key), m->name, "enabled") ||
-        setting_by_key(reg, key) != NULL) {
+    if (!key_of(key, sizeof(key), m->name, "enabled") || setting_by_key(reg, key) != NULL) {
         return PLUGIN_SETTINGS_REFUSED;
     }
-    st = add_enabled(reg, m->name);
+    st = add_enabled(reg, m->name, key);
     for (i = 0; st == PLUGIN_SETTINGS_OK && i < m->nsettings; i++) {
         st = add_setting(reg, m->name, &m->settings[i]);
     }
@@ -253,11 +250,6 @@ void plugin_settings_unregister(const char *name, SettingsRegistry *reg)
     if (snprintf(prefix, sizeof(prefix), "plugin.%s.", name) > 0) {
         (void)settings_registry_remove_prefix(reg, prefix);
     }
-}
-
-PluginSettingsStatus plugin_settings_register_hybrid(SettingsRegistry *reg)
-{
-    return add_enabled(reg, PLUGIN_HYBRID_NAME);
 }
 
 /* ---- the folder reader ----------------------------------------------------------------- */
@@ -498,8 +490,7 @@ PluginSettingsStatus plugin_settings_load_dev(const char *folder, SettingsRegist
         plugin_manifest_free(man);
         return PLUGIN_SETTINGS_OOM;
     }
-    if (parsed == PLUGIN_PARSE_OK && man->nerrors == 0U &&
-        strcmp(man->name, PLUGIN_HYBRID_NAME) != 0) {
+    if (parsed == PLUGIN_PARSE_OK && man->nerrors == 0U) {
         st = plugin_settings_register(man, reg);
         if (st == PLUGIN_SETTINGS_REFUSED) {
             st = PLUGIN_SETTINGS_OK;

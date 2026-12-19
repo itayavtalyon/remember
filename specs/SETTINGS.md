@@ -27,7 +27,7 @@ The prefix default is not stored. Nothing is written until a `set`.
 
 `decision:2026-11-11-plugin-enabled-bool`, `decision:2026-11-16-plan30-registry-explicit`, `decision:2026-11-16-plan30-duplicate-plugin-name` (replaced by `decision:2026-11-23-plan33-name-is-folder`), `decision:2026-11-16-plan30-plugin-json-reader-cap`, `decision:2026-11-16-plan30-enabled-description`, `decision:2026-11-16-plan30-plugin-string-values`, `decision:2026-11-16-plan30-value-error-copy-drafts`. 007 ST-5.7 to ST-5.10, ST-9.6.
 
-Each installed plugin has `plugin.<name>.enabled` and one key `plugin.<name>.<key>` for each item of the manifest's `settings` list. The built-in plugin `hybrid` has `plugin.hybrid.enabled` and no other key, and no manifest.
+Each installed plugin has `plugin.<name>.enabled` and one key `plugin.<name>.<key>` for each item of the manifest's `settings` list.
 
 **The registry.** `SettingsRegistry` holds the compiled-in rows and the generated rows. Every function that looks a key up takes one, and a `Store` holds the registry its opener built (`store_set_settings_registry`). There is no process-wide registry. On every open of a brain the CLI builds a registry, registers `plugin.hybrid.enabled`, and lists `<data dir>/plugins/<folder>/plugin.json` (`plugin_settings_load`). A missing plugins folder is no plugin. A plugins folder that exists and cannot be read fails the command, every command, with `can't read the plugins folder (<path>).` and the fix `Check that the folder can be read, or move it aside to run without plugins.` (`cannot_open`; `decision:open-2026-11-17-plan30-plugin-keys-copy`, approved 2026-11-22; `decision:2026-11-17-plan30-review-grill` G2 A). With no data dir (HOME and `XDG_DATA_HOME` unset) no plugin is installed.
 

@@ -58,7 +58,6 @@ typedef enum {
     DIAG_PLUGIN_APPROVAL_DENIED,   /* C-16, exit 1 */
     DIAG_PLUGIN_UNTRUSTED,         /* C-17 as an error: settings set enabled true, exit 1 */
     /* Plan 34. */
-    DIAG_PLUGIN_EXISTS,           /* C-18 */
     DIAG_PLUGIN_MANIFEST_INVALID, /* the parser's sentence */
     DIAG_PLUGIN_UNSUPPORTED,      /* C-23 as an error: plugin hook and folder plugin add */
     DIAG_CODE_COUNT

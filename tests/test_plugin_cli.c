@@ -1,5 +1,6 @@
 #include "cmd_plugin.h"
 #include "events.h"
+#include "failing_stream.h"
 #include "harness.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
@@ -10,6 +11,7 @@
 #include "test.h"
 #include "test_alloc.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -148,6 +150,16 @@ static int run_at(Home *home, bool json, const char **args, int argc, char **out
     return rc;
 }
 
+static void drop_run(char **out, char **err)
+{
+    free(*out);
+    free(*err);
+    *out = NULL;
+    *err = NULL;
+}
+
+static void iso_at(time_t instant, char *buf, size_t cap);
+
 static void write_plugin(const char *dir, const char *doc)
 {
     char path[512];
@@ -189,15 +201,13 @@ TEST(plugin_hook_writes_enabled_user_layer)
     allow_yes();
     rc = run_at(&home, false, args, 8, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, get, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "true\n");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -214,15 +224,13 @@ TEST(plugin_hook_disabled_no_row)
     allow_yes();
     rc = run_at(&home, false, args, 8, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, get, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "false\n");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -240,15 +248,13 @@ TEST(plugin_hook_url_expand_creates_url_expand)
     rc = run_at(&home, true, args, 7, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"name\":\"url_expand\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, get, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "true\n");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -268,65 +274,35 @@ TEST(plugin_enable_disable_scope_brain)
     allow_yes();
     rc = run_at(&home, false, hook, 8, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, on, 5, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, brain, 6, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "true\n");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, user, 6, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "(unset)\n");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, off, 5, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, brain, 6, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STREQ(out, "false\n");
-    free(out);
-    free(err);
-    home_end(&home);
-}
-
-TEST(plugin_add_builtin_name_c18)
-{
-    Home home = home_begin();
-    char dir[256];
-    const char *args[] = {"plugin", "add", dir};
-    char *out = NULL;
-    char *err = NULL;
-    int rc = 0;
-
-    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
-    write_plugin(dir,
-                 "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hybrid\",\"plugin_"
-                 "version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":["
-                 "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
-    allow_yes();
-    rc = run_at(&home, false, args, 3, &out, &err);
-    ASSERT_EQ_INT(rc, 1);
-    ASSERT_STR_CONTAINS(err, "\"hybrid\" is built in, so you can't add a plugin with that name.");
-    ASSERT_STR_CONTAINS(err, "Give your plugin another name in its plugin.json.");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -348,8 +324,7 @@ TEST(plugin_add_update_confirms_and_rehashes)
     rc = run_at(&home, true, args, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"updated\":false");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     trust_path = harness_side_path(home.root, "/remember/trust.json");
     /* XDG_DATA_HOME/remember/trust.json */
     {
@@ -379,8 +354,7 @@ TEST(plugin_add_update_confirms_and_rehashes)
         if (trust1 != NULL && trust2 != NULL) {
             ASSERT_TRUE(strcmp(trust1, trust2) != 0);
         }
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         free(trust1);
         free(trust2);
     }
@@ -404,14 +378,12 @@ TEST(plugin_missing_c19)
     allow_yes();
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, rm, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     rc = run_at(&home, false, list, 2, &out, &err);
@@ -421,8 +393,7 @@ TEST(plugin_missing_c19)
     ASSERT_STR_CONTAINS(out, "wake");
     ASSERT_STR_CONTAINS(out, "index off");
     ASSERT_STR_CONTAINS(out, "missing");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -443,8 +414,7 @@ TEST(plugin_remove_keeps_data_c37)
     allow_yes();
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     (void)snprintf(data, sizeof(data), "%s.d/plugins", home.db);
     ASSERT_EQ_INT(mkdir(data, 0700) == 0 || errno == EEXIST, 1);
     (void)snprintf(data, sizeof(data), "%s.d/plugins/wake", home.db);
@@ -463,8 +433,7 @@ TEST(plugin_remove_keeps_data_c37)
     ASSERT_STR_CONTAINS(out, "Its data in 1 brain was kept.");
     ASSERT_STR_CONTAINS(out, "remember plugin remove wake --delete-data");
     ASSERT_EQ_INT(stat(data, &st), 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -485,8 +454,7 @@ TEST(plugin_remove_delete_data)
     allow_yes();
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     (void)snprintf(data, sizeof(data), "%s.d/plugins", home.db);
     ASSERT_EQ_INT(mkdir(data, 0700) == 0 || errno == EEXIST, 1);
     (void)snprintf(data, sizeof(data), "%s.d/plugins/wake", home.db);
@@ -498,8 +466,7 @@ TEST(plugin_remove_delete_data)
     ASSERT_STR_CONTAINS(out, "Removed \"wake\" and deleted its data in 1 brain.");
     ASSERT_STR_CONTAINS(out, "Your memories are not affected. This can't be undone.");
     ASSERT_TRUE(stat(data, &st) != 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -517,8 +484,7 @@ static void givenInstalledWakeWithData(Home *home, char *data_file, size_t cap)
     write_plugin(dir, WAKE_DOC);
     allow_yes();
     ASSERT_EQ_INT(run_at(home, false, add, 3, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     (void)snprintf(path, sizeof(path), "%s/remember/keep.txt", home->root);
     harness_write_file(path, "keep");
     (void)snprintf(path, sizeof(path), "%s.d/plugins", home->db);
@@ -558,8 +524,7 @@ TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing)
 
         ASSERT_EQ_INT(run_at(&home, false, rm, 4, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "isn't installed, so there was nothing to remove.");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         assert_nothing_deleted(&home, data_file);
     }
     home_end(&home);
@@ -576,13 +541,11 @@ TEST(plugin_trust_and_enable_of_a_path_name_are_not_found)
 
     givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
     ASSERT_EQ_INT(run_at(&home, false, trust, 3, &out, &err), 2);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 2);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     assert_nothing_deleted(&home, data_file);
     home_end(&home);
 }
@@ -651,8 +614,7 @@ TEST(plugin_enable_fails_when_index_json_cannot_be_updated)
     ASSERT_TRUE(after != NULL);
     ASSERT_STREQ(after, "{\"disabled_reason\":\"crash_loop\"}");
     free(after);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -666,8 +628,7 @@ TEST(plugin_remove_json_of_a_name_not_installed_has_data)
     ASSERT_EQ_INT(run_at(&home, true, rm, 3, &out, &err), 0);
     ASSERT_STR_CONTAINS(out, "\"data\":{\"name\":\"nosuch\",\"brains\":0,\"deleted\":false}");
     ASSERT_STR_CONTAINS(out, "\"code\":\"plugin_not_installed\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -698,8 +659,7 @@ static void assert_ack_refused_and_file_kept(Home *home, const char *path, const
     ASSERT_TRUE(after != NULL);
     ASSERT_STREQ(after, body);
     free(after);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
 }
 
 TEST(plugin_status_ack_keeps_a_halt_file_it_cannot_read)
@@ -755,8 +715,7 @@ TEST(unknown_field_c35)
     ASSERT_STR_CONTAINS(err, "The rest of the file was read.");
     ASSERT_STR_CONTAINS(err, "Remove that field, or update remember if the file came from a newer "
                              "version.");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -779,8 +738,7 @@ TEST(hyphen_name_c36)
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "\"url-expand\" in plugin.json can't contain \"-\".");
     ASSERT_STR_CONTAINS(err, "Use \"url_expand\".");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -794,11 +752,9 @@ TEST(plugin_status_json_exit_0)
 
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"type\":\"plugin.status.result\"");
-    ASSERT_STR_CONTAINS(out, "\"last_problems\":[]");
-    ASSERT_STR_CONTAINS(out, "\"name\":\"hybrid\"");
+    ASSERT_STR_CONTAINS(out, "\"plugins\":[]");
     ASSERT_STREQ(err, "");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -902,8 +858,7 @@ TEST(log_follow_json_skipped_source_is_plugin_run)
     ASSERT_STR_CONTAINS(out, "\"plugin\":\"wake\"");
     ASSERT_STR_CONTAINS(out, "\"action\":\"run\"");
     ASSERT_STR_CONTAINS(out, "\"count\":2");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -940,11 +895,21 @@ TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
     int saved = dup(STDIN_FILENO);
     pid_t child = -1;
     int status = 0;
+    char stamp[40];
+    char first[220];
+    char second[220];
 
-    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"version\":1,\"at\":\"2026-11-18T10:00:00."
-                                                   "000Z\",\"event\":\"memory.created\","
-                                                   "\"plugin\":\"wake\",\"action\":\"run\"}"),
-                  0);
+    /* The purge drops a record older than 30 days, so the stamps are of now. */
+    iso_at(time(NULL), stamp, sizeof(stamp));
+    (void)snprintf(first, sizeof(first),
+                   "{\"version\":1,\"at\":\"%s\",\"event\":\"memory.created\","
+                   "\"plugin\":\"wake\",\"action\":\"run\"}",
+                   stamp);
+    (void)snprintf(second, sizeof(second),
+                   "{\"version\":1,\"at\":\"%s\",\"event\":\"memory.updated\","
+                   "\"plugin\":\"wake\",\"action\":\"run\"}",
+                   stamp);
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, first), 0);
     (void)snprintf(path, sizeof(path), "%s.d/plugins", home.db);
     ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
     (void)snprintf(path, sizeof(path), "%s.d/plugins/wake", home.db);
@@ -965,9 +930,7 @@ TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
     if (child == 0) {
         (void)close(fds[0]);
         sleep_ms(300);
-        (void)plugin_hooks_log_append(home.db, "{\"version\":1,\"at\":\"2026-11-18T10:05:00.000Z\","
-                                               "\"event\":\"memory.updated\",\"plugin\":\"wake\","
-                                               "\"action\":\"run\"}");
+        (void)plugin_hooks_log_append(home.db, second);
         sleep_ms(700);
         (void)close(fds[1]);
         _exit(0);
@@ -981,8 +944,7 @@ TEST(log_follow_prints_a_new_run_once_and_a_stderr_line_once)
     ASSERT_EQ_INT((int)waitpid(child, &status, 0), (int)child);
     ASSERT_EQ_INT((int)count_of(out, "\"event\":\"memory.updated\""), 1);
     ASSERT_EQ_INT((int)count_of(out, "\"line\":\"old stderr line\""), 1);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -1001,8 +963,7 @@ TEST(processes_off_plugin_hook_unsupported)
     ASSERT_STR_CONTAINS(err, "this build of remember can't start programs, so it can't run "
                              "\"/bin/echo\".");
     ASSERT_STR_CONTAINS(err, "Use a build of remember that can start programs.");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -1065,7 +1026,6 @@ TEST(plugin_list_show_status_and_json)
     const char *add[] = {"plugin", "add", dir};
     const char *list[] = {"plugin", "list"};
     const char *show[] = {"plugin", "show", "ranker"};
-    const char *show_h[] = {"plugin", "show", "hybrid"};
     const char *status[] = {"plugin", "status", "ranker"};
     const char *missing[] = {"plugin", "show", "nosuch"};
     const char *usage[] = {"plugin", "show"};
@@ -1086,61 +1046,47 @@ TEST(plugin_list_show_status_and_json)
     rc = run_at(&home, true, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"updated\":false");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, true, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"updated\":true");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "ranker");
     ASSERT_STR_CONTAINS(out, "enabled");
     ASSERT_STR_CONTAINS(out, "no index");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, true, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"plugin_version\":\"0.2.0\"");
     ASSERT_STR_CONTAINS(out, "\"timeout\":\"30s\"");
     ASSERT_STR_CONTAINS(out, "\"timeout_ms\":1500");
-    ASSERT_STR_CONTAINS(out, "\"builtin\":true");
-    free(out);
-    free(err);
+    ASSERT_TRUE(strstr(out, "builtin") == NULL);
+    drop_run(&out, &err);
     rc = run_at(&home, false, show, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "trusted");
     ASSERT_STR_CONTAINS(out, "no index");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, true, show, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"type\":\"plugin.show.result\"");
     ASSERT_STR_CONTAINS(out, "\"trusted\":true");
-    free(out);
-    free(err);
-    rc = run_at(&home, true, show_h, 3, &out, &err);
-    ASSERT_EQ_INT(rc, 0);
-    ASSERT_STR_CONTAINS(out, "\"name\":\"hybrid\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, true, status, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"budget\":\"800ms\"");
     ASSERT_STR_CONTAINS(out, "\"point\":\"search.results\"");
     ASSERT_STR_CONTAINS(out, "\"point\":\"action\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, missing, 3, &out, &err);
     ASSERT_EQ_INT(rc, 2);
     ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, usage, 2, &out, &err);
     ASSERT_EQ_INT(rc, 1);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -1161,8 +1107,6 @@ TEST(plugin_hook_flags_cwd_and_errors)
                               "--event", "memory.created", "--timeout", "2h"};
     const char *bad_name[] = {"plugin",    "hook",    "Bad",           "--command",
                               "/bin/echo", "--event", "memory.created"};
-    const char *hybrid[] = {"plugin",    "hook",    "hybrid",        "--command",
-                            "/bin/echo", "--event", "memory.created"};
     char *out = NULL;
     char *err = NULL;
     int rc = 0;
@@ -1172,28 +1116,19 @@ TEST(plugin_hook_flags_cwd_and_errors)
     rc = run_at(&home, true, args, (int)(sizeof(args) / sizeof(args[0])), &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"name\":\"url_expand\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, bad_cwd, 9, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "invalid --cwd");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, bad_time, 9, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "invalid --timeout");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, bad_name, 7, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "invalid plugin name");
-    free(out);
-    free(err);
-    rc = run_at(&home, false, hybrid, 7, &out, &err);
-    ASSERT_EQ_INT(rc, 1);
-    ASSERT_STR_CONTAINS(err, "is built in");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -1222,19 +1157,16 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
     cmd_plugin_set_terminal(0);
     rc = run_at(&home, false, dev, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     cmd_plugin_set_terminal(1);
     rc = run_at(&home, true, dev, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"dev\":true");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "dev");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
 
     /* A second dev folder exercises the manifest-list append. */
     {
@@ -1248,13 +1180,11 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
                   "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
         rc = run_at(&home, false, dev2, 4, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, list, 2, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "side");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
 
     /* No host and no forced terminal: isatty decides, and this process has no terminal. */
@@ -1268,8 +1198,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         write_plugin(plain, RANKER_DOC);
         rc = run_at(&home, false, again, 3, &out, &err);
         ASSERT_EQ_INT(rc, 5);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         {
             char devdir[256];
             const char *devnone[] = {"plugin", "add", "--dev", devdir};
@@ -1283,8 +1212,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
             rc = run_at(&home, false, devnone, 4, &out, &err);
             ASSERT_EQ_INT(rc, 5);
             ASSERT_STR_CONTAINS(err, "no terminal to ask you in");
-            free(out);
-            free(err);
+            drop_run(&out, &err);
         }
     }
 
@@ -1303,8 +1231,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
             (void)snprintf(plain, sizeof(plain), "%s/plain", home.root);
             rc = run_at(&home, false, again, 3, &out, &err);
             ASSERT_EQ_INT(rc, 0);
-            free(out);
-            free(err);
+            drop_run(&out, &err);
         }
         ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
         ASSERT_EQ_INT(close(saved), 0);
@@ -1326,8 +1253,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         rc = run_at(&home, false, denied, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "wasn't allowed");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
 
     allow_yes();
@@ -1350,8 +1276,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         rc = run_at(&home, false, unhash, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "can't be checked");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
 
     {
@@ -1366,8 +1291,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         rc = run_at(&home, false, sym, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "can't copy the plugin folder");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char tree[256];
@@ -1384,8 +1308,7 @@ TEST(plugin_add_dev_denied_unhashable_and_terminal)
         rc = run_at(&home, false, fifo_add, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "can't copy");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     home_end(&home);
 }
@@ -1405,8 +1328,7 @@ TEST(plugin_trust_file_busy_and_unwritable)
     allow_yes();
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     data = data_dir_of(&home);
     {
         char path[512];
@@ -1432,6 +1354,26 @@ TEST(plugin_trust_file_busy_and_unwritable)
                 pause();
             }
         }
+        {
+            /* Wait until the child really holds the lock. */
+            int probe_fd = open(path, O_RDWR | O_CREAT, 0600);
+            int tries = 0;
+
+            for (tries = 0; probe_fd >= 0 && tries < 500; tries++) {
+                struct flock probe;
+
+                memset(&probe, 0, sizeof(probe));
+                probe.l_type = F_WRLCK;
+                probe.l_whence = SEEK_SET;
+                if (fcntl(probe_fd, F_GETLK, &probe) == 0 && probe.l_type != F_UNLCK) {
+                    break;
+                }
+                usleep(10000);
+            }
+            if (probe_fd >= 0) {
+                (void)close(probe_fd);
+            }
+        }
         (void)snprintf(other, sizeof(other), "%s/other", home.root);
         write_plugin(
             other, "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"other\",\"plugin_"
@@ -1443,8 +1385,7 @@ TEST(plugin_trust_file_busy_and_unwritable)
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "trust.json is locked by another process.");
         ASSERT_STR_CONTAINS(err, "Wait a moment and try again.");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char trust[512];
@@ -1458,8 +1399,7 @@ TEST(plugin_trust_file_busy_and_unwritable)
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "can't read trust.json.");
         ASSERT_STR_CONTAINS(err, "Fix the file or delete it so remember can start a new one.");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char lock_path[512];
@@ -1472,8 +1412,7 @@ TEST(plugin_trust_file_busy_and_unwritable)
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "can't write trust.json.");
         ASSERT_STR_CONTAINS(err, "Check the disk or drive, then try again.");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     free(data);
     home_end(&home);
@@ -1493,8 +1432,7 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
     write_plugin(dir, WAKE_DOC);
     allow_yes();
     ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     {
         const char *on[] = {"plugin", "enable", "wake"};
         const char *bad[] = {"plugin", "enable", "missing"};
@@ -1505,27 +1443,22 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "\"enabled\":false");
         ASSERT_STR_CONTAINS(out, "\"scope\":\"brain\"");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, on, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         /* User and brain rows for the same key take the update branch of note_enabled. */
         rc = run_at(&home, false, (const char *[]){"plugin", "list"}, 2, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, bad, 3, &out, &err);
         ASSERT_EQ_INT(rc, 2);
         ASSERT_STR_CONTAINS(err, "isn't installed");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, scope, 5, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "invalid --scope");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char *index = harness_side_path(home.db, ".d/plugins/wake/index.json");
@@ -1558,8 +1491,7 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
         rc = run_at(&home, true, (const char *[]){"plugin", "trust", "wake"}, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "\"trusted\":true");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         {
             size_t len = 0;
             char *body = harness_read_file(index, &len);
@@ -1585,8 +1517,7 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
         rc = run_at(&home, false, on, 3, &out, &err);
         ASSERT_EQ_INT(rc, 1);
         ASSERT_STR_CONTAINS(err, "changed since you allowed it");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         free(installed);
     }
     {
@@ -1602,17 +1533,14 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(err, "was stopped after 100 hook runs");
         ASSERT_STR_CONTAINS(err, "plugin status --ack wake");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, ack, 4, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, named, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_TRUE(strstr(err, "\"wake\" was stopped") == NULL);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         free(halt);
     }
     {
@@ -1650,19 +1578,10 @@ TEST(plugin_enable_trust_ack_and_remove_copy)
         rc = run_at(&home, false, rm, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "brains was kept");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         free(list);
         free(dir_a);
         free(dir_b);
-    }
-    {
-        const char *hybrid[] = {"plugin", "remove", "hybrid"};
-
-        rc = run_at(&home, false, hybrid, 3, &out, &err);
-        ASSERT_EQ_INT(rc, 2);
-        free(out);
-        free(err);
     }
     free(data);
     home_end(&home);
@@ -1708,32 +1627,27 @@ TEST(plugin_log_human_json_stderr_and_since)
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "skipped \"run\" for 1 memory.created event");
     ASSERT_STR_CONTAINS(out, "ran");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, true, as_json, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"entries\":[");
     ASSERT_STR_CONTAINS(out, "skipped_source");
     ASSERT_STR_CONTAINS(out, "\"plugin\":\"wake\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     plugin_log_set_follow_rounds(1);
     rc = run_at(&home, true, follow, 4, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "\"type\":\"plugin.stderr\"");
     ASSERT_STR_CONTAINS(out, "\"line\":\"first\"");
     ASSERT_STR_CONTAINS(out, "\"type\":\"plugin.run\"");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, since, 5, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     rc = run_at(&home, false, bad, 4, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "invalid --since");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     {
         int saved = dup(STDIN_FILENO);
         int nullfd = open("/dev/null", O_RDONLY);
@@ -1745,8 +1659,7 @@ TEST(plugin_log_human_json_stderr_and_since)
             plugin_log_set_follow_rounds(-1);
             rc = run_at(&home, false, follow, 4, &out, &err);
             ASSERT_EQ_INT(rc, 0);
-            free(out);
-            free(err);
+            drop_run(&out, &err);
             ASSERT_EQ_INT(dup2(saved, STDIN_FILENO), STDIN_FILENO);
             ASSERT_EQ_INT(close(saved), 0);
             ASSERT_EQ_INT(close(nullfd), 0);
@@ -1782,8 +1695,7 @@ TEST(plugin_load_dev_and_trust_edges)
         char *err = NULL;
 
         ASSERT_EQ_INT(run_at(&home, false, dev, 4, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     data = data_dir_of(&home);
     folder = strdup(dir);
@@ -1797,21 +1709,13 @@ TEST(plugin_load_dev_and_trust_edges)
     {
         char empty[256];
         char bad[256];
-        char hybrid_dir[256];
 
         (void)snprintf(empty, sizeof(empty), "%s/empty", home.root);
         (void)snprintf(bad, sizeof(bad), "%s/bad", home.root);
-        (void)snprintf(hybrid_dir, sizeof(hybrid_dir), "%s/hy", home.root);
         ASSERT_EQ_INT(mkdir(empty, 0700), 0);
         write_plugin(bad, "{");
-        write_plugin(
-            hybrid_dir,
-            "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hybrid\",\"plugin_"
-            "version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":["
-            "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
         ASSERT_EQ_INT(plugin_settings_load_dev(empty, reg, &list), PLUGIN_SETTINGS_OK);
         ASSERT_EQ_INT(plugin_settings_load_dev(bad, reg, &list), PLUGIN_SETTINGS_OK);
-        ASSERT_EQ_INT(plugin_settings_load_dev(hybrid_dir, reg, &list), PLUGIN_SETTINGS_OK);
     }
     plugin_manifest_list_free(&list);
     settings_registry_free(reg);
@@ -1849,8 +1753,7 @@ TEST(plugin_load_dev_and_trust_edges)
         char *err = NULL;
 
         (void)run_at(&home, false, dev, 4, &out, &err);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         {
             char dir2[256];
             const char *dev2[] = {"plugin", "add", "--dev", dir2};
@@ -1861,8 +1764,7 @@ TEST(plugin_load_dev_and_trust_edges)
                       "version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\","
                       "\"events\":[\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
             (void)run_at(&home, false, dev2, 4, &out, &err);
-            free(out);
-            free(err);
+            drop_run(&out, &err);
         }
     }
     n = (size_t)-1;
@@ -1923,45 +1825,34 @@ TEST(plugin_edges_for_copy_trust_and_remove)
     events_set_processes(true);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "can't start programs");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     allow_no();
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "wasn't allowed");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     allow_yes();
     {
-        const char *trust_h[] = {"plugin", "trust", "hybrid"};
         char long_cwd[4200];
         const char *bad_cwd[] = {"plugin",  "hook",           "wide",  "--command", "/bin/echo",
                                  "--event", "memory.created", "--cwd", long_cwd};
 
-        rc = run_at(&home, true, trust_h, 3, &out, &err);
-        ASSERT_EQ_INT(rc, 0);
-        ASSERT_STR_CONTAINS(out, "\"trusted\":true");
-        free(out);
-        free(err);
         memset(long_cwd, 'a', sizeof(long_cwd) - 1U);
         long_cwd[0] = '/';
         long_cwd[sizeof(long_cwd) - 1U] = '\0';
         rc = run_at(&home, false, bad_cwd, 9, &out, &err);
         ASSERT_EQ_INT(rc, 1);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         bad_cwd[8] = "/tmp";
         rc = run_at(&home, false, bad_cwd, 9, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     data = data_dir_of(&home);
     {
@@ -1975,8 +1866,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         harness_write_file(junk, "{");
         rc = run_at(&home, false, (const char *[]){"plugin", "list"}, 2, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         out = NULL;
         err = NULL;
         (void)snprintf(userdb, sizeof(userdb), "%s/user.db", data);
@@ -1984,8 +1874,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         rc = run_at(&home, false, on, 3, &out, &err);
         ASSERT_EQ_INT(chmod(userdb, 0600), 0);
         ASSERT_EQ_INT(rc, 1);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char *index = harness_side_path(home.db, ".d/plugins/wake/index.json");
@@ -2005,16 +1894,14 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         harness_write_file(index, "not-json");
         rc = run_at(&home, false, (const char *[]){"plugin", "enable", "wake"}, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         out = NULL;
         err = NULL;
         harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}\n");
         rc = run_at(&home, true, (const char *[]){"plugin", "status", "wake"}, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "crash_loop");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         out = NULL;
         err = NULL;
         free(index);
@@ -2035,19 +1922,16 @@ TEST(plugin_edges_for_copy_trust_and_remove)
                     "version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":["
                     "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
         ASSERT_EQ_INT(run_at(&home, false, dev, 4, &out, &err), 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         out = NULL;
         err = NULL;
         rc = run_at(&home, true, on, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "\"name\":\"side\"");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         rc = run_at(&home, false, trust, 3, &out, &err);
         ASSERT_EQ_INT(rc, 0);
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         char brain_a[256];
@@ -2092,8 +1976,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         rc = run_at(&home, true, rm, 4, &out, &err);
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "\"deleted\":true");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
         /* The folder is gone; say the plural sentence through a fresh name's data by removing
            side with two brain dirs. */
     }
@@ -2115,8 +1998,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         ASSERT_EQ_INT(rc, 0);
         ASSERT_STR_CONTAINS(out, "deleted its data in");
         ASSERT_STR_CONTAINS(out, "brains");
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     {
         const char *status[] = {"plugin", "status"};
@@ -2124,8 +2006,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         rc = run_at(&home, false, status, 2, &out, &err);
         /* wake's enabled row may still be set after remove, so status warns it is missing. */
         (void)rc;
-        free(out);
-        free(err);
+        drop_run(&out, &err);
     }
     free(data);
     home_end(&home);
@@ -2157,8 +2038,7 @@ TEST(plugin_plugins_dir_and_missing_remove)
     cmd_plugin_set_host(&env);
     rc = run_at(&home, false, add, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
     (void)snprintf(installed, sizeof(installed), "%s/wake/plugin.json", slot);
@@ -2182,16 +2062,14 @@ TEST(plugin_plugins_dir_and_missing_remove)
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(err, "isn't installed, so there was nothing to remove.");
     ASSERT_TRUE(strstr(out, "Removed") == NULL);
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
 
     rc = run_at(&home, false, rm, 3, &out, &err);
     ASSERT_EQ_INT(rc, 0);
     ASSERT_STR_CONTAINS(out, "Removed \"wake\".");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     ASSERT_TRUE(access(installed, F_OK) != 0);
     home_end(&home);
 }
@@ -2205,7 +2083,7 @@ TEST(plugin_resolve_plugins_dir_edges)
     char *out = NULL;
     char *err = NULL;
     const char *list[] = {"plugin", "list"};
-    const char *set[] = {"settings", "set", "plugin.hybrid.enabled", "true"};
+    const char *set[] = {"plugin", "disable", "wake"};
     int rc = 0;
 
     memset(huge, 'p', 4096U);
@@ -2218,8 +2096,7 @@ TEST(plugin_resolve_plugins_dir_edges)
     rc = run_at(&home, false, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "too long");
-    free(out);
-    free(err);
+    drop_run(&out, &err);
     out = NULL;
     err = NULL;
 
@@ -2228,10 +2105,1237 @@ TEST(plugin_resolve_plugins_dir_edges)
     unsetenv("XDG_DATA_HOME");
     unsetenv("HOME");
     ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), 1);
-    rc = run_at(&home, false, set, 4, &out, &err);
+    rc = run_at(&home, false, set, 3, &out, &err);
     ASSERT_EQ_INT(rc, 1);
-    free(out);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* ---- Review of PR 92: tests that kill the surviving mutants, and the decided fixes ---- */
+
+#define HOOK_ARGS_BASE                                                                             \
+    "plugin", "hook", "wake", "--command", "/bin/echo", "--event", "memory.created"
+
+static char *read_rel(const char *root, const char *rel)
+{
+    char path[700];
+    size_t len = 0;
+
+    (void)snprintf(path, sizeof(path), "%s%s", root, rel);
+    return harness_read_file(path, &len);
+}
+
+static int mode_rel(const char *root, const char *rel)
+{
+    char path[700];
+    struct stat st;
+
+    (void)snprintf(path, sizeof(path), "%s%s", root, rel);
+    if (stat(path, &st) != 0) {
+        return -1;
+    }
+    return (int)((unsigned)st.st_mode & 0777U);
+}
+
+static void install_wake(Home *home)
+{
+    char dir[256];
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home->root);
+    write_plugin(dir, WAKE_DOC);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(home, false, add, 3, &out, &err), 0);
+    drop_run(&out, &err);
+}
+
+static void iso_at(time_t instant, char *buf, size_t cap)
+{
+    struct tm utc;
+
+    ASSERT_TRUE(gmtime_r(&instant, &utc) != NULL);
+    (void)strftime(buf, cap, "%Y-%m-%dT%H:%M:%S.000Z", &utc);
+}
+
+TEST(the_runner_pins_the_environment_before_any_suite)
+{
+    const char *home = getenv("HOME");
+
+    ASSERT_TRUE(getenv("REMEMBER_DB") == NULL);
+    ASSERT_TRUE(home != NULL);
+    if (home != NULL) {
+        ASSERT_EQ_INT(strncmp(home, "/tmp/", 5U), 0);
+    }
+}
+
+/* M02: the copy keeps the owner's exec bit, and no other mode bit. */
+TEST(plugin_add_keeps_the_exec_bit_and_drops_the_other_modes)
+{
+    Home home = home_begin();
+    char dir[256];
+    char file[300];
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    write_plugin(dir, WAKE_DOC);
+    (void)snprintf(file, sizeof(file), "%s/run.sh", dir);
+    harness_write_file(file, "#!/bin/sh\n");
+    ASSERT_EQ_INT(chmod(file, 0755), 0);
+    (void)snprintf(file, sizeof(file), "%s/note.txt", dir);
+    harness_write_file(file, "note\n");
+    ASSERT_EQ_INT(chmod(file, 0666), 0);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
+    ASSERT_EQ_INT(mode_rel(home.root, "/remember/plugins/wake/run.sh"), 0700);
+    ASSERT_EQ_INT(mode_rel(home.root, "/remember/plugins/wake/note.txt"), 0600);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M01: a symlink in the folder is refused, and nothing is installed. */
+TEST(plugin_add_refuses_a_symlink_in_the_folder_and_installs_nothing)
+{
+    Home home = home_begin();
+    char dir[256];
+    char link[300];
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    write_plugin(dir, WAKE_DOC);
+    (void)snprintf(link, sizeof(link), "%s/link", dir);
+    ASSERT_EQ_INT(symlink("plugin.json", link), 0);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't copy the plugin folder.");
+    ASSERT_EQ_INT(mode_rel(home.root, "/remember/plugins/wake/plugin.json"), -1);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M34: a folder 16 levels deep is copied; one 17 levels deep is refused. */
+static void given_nested(const char *dir, int levels)
+{
+    char path[700];
+    int i = 0;
+
+    (void)snprintf(path, sizeof(path), "%s", dir);
+    for (i = 0; i < levels; i++) {
+        size_t n = strlen(path);
+
+        (void)snprintf(path + n, sizeof(path) - n, "/d");
+        ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    }
+    (void)strncat(path, "/leaf.txt", sizeof(path) - strlen(path) - 1U);
+    harness_write_file(path, "leaf\n");
+}
+
+TEST(plugin_add_copies_16_levels_and_refuses_17)
+{
+    Home home = home_begin();
+    char dir[256];
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    write_plugin(dir, WAKE_DOC);
+    given_nested(dir, 16);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    harness_remove_tree(dir);
+    write_plugin(dir, WAKE_DOC);
+    given_nested(dir, 17);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't copy the plugin folder.");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M36: a refused update puts the installed code back, and leaves no backup folder. */
+TEST(a_refused_update_keeps_the_installed_code)
+{
+    Home home = home_begin();
+    char dir[256];
+    char file[300];
+    char *before = NULL;
+    char *after = NULL;
+    char *listing = NULL;
+    const char *add[] = {"plugin", "add", dir};
+    char *out = NULL;
+    char *err = NULL;
+
+    install_wake(&home);
+    before = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    (void)snprintf(file, sizeof(file), "%s/extra.txt", dir);
+    harness_write_file(file, "new code\n");
+    allow_no();
+    ASSERT_TRUE(run_at(&home, false, add, 3, &out, &err) != 0);
+    after = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    ASSERT_TRUE(before != NULL && after != NULL);
+    if (before != NULL && after != NULL) {
+        ASSERT_STREQ(after, before);
+    }
+    ASSERT_EQ_INT(mode_rel(home.root, "/remember/plugins/wake/extra.txt"), -1);
+    (void)snprintf(file, sizeof(file), "%s/remember/plugins", home.root);
+    {
+        char cmd_dir[300];
+        size_t found = 0;
+        DIR *plugins = NULL;
+        const struct dirent *ent = NULL;
+
+        (void)snprintf(cmd_dir, sizeof(cmd_dir), "%s", file);
+        plugins = opendir(cmd_dir);
+        ASSERT_TRUE(plugins != NULL);
+        while (plugins != NULL && (ent = readdir(plugins)) != NULL) {
+            if (ent->d_name[0] != '.') {
+                found++;
+            }
+        }
+        if (plugins != NULL) {
+            (void)closedir(plugins);
+        }
+        ASSERT_EQ_INT((int)found, 1);
+    }
+    free(before);
+    free(after);
+    free(listing);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M30: removing a plugin drops its record from trust.json. */
+TEST(plugin_remove_drops_the_trust_record)
+{
+    Home home = home_begin();
+    const char *rm[] = {"plugin", "remove", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+    char *trust = NULL;
+
+    install_wake(&home);
+    trust = read_rel(home.root, "/remember/trust.json");
+    ASSERT_TRUE(trust != NULL);
+    if (trust != NULL) {
+        ASSERT_STR_CONTAINS(trust, "\"wake\"");
+    }
+    free(trust);
+    ASSERT_EQ_INT(run_at(&home, false, rm, 3, &out, &err), 0);
+    trust = read_rel(home.root, "/remember/trust.json");
+    ASSERT_TRUE(trust == NULL || strstr(trust, "\"wake\"") == NULL);
+    free(trust);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M37: the halt file is rewritten 0600 and keeps the other rows. */
+TEST(plugin_status_ack_rewrites_the_halt_file_private_and_keeps_other_rows)
+{
+    Home home = home_begin();
+    const char *ack[] = {"plugin", "status", "--ack", "p0"};
+    char *out = NULL;
+    char *err = NULL;
+    char *path =
+        givenHaltFile(&home, "{\"format\":\"remember-loop-halted\",\"version\":1,\"entries\":["
+                             "{\"name\":\"p0\",\"event_id\":\"e0\"},"
+                             "{\"name\":\"p1\",\"event_id\":\"e1\"}]}");
+    char *after = NULL;
+    size_t len = 0;
+    struct stat st;
+
+    ASSERT_EQ_INT(chmod(path, 0644), 0);
+    ASSERT_EQ_INT(run_at(&home, false, ack, 4, &out, &err), 0);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    ASSERT_EQ_INT((int)((unsigned)st.st_mode & 0777U), 0600);
+    after = harness_read_file(path, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_STREQ(after, "{\"format\":\"remember-loop-halted\",\"version\":1,\"entries\":["
+                            "{\"name\":\"p1\",\"event_id\":\"e1\"}]}\n");
+    }
+    free(after);
+    free(path);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M38, M31: the hook's plugin.json is 0600 and carries the working directory. */
+TEST(plugin_hook_writes_a_private_manifest_with_its_working_directory)
+{
+    Home home = home_begin();
+    const char *plain[] = {HOOK_ARGS_BASE};
+    const char *under[] = {HOOK_ARGS_BASE, "--cwd", "~/sub"};
+    const char *absolute[] = {HOOK_ARGS_BASE, "--cwd", "/tmp"};
+    char *out = NULL;
+    char *err = NULL;
+    char *doc = NULL;
+    char want[800];
+
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, plain, 7, &out, &err), 0);
+    ASSERT_EQ_INT(mode_rel(home.root, "/remember/plugins/wake/plugin.json"), 0600);
+    doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    (void)snprintf(want, sizeof(want), "\"working_directory\":\"%s\"", home.root);
+    ASSERT_TRUE(doc != NULL);
+    if (doc != NULL) {
+        ASSERT_STR_CONTAINS(doc, want);
+    }
+    free(doc);
+    drop_run(&out, &err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, under, 9, &out, &err), 0);
+    doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    (void)snprintf(want, sizeof(want), "\"working_directory\":\"%s/sub\"", home.root);
+    ASSERT_TRUE(doc != NULL);
+    if (doc != NULL) {
+        ASSERT_STR_CONTAINS(doc, want);
+    }
+    free(doc);
+    drop_run(&out, &err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, absolute, 9, &out, &err), 0);
+    doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    ASSERT_TRUE(doc != NULL);
+    if (doc != NULL) {
+        ASSERT_STR_CONTAINS(doc, "\"working_directory\":\"/tmp\"");
+    }
+    free(doc);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M13, M14: --timeout takes 1s and 1h, and refuses 999ms and 3601s. */
+TEST(plugin_hook_timeout_bounds)
+{
+    Home home = home_begin();
+    const char *low[] = {HOOK_ARGS_BASE, "--timeout", "1s"};
+    const char *high[] = {HOOK_ARGS_BASE, "--timeout", "1h"};
+    const char *under[] = {HOOK_ARGS_BASE, "--timeout", "999ms"};
+    const char *over[] = {HOOK_ARGS_BASE, "--timeout", "3601s"};
+    char *out = NULL;
+    char *err = NULL;
+    char *doc = NULL;
+
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, low, 9, &out, &err), 0);
+    doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    ASSERT_TRUE(doc != NULL);
+    if (doc != NULL) {
+        ASSERT_STR_CONTAINS(doc, "\"timeout\":\"1s\"");
+    }
+    free(doc);
+    drop_run(&out, &err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, high, 9, &out, &err), 0);
+    doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
+    ASSERT_TRUE(doc != NULL);
+    if (doc != NULL) {
+        ASSERT_STR_CONTAINS(doc, "\"timeout\":\"1h\"");
+    }
+    free(doc);
+    drop_run(&out, &err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, under, 9, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "invalid --timeout (must be 1s..1h)");
+    drop_run(&out, &err);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, over, 9, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "invalid --timeout (must be 1s..1h)");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M17: enable clears crash_loop, and only crash_loop. */
+TEST(plugin_enable_clears_only_crash_loop)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char index[700];
+    const char *on[] = {"plugin", "enable", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+    char *after = NULL;
+    size_t len = 0;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(index, sizeof(index), "%s.d/plugins/wake/index.json", home.db);
+    harness_write_file(index, "{\"disabled_reason\":\"other\"}");
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 0);
+    after = harness_read_file(index, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_STREQ(after, "{\"disabled_reason\":\"other\"}");
+    }
+    free(after);
+    harness_write_file(index, "{\"a\":1,\"disabled_reason\":\"crash_loop\",\"b\":2}");
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 0);
+    after = harness_read_file(index, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_STREQ(after, "{\"a\":1,\"disabled_reason\":null,\"b\":2}");
+        ASSERT_EQ_INT(mode_rel("", index), 0600);
+    }
+    free(after);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Q9: trust prints P34-15 and exits 1 when index.json cannot be updated. */
+TEST(plugin_trust_fails_when_index_json_cannot_be_updated)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char folder[600];
+    char index[700];
+    const char *trust[] = {"plugin", "trust", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+    char *after = NULL;
+    size_t len = 0;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return; /* root writes through 0500 */
+    }
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(folder, sizeof(folder), "%s.d/plugins/wake", home.db);
+    (void)snprintf(index, sizeof(index), "%s/index.json", folder);
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(chmod(folder, 0500), 0);
+    ASSERT_EQ_INT(run_at(&home, false, trust, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    ASSERT_EQ_INT(chmod(folder, 0700), 0);
+    after = harness_read_file(index, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_STREQ(after, "{\"disabled_reason\":\"crash_loop\"}");
+    }
+    free(after);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M21: the JSON index words are missing (enabled, no index) and disabled. */
+TEST(plugin_json_index_words_follow_the_enabled_state)
+{
+    Home home = home_begin();
+    const char *list[] = {"plugin", "list"};
+    const char *show[] = {"plugin", "show", "wake"};
+    const char *status[] = {"plugin", "status", "wake"};
+    const char *off[] = {"plugin", "disable", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    install_wake(&home);
+    ASSERT_EQ_INT(run_at(&home, true, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(
+        out, "\"enabled\":true,\"dev\":false,\"state\":\"installed\",\"index\":\"missing\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, show, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"index\":\"missing\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, status, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"disabled_reason\":null");
+    ASSERT_STR_CONTAINS(out, "\"index\":{\"state\":\"missing\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, off, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(
+        out, "\"enabled\":false,\"dev\":false,\"state\":\"installed\",\"index\":\"disabled\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, show, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"index\":\"disabled\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, status, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"disabled_reason\":\"user\"");
+    ASSERT_STR_CONTAINS(out, "\"index\":{\"state\":\"disabled\"");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M24: a disabled_reason in index.json is reported as written, and turns the index state off. */
+TEST(plugin_status_reports_the_disabled_reason_of_index_json)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char index[700];
+    const char *status[] = {"plugin", "status", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(index, sizeof(index), "%s.d/plugins/wake/index.json", home.db);
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(run_at(&home, true, status, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "\"enabled\":true,\"disabled_reason\":\"crash_loop\"");
+    ASSERT_STR_CONTAINS(out, "\"index\":{\"state\":\"disabled\"");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M22: a brain row beats the user row of the same plugin, in both directions. */
+TEST(plugin_list_brain_row_beats_user_row)
+{
+    Home home = home_begin();
+    const char *brain_off[] = {"plugin", "disable", "wake", "--scope", "brain"};
+    const char *brain_on[] = {"plugin", "enable", "wake", "--scope", "brain"};
+    const char *user_off[] = {"plugin", "disable", "wake"};
+    const char *list[] = {"plugin", "list"};
+    char *out = NULL;
+    char *err = NULL;
+
+    install_wake(&home);
+    ASSERT_EQ_INT(run_at(&home, false, brain_off, 5, &out, &err), 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "wake  0.1.0  disabled");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, user_off, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, brain_on, 5, &out, &err), 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "wake  0.1.0  enabled");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M23: a plugin that is turned off and has no folder is not listed as missing. */
+TEST(plugin_list_does_not_list_a_turned_off_plugin_with_no_folder)
+{
+    Home home = home_begin();
+    const char *off[] = {"plugin", "disable", "wake"};
+    const char *list[] = {"plugin", "list"};
+    char folder[600];
+    char *out = NULL;
+    char *err = NULL;
+
+    install_wake(&home);
+    ASSERT_EQ_INT(run_at(&home, false, off, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/wake", home.root);
+    harness_remove_tree(folder);
+    out = NULL;
+    err = NULL;
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STREQ(out, "");
+    ASSERT_STREQ(err, "");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M32: the enable guard looks in the plugins folder the host set. */
+TEST(plugin_enable_checks_trust_in_the_hosts_plugins_folder)
+{
+    Home home = home_begin();
+    static RememberEnv env;
+    static char custom[300];
+    const char *off[] = {"plugin", "disable", "wake"};
+    const char *on[] = {"plugin", "enable", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(custom, sizeof(custom), "%s/custom-plugins", home.root);
+    memset(&env, 0, sizeof(env));
+    env.confirm = yes_confirm;
+    env.plugins_dir = custom;
+    cmd_plugin_set_host(&env);
+    {
+        char dir[256];
+        const char *add[] = {"plugin", "add", dir};
+
+        (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+        write_plugin(dir, WAKE_DOC);
+        ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
+        drop_run(&out, &err);
+    }
+    ASSERT_EQ_INT(mode_rel(home.root, "/custom-plugins/wake/plugin.json"), 0600);
+    ASSERT_EQ_INT(run_at(&home, false, off, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* M04: a hooks.log of exactly 5 MiB rotates on the next append. */
+TEST(hooks_log_rotates_at_exactly_5_mib)
+{
+    Home home = home_begin();
+    const size_t exact = 5U * 1024U * 1024U;
+    char *body = (char *)malloc(exact + 1U);
+    char log[700];
+    char slot[720];
+    struct stat st;
+
+    ASSERT_TRUE(body != NULL);
+    if (body == NULL) {
+        home_end(&home);
+        return;
+    }
+    memset(body, 'a', exact - 1U);
+    body[exact - 1U] = '\n';
+    body[exact] = '\0';
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    harness_write_file(log, body);
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "next"), 0);
+    (void)snprintf(slot, sizeof(slot), "%s.1", log);
+    ASSERT_EQ_INT(stat(slot, &st), 0);
+    ASSERT_EQ_INT((int)st.st_size, (int)exact);
+    ASSERT_EQ_INT(stat(log, &st), 0);
+    ASSERT_EQ_INT((int)st.st_size, 5);
+    free(body);
+    home_end(&home);
+}
+
+/* M06: three rotated files are kept, read oldest first, and a fourth is never read or purged. */
+TEST(plugin_log_reads_three_rotated_files_and_purges_them)
+{
+    Home home = home_begin();
+    const char *as_json[] = {"plugin", "log", "wake"};
+    char log[700];
+    char slot[720];
+    char line[200];
+    char *out = NULL;
+    char *err = NULL;
+    char *after = NULL;
+    size_t len = 0;
+    const char *at3 = NULL;
+    const char *at2 = NULL;
+    const char *at1 = NULL;
+    const char *live = NULL;
+    int i = 0;
+
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    for (i = 0; i <= 4; i++) {
+        (void)snprintf(slot, sizeof(slot), i == 0 ? "%s" : "%s.%d", log, i);
+        if (i == 0) {
+            (void)snprintf(slot, sizeof(slot), "%s", log);
+        }
+        (void)snprintf(line, sizeof(line),
+                       "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:00.000Z\",\"event\":"
+                       "\"slot%d\",\"action\":\"run\"}\n"
+                       "{\"plugin\":\"wake\",\"at\":\"2000-01-01T00:00:00.000Z\",\"event\":"
+                       "\"old%d\",\"action\":\"run\"}\n",
+                       i, i);
+        harness_write_file(slot, line);
+    }
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"plugin\":\"other\"}"), 0);
+    ASSERT_EQ_INT(run_at(&home, true, as_json, 3, &out, &err), 0);
+    at3 = out != NULL ? strstr(out, "\"event\":\"slot3\"") : NULL;
+    at2 = out != NULL ? strstr(out, "\"event\":\"slot2\"") : NULL;
+    at1 = out != NULL ? strstr(out, "\"event\":\"slot1\"") : NULL;
+    live = out != NULL ? strstr(out, "\"event\":\"slot0\"") : NULL;
+    ASSERT_TRUE(at3 != NULL && at2 != NULL && at1 != NULL && live != NULL);
+    ASSERT_TRUE(at3 < at2 && at2 < at1 && at1 < live);
+    ASSERT_TRUE(strstr(out, "slot4") == NULL);
+    ASSERT_TRUE(strstr(out, "old") == NULL);
+    drop_run(&out, &err);
+    (void)snprintf(slot, sizeof(slot), "%s.3", log);
+    after = harness_read_file(slot, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_TRUE(strstr(after, "old3") == NULL);
+    }
+    free(after);
+    (void)snprintf(slot, sizeof(slot), "%s.4", log);
+    after = harness_read_file(slot, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_TRUE(strstr(after, "old4") != NULL);
+    }
+    free(after);
+    home_end(&home);
+}
+
+/* M03: the append never writes through a symlink at hooks.log. */
+TEST(hooks_log_append_refuses_a_symlink_and_leaves_its_target)
+{
+    Home home = home_begin();
+    char target[600];
+    char log[600];
+    char *after = NULL;
+    size_t len = 0;
+
+    (void)snprintf(target, sizeof(target), "%s/outside.txt", home.root);
+    harness_write_file(target, "keep\n");
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    ASSERT_EQ_INT(symlink(target, log), 0);
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"plugin\":\"wake\"}"), -1);
+    after = harness_read_file(target, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_STREQ(after, "keep\n");
+    }
+    free(after);
+    home_end(&home);
+}
+
+/* A kept line longer than twice the buffer so far used to overrun the purge's buffer. */
+TEST(hooks_log_purge_keeps_a_long_line_after_a_short_one)
+{
+    Home home = home_begin();
+    char log[600];
+    char *body = (char *)malloc(6000U);
+    char *after = NULL;
+    size_t len = 0;
+
+    ASSERT_TRUE(body != NULL);
+    if (body == NULL) {
+        home_end(&home);
+        return;
+    }
+    memset(body, 'b', 5000U);
+    body[5000U] = '\0';
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    {
+        char *doc = (char *)malloc(6200U);
+
+        ASSERT_TRUE(doc != NULL);
+        if (doc != NULL) {
+            (void)snprintf(doc, 6200U,
+                           "{\"plugin\":\"w\",\"at\":\"2000-01-01T00:00:00.000Z\"}\nshort\n%s\n",
+                           body);
+            harness_write_file(log, doc);
+            free(doc);
+        }
+    }
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "last"), 0);
+    after = harness_read_file(log, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_TRUE(strstr(after, "2000-01-01") == NULL);
+        ASSERT_TRUE(strstr(after, "short\n") != NULL);
+        ASSERT_TRUE(strstr(after, body) != NULL);
+        ASSERT_TRUE(strstr(after, "last\n") != NULL);
+    }
+    free(after);
+    free(body);
+    home_end(&home);
+}
+
+/* M05: a line exactly 30 days old is kept; one second older goes. The clock is read before and
+   after, so the run counts only when no second passed in between. */
+TEST(hooks_log_purge_keeps_a_line_exactly_30_days_old)
+{
+    Home home = home_begin();
+    char log[600];
+    int tries = 0;
+    bool judged = false;
+
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    for (tries = 0; tries < 20 && !judged; tries++) {
+        time_t now = time(NULL);
+        char edge[40];
+        char past[40];
+        char doc[300];
+        char *after = NULL;
+        size_t len = 0;
+
+        iso_at(now - ((time_t)30 * 86400), edge, sizeof(edge));
+        iso_at(now - ((time_t)30 * 86400) - 1, past, sizeof(past));
+        (void)snprintf(doc, sizeof(doc),
+                       "{\"plugin\":\"w\",\"at\":\"%s\",\"event\":\"edge\"}\n"
+                       "{\"plugin\":\"w\",\"at\":\"%s\",\"event\":\"past\"}\n",
+                       edge, past);
+        harness_write_file(log, doc);
+        ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"plugin\":\"w\"}"), 0);
+        after = harness_read_file(log, &len);
+        if (time(NULL) == now && after != NULL) {
+            ASSERT_TRUE(strstr(after, "\"event\":\"edge\"") != NULL);
+            ASSERT_TRUE(strstr(after, "\"event\":\"past\"") == NULL);
+            judged = true;
+        }
+        free(after);
+    }
+    ASSERT_TRUE(judged);
+    home_end(&home);
+}
+
+/* M26: --since keeps a record exactly at the cutoff. Same clock rule as the purge test. */
+TEST(plugin_log_since_keeps_a_record_exactly_at_the_cutoff)
+{
+    Home home = home_begin();
+    const char *since[] = {"plugin", "log", "wake", "--since", "1m"};
+    char log[600];
+    int tries = 0;
+    bool judged = false;
+
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    for (tries = 0; tries < 20 && !judged; tries++) {
+        time_t now = time(NULL);
+        char edge[40];
+        char past[40];
+        char doc[300];
+        char *out = NULL;
+        char *err = NULL;
+
+        iso_at(now - 60, edge, sizeof(edge));
+        iso_at(now - 61, past, sizeof(past));
+        (void)snprintf(
+            doc, sizeof(doc),
+            "{\"plugin\":\"wake\",\"at\":\"%s\",\"event\":\"edge\",\"action\":\"run\"}\n"
+            "{\"plugin\":\"wake\",\"at\":\"%s\",\"event\":\"past\",\"action\":\"run\"}\n",
+            edge, past);
+        harness_write_file(log, doc);
+        ASSERT_EQ_INT(run_at(&home, true, since, 5, &out, &err), 0);
+        if (time(NULL) == now && out != NULL) {
+            ASSERT_TRUE(strstr(out, "\"event\":\"edge\"") != NULL);
+            ASSERT_TRUE(strstr(out, "\"event\":\"past\"") == NULL);
+            judged = true;
+        }
+        drop_run(&out, &err);
+    }
+    ASSERT_TRUE(judged);
+    home_end(&home);
+}
+
+/* M27: the plain skipped line counts 0, 1 and 2 events. */
+TEST(plugin_log_plain_skipped_line_counts_zero_one_and_two_events)
+{
+    Home home = home_begin();
+    const char *plain[] = {"plugin", "log", "wake"};
+    char log[600];
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    harness_write_file(
+        log,
+        "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:00.000Z\",\"event\":\"skipped_source\","
+        "\"event_type\":\"memory.created\",\"command\":\"add\",\"origin\":\"sync\","
+        "\"action\":\"run\",\"count\":0}\n"
+        "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:01.000Z\",\"event\":\"skipped_source\","
+        "\"event_type\":\"memory.created\",\"command\":\"add\",\"origin\":\"sync\","
+        "\"action\":\"run\",\"count\":1}\n"
+        "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:02.000Z\",\"event\":\"skipped_source\","
+        "\"event_type\":\"memory.created\",\"command\":\"add\",\"origin\":\"sync\","
+        "\"action\":\"run\",\"count\":2}\n");
+    ASSERT_EQ_INT(run_at(&home, false, plain, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "for 0 memory.created events from 'remember add', because its origins "
+                             "don't include sync.");
+    ASSERT_STR_CONTAINS(out, "for 1 memory.created event from 'remember add', because");
+    ASSERT_STR_CONTAINS(out, "for 2 memory.created events from 'remember add', because");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Q7: plain `plugin log --json` returns, for every record, the data --follow returns. */
+TEST(plugin_log_json_entries_have_the_data_shape_of_follow)
+{
+    Home home = home_begin();
+    const char *as_json[] = {"plugin", "log", "wake"};
+    const char *follow[] = {"plugin", "log", "wake", "--follow"};
+    char log[600];
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(log, sizeof(log), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(log, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    harness_write_file(
+        log,
+        "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:00.000Z\",\"event\":\"ran\","
+        "\"action\":\"run\"}\n"
+        "{\"plugin\":\"wake\",\"at\":\"2099-01-01T00:00:01.000Z\",\"event\":\"skipped_source\","
+        "\"event_type\":\"memory.created\",\"command\":\"add\",\"origin\":\"sync\","
+        "\"action\":\"run\",\"count\":3}\n");
+    ASSERT_EQ_INT(run_at(&home, true, as_json, 3, &out, &err), 0);
+    ASSERT_STR_CONTAINS(
+        out,
+        "\"data\":{\"entries\":[{\"version\":1,\"at\":\"2099-01-01T00:00:00.000Z\",\"event\":"
+        "\"ran\",\"plugin\":\"wake\",\"action\":\"run\"},{\"version\":1,\"at\":\"2099-01-01T00:"
+        "00:01.000Z\",\"event\":\"skipped_source\",\"event_type\":\"memory.created\","
+        "\"command\":\"add\",\"origin\":\"sync\",\"plugin\":\"wake\",\"action\":\"run\","
+        "\"count\":3}]}");
+    drop_run(&out, &err);
+    plugin_log_set_follow_rounds(0);
+    ASSERT_EQ_INT(run_at(&home, true, follow, 4, &out, &err), 0);
+    ASSERT_STR_CONTAINS(
+        out, "\"type\":\"plugin.run\",\"data\":{\"version\":1,\"at\":\"2099-01-01T00:00:00.000Z\","
+             "\"event\":\"ran\",\"plugin\":\"wake\",\"action\":\"run\"}}");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Runs ARGS with the i-th allocation failing, for each i up to cap. A run that succeeds is undone
+   by UNDO (run with no failure), so the next round starts from the same state. */
+static void sweep_alloc(Home *home, bool json, const char **args, int argc, const char **undo,
+                        int undo_argc, int cap)
+{
+    int i = 0;
+
+    for (i = 0; i < cap; i++) {
+        char *out = NULL;
+        char *err = NULL;
+        int rc = 0;
+
+        allow_yes();
+        test_alloc_fail_after(i);
+        rc = run_at(home, json, args, argc, &out, &err);
+        test_alloc_fail_after(-1);
+        drop_run(&out, &err);
+        if (rc == 0 && undo != NULL) {
+            (void)run_at(home, false, undo, undo_argc, &out, &err);
+            drop_run(&out, &err);
+        }
+    }
+}
+
+TEST(plugin_commands_survive_an_allocation_failure_at_every_step)
+{
+    Home home = home_begin();
+    char src[256];
+    char dev[256];
+    const char *list[] = {"plugin", "list"};
+    const char *show[] = {"plugin", "show", "wake"};
+    const char *status[] = {"plugin", "status", "wake"};
+    const char *trust[] = {"plugin", "trust", "wake"};
+    const char *on[] = {"plugin", "enable", "wake"};
+    const char *off[] = {"plugin", "disable", "wake"};
+    const char *log[] = {"plugin", "log", "wake"};
+    const char *add[] = {"plugin", "add", src};
+    const char *add_dev[] = {"plugin", "add", "--dev", dev};
+    const char *hook[] = {
+        "plugin", "hook", "sweepy", "--command", "/bin/echo", "--event", "memory.created",
+    };
+    const char *rm_wake[] = {"plugin", "remove", "wake", "--delete-data"};
+    const char *rm_sweepy[] = {"plugin", "remove", "sweepy"};
+    char *out = NULL;
+    char *err = NULL;
+
+    cmd_plugin_set_terminal(1);
+    (void)snprintf(src, sizeof(src), "%s/src", home.root);
+    (void)snprintf(dev, sizeof(dev), "%s/devsrc", home.root);
+    write_plugin(src, WAKE_DOC);
+    write_plugin(dev, WAKE_DOC);
+    sweep_alloc(&home, true, add, 3, rm_wake, 4, 120);
+    sweep_alloc(&home, false, add, 3, rm_wake, 4, 120);
+    sweep_alloc(&home, false, add_dev, 4, rm_wake, 4, 120);
+    sweep_alloc(&home, true, hook, 7, rm_sweepy, 3, 120);
+    sweep_alloc(&home, false, hook, 7, rm_sweepy, 3, 120);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    sweep_alloc(&home, true, list, 2, NULL, 0, 80);
+    sweep_alloc(&home, false, list, 2, NULL, 0, 80);
+    sweep_alloc(&home, true, show, 3, NULL, 0, 80);
+    sweep_alloc(&home, false, show, 3, NULL, 0, 80);
+    sweep_alloc(&home, true, status, 3, NULL, 0, 80);
+    sweep_alloc(&home, false, status, 3, NULL, 0, 80);
+    sweep_alloc(&home, false, trust, 3, NULL, 0, 80);
+    sweep_alloc(&home, false, off, 3, NULL, 0, 80);
+    sweep_alloc(&home, false, on, 3, NULL, 0, 80);
+    sweep_alloc(&home, true, log, 3, NULL, 0, 80);
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "wake");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+#define SIDE_DOC                                                                                   \
+    "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"side\",\"plugin_version\":\"0.1."    \
+    "0\","                                                                                         \
+    "\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":[\"memory.created\"],\"run\":{"      \
+    "\"command\":[\"/bin/echo\"]}}]}"
+
+static void add_ok(Home *home, const char **args, int argc)
+{
+    char *out = NULL;
+    char *err = NULL;
+
+    allow_yes();
+    ASSERT_EQ_INT(run_at(home, false, args, argc, &out, &err), 0);
+    drop_run(&out, &err);
+}
+
+TEST(plugin_commands_survive_an_allocation_failure_with_dev_and_missing_plugins)
+{
+    Home home = home_begin();
+    char src[256];
+    char dev[256];
+    char ghost[256];
+    char folder[600];
+    const char *add[] = {"plugin", "add", src};
+    const char *add_dev[] = {"plugin", "add", "--dev", dev};
+    const char *add_ghost[] = {"plugin", "add", ghost};
+    const char *list[] = {"plugin", "list"};
+    const char *status[] = {"plugin", "status"};
+    const char *show_side[] = {"plugin", "show", "side"};
+    const char *trust_side[] = {"plugin", "trust", "side"};
+    const char *on_side[] = {"plugin", "enable", "side"};
+    const char *on_wake[] = {"plugin", "enable", "wake"};
+    const char *off_side[] = {"plugin", "disable", "side"};
+    const char *settings_list[] = {"settings", "list"};
+    const char *settings_get[] = {"settings", "get", "plugin.wake.enabled"};
+    char *out = NULL;
+    char *err = NULL;
+
+    cmd_plugin_set_terminal(1);
+    (void)snprintf(src, sizeof(src), "%s/src", home.root);
+    (void)snprintf(dev, sizeof(dev), "%s/devsrc", home.root);
+    (void)snprintf(ghost, sizeof(ghost), "%s/ghostsrc", home.root);
+    write_plugin(src, WAKE_DOC);
+    write_plugin(dev, SIDE_DOC);
+    write_plugin(ghost,
+                 "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"ghost\",\"plugin_"
+                 "version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":["
+                 "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
+    add_ok(&home, add, 3);
+    add_ok(&home, add_dev, 4);
+    add_ok(&home, add_ghost, 3);
+    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/ghost", home.root);
+    harness_remove_tree(folder);
+    sweep_alloc(&home, false, list, 2, NULL, 0, 150);
+    sweep_alloc(&home, true, list, 2, NULL, 0, 150);
+    sweep_alloc(&home, false, status, 2, NULL, 0, 150);
+    sweep_alloc(&home, true, status, 2, NULL, 0, 150);
+    sweep_alloc(&home, false, show_side, 3, NULL, 0, 150);
+    sweep_alloc(&home, true, show_side, 3, NULL, 0, 150);
+    sweep_alloc(&home, false, trust_side, 3, NULL, 0, 150);
+    sweep_alloc(&home, false, off_side, 3, NULL, 0, 150);
+    sweep_alloc(&home, false, on_side, 3, NULL, 0, 150);
+    sweep_alloc(&home, false, on_wake, 3, NULL, 0, 150);
+    sweep_alloc(&home, false, settings_list, 2, NULL, 0, 150);
+    sweep_alloc(&home, false, settings_get, 3, NULL, 0, 150);
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "side");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+TEST(plugin_enable_survives_an_allocation_failure_registering_a_renamed_manifest)
+{
+    Home home = home_begin();
+    char data[256];
+    char plugins[300];
+    char folder[330];
+    const char *on[] = {"plugin", "enable", "foo"};
+
+    (void)snprintf(data, sizeof(data), "%s/remember", home.root);
+    (void)snprintf(plugins, sizeof(plugins), "%s/plugins", data);
+    (void)snprintf(folder, sizeof(folder), "%s/foo", plugins);
+    ASSERT_EQ_INT(mkdir(data, 0700), 0);
+    ASSERT_EQ_INT(mkdir(plugins, 0700), 0);
+    /* The folder is foo and the manifest says bar, so the registry load skips it and enable
+       registers its keys itself. */
+    write_plugin(folder,
+                 "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"bar\",\"plugin_"
+                 "version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\",\"events\":["
+                 "\"memory.created\"],\"run\":{\"command\":[\"/bin/echo\"]}}]}");
+    sweep_alloc(&home, false, on, 3, NULL, 0, 150);
+    home_end(&home);
+}
+
+TEST(plugin_status_ack_survives_an_allocation_failure_at_every_step)
+{
+    Home home = home_begin();
+    const char *ack[] = {"plugin", "status", "--ack", "p0"};
+    int i = 0;
+
+    for (i = 0; i < 40; i++) {
+        char *out = NULL;
+        char *err = NULL;
+        char *path = givenHaltFile(&home, "{\"format\":\"remember-loop-halted\",\"version\":1,"
+                                          "\"entries\":[{\"name\":\"p0\",\"event_id\":\"e0\"}]}");
+
+        test_alloc_fail_after(i);
+        (void)run_at(&home, false, ack, 4, &out, &err);
+        test_alloc_fail_after(-1);
+        drop_run(&out, &err);
+        free(path);
+    }
+    home_end(&home);
+}
+
+TEST(plugin_hook_and_remove_refuse_bad_arguments)
+{
+    Home home = home_begin();
+    const char *no_value[] = {"plugin", "hook", "wake", "--command", "/bin/echo", "--event"};
+    const char *unknown[] = {
+        "plugin", "hook", "wake", "--command", "/bin/echo", "--event", "memory.created", "--bogus",
+    };
+    const char *empty_cmd[] = {
+        "plugin", "hook", "wake", "--command", "", "--event", "memory.created",
+    };
+    const char *no_name[] = {"plugin", "remove"};
+    const char *status_none[] = {"plugin", "status", "nosuch"};
+    char *out = NULL;
+    char *err = NULL;
+
+    cmd_plugin_set_terminal(1);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, no_value, 6, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "--event needs a value");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, unknown, 8, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "unknown option --bogus");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, empty_cmd, 7, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "must be a string of 1 to 255 bytes");
+    drop_run(&out, &err);
+    ASSERT_TRUE(run_at(&home, false, no_name, 2, &out, &err) != 0);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, status_none, 3, &out, &err), 2);
+    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\"");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+static int show_to_failing_stream(const Home *home, bool json, size_t limit)
+{
+    char prog[] = "remember";
+    char dbflag[] = "--db";
+    char jsonflag[] = "--json";
+    char plugin[] = "plugin";
+    char show[] = "show";
+    char name[] = "wake";
+    char *plain[] = {prog, dbflag, home->db, plugin, show, name};
+    char *with_json[] = {prog, dbflag, home->db, jsonflag, plugin, show, name};
+    FailingStream fs;
+    FILE *fout = failing_stream_open(&fs, limit);
+    char *err = NULL;
+    size_t err_len = 0;
+    FILE *ferr = open_memstream(&err, &err_len);
+    int rc = -1;
+
+    if (fout == NULL || ferr == NULL) {
+        return -1;
+    }
+    rc = json ? remember_run(7, with_json, fout, ferr) : remember_run(6, plain, fout, ferr);
+    (void)fclose(fout);
+    (void)fclose(ferr);
     free(err);
+    return rc;
+}
+
+TEST(plugin_show_that_cannot_print_exits_1)
+{
+    Home home = home_begin();
+    size_t limit = 0;
+
+    install_wake(&home);
+    for (limit = 0; limit < 160U; limit++) {
+        int plain = show_to_failing_stream(&home, false, limit);
+        int json = show_to_failing_stream(&home, true, limit);
+
+        ASSERT_TRUE(plain == 0 || plain == 1);
+        ASSERT_TRUE(json == 0 || json == 1);
+    }
+    ASSERT_EQ_INT(show_to_failing_stream(&home, false, 0U), 1);
+    ASSERT_EQ_INT(show_to_failing_stream(&home, true, 0U), 1);
+    home_end(&home);
+}
+
+TEST(plugin_add_that_cannot_read_the_clock_exits_1_and_installs_nothing)
+{
+    Home home = home_begin();
+    char dir[256];
+    const char *add[] = {"plugin", "add", dir};
+    const char *list[] = {"plugin", "list"};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    write_plugin(dir, WAKE_DOC);
+    allow_yes();
+    cmd_plugin_test_fail_clock_after(0);
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 1);
+    cmd_plugin_test_fail_clock_after(-1);
+    ASSERT_STR_CONTAINS(err, "can't read the clock");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, list, 2, &out, &err), 0);
+    ASSERT_STREQ(out, "");
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* A dev folder whose plugin.json path cannot be built: the test CLI fails the Nth join. */
+TEST(a_dev_plugin_folder_that_cannot_be_joined_reports_out_of_memory)
+{
+    Home home = home_begin();
+    char dir[256];
+    const char *dev[] = {"plugin", "add", "--dev", dir};
+    const char *list[] = {"settings", "list"};
+    char *out = NULL;
+    char *err = NULL;
+    bool found = false;
+    int n = 0;
+
+    (void)snprintf(dir, sizeof(dir), "%s/src", home.root);
+    write_plugin(dir, WAKE_DOC);
+    allow_yes();
+    cmd_plugin_set_terminal(0);
+    ASSERT_EQ_INT(run_at(&home, false, dev, 4, &out, &err), 0);
+    drop_run(&out, &err);
+    for (n = 1; n <= 12; n++) {
+        char fault[32];
+        CmdResult got;
+
+        (void)snprintf(fault, sizeof(fault), "join#%d", n);
+        // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+        (void)setenv("REMEMBER_TEST_EXPORT_FAIL", fault, 1);
+        got = run_remember(home.db, list, 2U, NULL);
+        // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded test process
+        (void)unsetenv("REMEMBER_TEST_EXPORT_FAIL");
+        if (got.exit_code == 1 && strstr(got.err, "out of memory") != NULL) {
+            found = true;
+        }
+        cmd_result_free(&got);
+    }
+    ASSERT_TRUE(found);
+    home_end(&home);
+}
+
+TEST(hooks_log_purge_removes_a_log_whose_every_line_is_old)
+{
+    Home home = home_begin();
+    char dir[600];
+    char log[600];
+    char *after = NULL;
+    size_t len = 0;
+
+    (void)snprintf(dir, sizeof(dir), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(dir, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(log, sizeof(log), "%s.d/hooks.log", home.db);
+    harness_write_file(
+        log, "{\"plugin\":\"w\",\"at\":\"2000-01-01T00:00:00.000Z\",\"event\":\"old\"}\n");
+    ASSERT_EQ_INT(plugin_hooks_log_append(home.db, "{\"plugin\":\"w\",\"event\":\"new\"}"), 0);
+    after = harness_read_file(log, &len);
+    ASSERT_TRUE(after != NULL);
+    if (after != NULL) {
+        ASSERT_TRUE(strstr(after, "\"old\"") == NULL);
+        ASSERT_TRUE(strstr(after, "\"new\"") != NULL);
+    }
+    free(after);
     home_end(&home);
 }
 
@@ -2242,7 +3346,6 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_hook_disabled_no_row);
     RUN_TEST(plugin_hook_url_expand_creates_url_expand);
     RUN_TEST(plugin_enable_disable_scope_brain);
-    RUN_TEST(plugin_add_builtin_name_c18);
     RUN_TEST(plugin_add_update_confirms_and_rehashes);
     RUN_TEST(plugin_missing_c19);
     RUN_TEST(plugin_remove_keeps_data_c37);
@@ -2271,6 +3374,39 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_edges_for_copy_trust_and_remove);
     RUN_TEST(plugin_plugins_dir_and_missing_remove);
     RUN_TEST(plugin_resolve_plugins_dir_edges);
+    RUN_TEST(the_runner_pins_the_environment_before_any_suite);
+    RUN_TEST(plugin_commands_survive_an_allocation_failure_at_every_step);
+    RUN_TEST(plugin_commands_survive_an_allocation_failure_with_dev_and_missing_plugins);
+    RUN_TEST(plugin_enable_survives_an_allocation_failure_registering_a_renamed_manifest);
+    RUN_TEST(plugin_status_ack_survives_an_allocation_failure_at_every_step);
+    RUN_TEST(plugin_hook_and_remove_refuse_bad_arguments);
+    RUN_TEST(plugin_show_that_cannot_print_exits_1);
+    RUN_TEST(plugin_add_that_cannot_read_the_clock_exits_1_and_installs_nothing);
+    RUN_TEST(a_dev_plugin_folder_that_cannot_be_joined_reports_out_of_memory);
+    RUN_TEST(hooks_log_purge_removes_a_log_whose_every_line_is_old);
+    RUN_TEST(plugin_add_keeps_the_exec_bit_and_drops_the_other_modes);
+    RUN_TEST(plugin_add_refuses_a_symlink_in_the_folder_and_installs_nothing);
+    RUN_TEST(plugin_add_copies_16_levels_and_refuses_17);
+    RUN_TEST(a_refused_update_keeps_the_installed_code);
+    RUN_TEST(plugin_remove_drops_the_trust_record);
+    RUN_TEST(plugin_status_ack_rewrites_the_halt_file_private_and_keeps_other_rows);
+    RUN_TEST(plugin_hook_writes_a_private_manifest_with_its_working_directory);
+    RUN_TEST(plugin_hook_timeout_bounds);
+    RUN_TEST(plugin_enable_clears_only_crash_loop);
+    RUN_TEST(plugin_trust_fails_when_index_json_cannot_be_updated);
+    RUN_TEST(plugin_json_index_words_follow_the_enabled_state);
+    RUN_TEST(plugin_status_reports_the_disabled_reason_of_index_json);
+    RUN_TEST(plugin_list_brain_row_beats_user_row);
+    RUN_TEST(plugin_list_does_not_list_a_turned_off_plugin_with_no_folder);
+    RUN_TEST(plugin_enable_checks_trust_in_the_hosts_plugins_folder);
+    RUN_TEST(hooks_log_rotates_at_exactly_5_mib);
+    RUN_TEST(plugin_log_reads_three_rotated_files_and_purges_them);
+    RUN_TEST(hooks_log_append_refuses_a_symlink_and_leaves_its_target);
+    RUN_TEST(hooks_log_purge_keeps_a_long_line_after_a_short_one);
+    RUN_TEST(hooks_log_purge_keeps_a_line_exactly_30_days_old);
+    RUN_TEST(plugin_log_since_keeps_a_record_exactly_at_the_cutoff);
+    RUN_TEST(plugin_log_plain_skipped_line_counts_zero_one_and_two_events);
+    RUN_TEST(plugin_log_json_entries_have_the_data_shape_of_follow);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-dup,android-cloexec-pipe,hicpp-signed-bitwise,bugprone-implicit-widening-of-multiplication-result,readability-implicit-bool-conversion)

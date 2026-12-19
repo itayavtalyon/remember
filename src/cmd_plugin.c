@@ -21,6 +21,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -31,34 +32,97 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Style nits the rest of src/ suppresses at the line. This file is the plugin
-   command surface; the checks that name real bugs (leaks, clones) stay on. */
-// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,readability-function-cognitive-complexity,android-cloexec-open,android-cloexec-fopen,android-cloexec-dup,android-cloexec-pipe,cert-err34-c,hicpp-signed-bitwise,misc-no-recursion,bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions,bugprone-sizeof-expression,bugprone-implicit-widening-of-multiplication-result,bugprone-inc-dec-in-conditions,cppcoreguidelines-avoid-non-const-global-variables,readability-implicit-bool-conversion,bugprone-unchecked-string-to-number-conversion)
+#include "test_alloc.h" // IWYU pragma: keep
 
 /* glibc hides timegm under _POSIX_C_SOURCE. Apple clang declares it; Apple gcc does not. */
 #if !defined(__APPLE__) || !defined(__clang__)
 extern time_t timegm(struct tm *utc);
 #endif
 
+/* Copies and zeroed blocks through malloc, so the test allocation hook reaches them. */
+static char *dup_text(const char *text)
+{
+    size_t len = strlen(text) + 1U;
+    char *copy = (char *)malloc(len);
+
+    if (copy != NULL) {
+        memcpy(copy, text, len);
+    }
+    return copy;
+}
+
+static void *zero_block(size_t count, size_t size)
+{
+    void *block = malloc(count * size);
+
+    if (block != NULL) {
+        memset(block, 0, count * size);
+    }
+    return block;
+}
+
 /* Plan 34. specs/PLUGIN-CLI.md. */
 enum {
+    DECIMAL = 10,
     LOG_MAX_BYTES = 5 * 1024 * 1024,
+    LOG_SCAN_MAX = LOG_MAX_BYTES + 65536,
     LOG_KEEP = 3,
     LOG_DAYS = 30,
     DAY_SECONDS = 86400,
     HOOK_TIMEOUT_MIN_MS = 1000,
     HOOK_TIMEOUT_MAX_MS = 60 * 60 * 1000,
+    MS_PER_SEC = 1000,
+    NS_PER_MS = 1000000,
     FOLLOW_WAIT_MS = 200,
     COPY_DEPTH_MAX = 16,
+    COPY_BUF_CAP = 8192,
+    MODE_FILE = 0600,
+    MODE_EXEC = 0700,
     ERR_CAP = 256,
     STAMP_CAP = 32,
     LINE_CAP = 1024,
+    REMOVED_CAP = 512,
+    WHEN_CAP = 64,
+    DURATION_CAP = 32,
+    REASON_CAP = 32,
+    FLAG_MAX = 64,
+    YEAR_BASE = 1900,
+    STAMP_FIELDS = 6,
+    AT_KEY_LEN = 6,
+    LIST_SLOTS = 9,
     NAME_CAP = PLUGIN_NAME_CAP + 1
 };
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) set by the test host
 static const RememberEnv *g_host = NULL;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) forced by tests
 static int g_terminal = -1;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) set by tests
 static int g_rounds = -1;
+
+/* The PATH the plugin's command is looked up in. */
+static const char *path_env(void)
+{
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
+    return getenv("PATH");
+}
+
+/* "true" or "false": the JSON word for a bool, and the word for a flag. */
+static const char *tf(bool value)
+{
+    if (value) {
+        return "true";
+    }
+    return "false";
+}
+
+static const char *pick(bool cond, const char *yes, const char *otherwise)
+{
+    if (cond) {
+        return yes;
+    }
+    return otherwise;
+}
 
 /* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
 void cmd_plugin_set_host(const RememberEnv *env)
@@ -79,6 +143,7 @@ void plugin_log_set_follow_rounds(int rounds)
 }
 
 /* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the daemon dir, then the plugins dir: the
 size_t plugin_search_dirs(const char *daemon_dir, const char *plugins_dir, const char **out,
                           size_t cap)
 {
@@ -145,18 +210,21 @@ int plugin_resolve_plugins_dir(char *out, size_t cap)
     return 0;
 }
 
-static int data_paths(char *data, size_t data_cap, char *plugins, size_t plugins_cap)
+typedef struct {
+    char data[REMEMBER_PATH_MAX];
+    char plugins[REMEMBER_PATH_MAX];
+} Paths;
+
+static int data_paths(Paths *paths)
 {
     char err[ERR_CAP];
-    int resolved = 0;
 
     err[0] = '\0';
-    if (util_resolve_data_dir(data, data_cap, err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(paths->data, sizeof(paths->data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return -1;
     }
-    resolved = plugin_resolve_plugins_dir(plugins, plugins_cap);
-    if (resolved != 0) {
+    if (plugin_resolve_plugins_dir(paths->plugins, sizeof(paths->plugins)) != 0) {
         err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
         return -1;
     }
@@ -191,15 +259,18 @@ static int mkdir_ok(const char *path)
 
 static int copy_file(const char *src, const char *dst, mode_t mode)
 {
-    int in = open(src, O_RDONLY | O_NOFOLLOW);
+    int in = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     int out = -1;
-    char buf[8192];
-    mode_t use = ((mode & 0100) != 0) ? 0700 : 0600;
+    char buf[COPY_BUF_CAP];
+    mode_t use = MODE_FILE;
 
     if (in < 0) {
         return -1;
     }
-    out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, use);
+    if (((unsigned int)mode & (unsigned int)S_IXUSR) != 0U) {
+        use = MODE_EXEC;
+    }
+    out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, use);
     if (out < 0) {
         (void)close(in);
         return -1;
@@ -232,6 +303,7 @@ static int copy_file(const char *src, const char *dst, mode_t mode)
     return 0;
 }
 
+// NOLINTNEXTLINE(misc-no-recursion) -- depth is capped at COPY_DEPTH_MAX
 static int copy_tree(const char *src, const char *dst, int depth)
 {
     DIR *dir = NULL;
@@ -245,6 +317,7 @@ static int copy_tree(const char *src, const char *dst, int depth)
     if (dir == NULL) {
         return -1;
     }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
     while (rc == 0 && (ent = readdir(dir)) != NULL) {
         char from[REMEMBER_PATH_MAX];
         char to[REMEMBER_PATH_MAX];
@@ -304,6 +377,26 @@ static int trust_failed(PluginTrustStatus st, PluginTrustKind kind, const char *
     return REMEMBER_ERR;
 }
 
+#ifdef REMEMBER_TEST_HOOKS
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) the test seam's counter
+static int g_fail_clock_after = -1;
+
+void cmd_plugin_test_fail_clock_after(int n)
+{
+    g_fail_clock_after = n;
+}
+
+static bool clock_fails(void)
+{
+    return test_countdown_fires(&g_fail_clock_after);
+}
+#else
+static bool clock_fails(void)
+{
+    return false;
+}
+#endif
+
 static int stamp_now(char *buf, size_t cap)
 {
     struct timespec ts;
@@ -311,20 +404,23 @@ static int stamp_now(char *buf, size_t cap)
     size_t n = 0;
     int ms = 0;
 
-    if (timespec_get(&ts, TIME_UTC) != TIME_UTC || gmtime_r(&ts.tv_sec, &tm) == NULL) {
+    // cppcheck-suppress knownConditionTrueFalse ; true only under REMEMBER_TEST_HOOKS
+    if (clock_fails() || timespec_get(&ts, TIME_UTC) != TIME_UTC ||
+        gmtime_r(&ts.tv_sec, &tm) == NULL) {
         return -1;
     }
     n = strftime(buf, cap, "%Y-%m-%dT%H:%M:%S", &tm);
     if (n == 0U) {
         return -1;
     }
-    ms = (int)(ts.tv_nsec / 1000000L);
+    ms = (int)(ts.tv_nsec / NS_PER_MS);
     if (snprintf(buf + n, cap - n, ".%03dZ", ms) < 0) {
         return -1;
     }
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the folder, the name: all
 static int allow_installed(const char *data, const char *folder, const char *name,
                            PluginTrustKind kind, bool dev, const char *command)
 {
@@ -335,7 +431,7 @@ static int allow_installed(const char *data, const char *folder, const char *nam
     int rc = 0;
 
     memset(&installed, 0, sizeof(installed));
-    st = plugin_trust_load_folder(folder, name, kind, getenv("PATH"), &installed);
+    st = plugin_trust_load_folder(folder, name, kind, path_env(), &installed);
     if (st != PLUGIN_TRUST_OK) {
         plugin_trust_installed_free(&installed);
         return trust_failed(st, kind, name, command);
@@ -356,83 +452,158 @@ static int allow_installed(const char *data, const char *folder, const char *nam
 
 /* ---- index.json crash_loop and the loop-halted marker --------------------------------------- */
 
+static const JsonValue *obj_get(const JsonValue *obj, const char *key)
+{
+    size_t i = 0;
+
+    if (obj == NULL || obj->type != JSON_OBJECT) {
+        return NULL;
+    }
+    for (i = 0; i < obj->u.object.n; i++) {
+        if (strcmp(obj->u.object.members[i].key, key) == 0) {
+            return obj->u.object.members[i].value;
+        }
+    }
+    return NULL;
+}
+
+static const char *obj_str(const JsonValue *obj, const char *key)
+{
+    const JsonValue *value = obj_get(obj, key);
+
+    if (value == NULL || value->type != JSON_STRING) {
+        return NULL;
+    }
+    return value->u.string.bytes;
+}
+
+/* "<brain>.d/plugins/<name>", heap; NULL when memory runs out. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, then the plugin name
+static char *plugin_data_dir(const char *brain, const char *name)
+{
+    char *dir = sided(brain, ".d/plugins");
+    char *full = NULL;
+    int err = 0;
+
+    if (dir != NULL) {
+        full = fileio_join(dir, name, &err);
+    }
+    free(dir);
+    return full;
+}
+
+static char *index_file(const char *brain, const char *name)
+{
+    char *folder = plugin_data_dir(brain, name);
+    char *path = folder != NULL ? sided(folder, "/index.json") : NULL;
+
+    free(folder);
+    return path;
+}
+
+typedef struct {
+    const char *bytes;
+    size_t len;
+} Blob;
+
+static int write_blob(FILE *out, const void *ctx)
+{
+    const Blob *blob = (const Blob *)ctx;
+
+    return fwrite(blob->bytes, 1U, blob->len, out) == blob->len ? 0 : -1;
+}
+
+/* Writes a new 0600 file beside path and renames it over path, so a symlink at path is replaced,
+   never written through. 0, or -1 with nothing left behind. */
+static int replace_file(const char *path, FileWriteFn write_fn, const void *ctx)
+{
+    int err = 0;
+    char *tmp = fileio_sibling_name(path, "tmp", &err);
+    int rc = -1;
+
+    if (tmp == NULL) {
+        return -1;
+    }
+    if (fileio_write_new(tmp, write_fn, ctx, &err) == 0 && fileio_rename(tmp, path, &err) == 0) {
+        rc = 0;
+    } else {
+        (void)unlink(tmp);
+    }
+    free(tmp);
+    return rc;
+}
+
 /* only NULL clears any string disabled_reason. Otherwise only that value (crash_loop). */
+/* The disabled_reason string that clear_reason may clear: any string for only NULL, else only. */
+static const JsonValue *reason_member(const JsonValue *root, const char *only)
+{
+    size_t i = 0;
+
+    for (i = 0; i < root->u.object.n; i++) {
+        const JsonValue *value = root->u.object.members[i].value;
+
+        if (strcmp(root->u.object.members[i].key, "disabled_reason") == 0 &&
+            value->type == JSON_STRING &&
+            (only == NULL || strcmp(value->u.string.bytes, only) == 0)) {
+            return value;
+        }
+    }
+    return NULL;
+}
+
+/* path's bytes with the source text of value replaced by null. A write that does not land is an
+   error (P34-15), not a silent success. */
+static int rewrite_null(const char *path, const Blob *src, const JsonValue *value)
+{
+    const char *bytes = src->bytes;
+    size_t len = src->len;
+    size_t after = value->src_at + value->src_len;
+    size_t total = value->src_at + sizeof("null") - 1U + (len - after);
+    char *rewritten = (char *)malloc(total + 1U);
+    Blob blob;
+    int rc = -1;
+
+    if (rewritten == NULL) {
+        return -1;
+    }
+    memcpy(rewritten, bytes, value->src_at);
+    memcpy(rewritten + value->src_at, "null", sizeof("null") - 1U);
+    memcpy(rewritten + value->src_at + sizeof("null") - 1U, bytes + after, len - after);
+    blob.bytes = rewritten;
+    blob.len = total;
+    rc = replace_file(path, write_blob, &blob);
+    free(rewritten);
+    return rc;
+}
+
+/* only NULL clears any string disabled_reason. Otherwise only that value (crash_loop). */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, the name, the one reason
 static int clear_reason(const char *brain, const char *name, const char *only)
 {
-    char *dir = sided(brain, ".d/plugins/");
-    char *folder = dir != NULL ? sided(dir, name) : NULL;
-    char *path = folder != NULL ? sided(folder, "/index.json") : NULL;
+    char *path = index_file(brain, name);
     char *bytes = NULL;
     size_t len = 0;
     int err = 0;
     JsonValue *root = NULL;
-    size_t i = 0;
     int rc = 0;
 
-    free(dir);
-    free(folder);
     if (path == NULL) {
         return -1;
     }
-    if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
-        free(path);
-        return 0; /* nothing to clear */
-    }
-    if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
+    if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) == 0) {
+        const JsonValue *value = NULL;
+
+        if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
+            value = reason_member(root, only);
+        }
+        if (value != NULL && value->src_at + value->src_len <= len) {
+            Blob src = {bytes, len};
+
+            rc = rewrite_null(path, &src, value);
+        }
         jsonread_free(root);
         free(bytes);
-        free(path);
-        return 0;
     }
-    for (i = 0; i < root->u.object.n; i++) {
-        const JsonValue *value = root->u.object.members[i].value;
-
-        if (strcmp(root->u.object.members[i].key, "disabled_reason") != 0 ||
-            value->type != JSON_STRING ||
-            (only != NULL && strcmp(value->u.string.bytes, only) != 0)) {
-            continue;
-        }
-        if (value->src_at + value->src_len <= len) {
-            char *rewritten = (char *)malloc(len - value->src_len + 4U + 1U);
-            size_t n = 0;
-            char *tmp = NULL;
-
-            if (rewritten == NULL) {
-                jsonread_free(root);
-                free(bytes);
-                free(path);
-                return -1;
-            }
-            memcpy(rewritten, bytes, value->src_at);
-            memcpy(rewritten + value->src_at, "null", 4U);
-            n = value->src_at + 4U;
-            memcpy(rewritten + n, bytes + value->src_at + value->src_len,
-                   len - (value->src_at + value->src_len));
-            n += len - (value->src_at + value->src_len);
-            rewritten[n] = '\0';
-            /* A write that does not land is an error (P34-15), not a silent success. */
-            rc = -1;
-            tmp = sided(path, ".tmp");
-            if (tmp != NULL) {
-                FILE *fp = fopen(tmp, "w");
-
-                if (fp != NULL && fwrite(rewritten, 1U, n, fp) == n && fflush(fp) == 0 &&
-                    fchmod(fileno(fp), 0600) == 0) {
-                    rc = fclose(fp) == 0 && rename(tmp, path) == 0 ? 0 : -1;
-                } else if (fp != NULL) {
-                    (void)fclose(fp);
-                }
-                if (rc != 0) {
-                    (void)unlink(tmp);
-                }
-                free(tmp);
-            }
-            free(rewritten);
-        }
-        break;
-    }
-    jsonread_free(root);
-    free(bytes);
     free(path);
     return rc;
 }
@@ -442,233 +613,304 @@ static char *halt_file(const char *brain)
     return sided(brain, ".d/loop-halted.json");
 }
 
-static void free_halts(char **names, char **events, size_t n)
+typedef struct {
+    char **names;
+    char **events;
+    size_t n;
+} Halts;
+
+static void halts_free(Halts *halts)
 {
     size_t i = 0;
 
-    for (i = 0; i < n; i++) {
-        free(names[i]);
-        free(events[i]);
+    for (i = 0; i < halts->n; i++) {
+        free(halts->names[i]);
+        free(halts->events[i]);
     }
-    free(names);
-    free(events);
+    free((void *)halts->names);
+    free((void *)halts->events);
+    memset(halts, 0, sizeof(*halts));
 }
 
-static int read_halts(const char *path, char ***names, char ***events, size_t *n)
+/* Adds one halt row; a row with no name string, or no memory for it, is skipped. */
+static void halts_add(Halts *halts, const JsonValue *row)
+{
+    const char *name = obj_str(row, "name");
+    const char *event = obj_str(row, "event_id");
+    char *dup_name = name != NULL ? dup_text(name) : NULL;
+    char *dup_event = dup_name != NULL ? dup_text(event != NULL ? event : "") : NULL;
+
+    if (dup_event == NULL) {
+        free(dup_name);
+        return;
+    }
+    halts->names[halts->n] = dup_name;
+    halts->events[halts->n] = dup_event;
+    halts->n++;
+}
+
+static int halts_from(const JsonValue *list, Halts *halts)
+{
+    size_t cap = list->u.array.n > 0U ? list->u.array.n : 1U;
+    size_t i = 0;
+
+    halts->names = (char **)zero_block(cap, sizeof(char *));
+    halts->events = (char **)zero_block(cap, sizeof(char *));
+    if (halts->names == NULL || halts->events == NULL) {
+        free((void *)halts->names);
+        free((void *)halts->events);
+        memset(halts, 0, sizeof(*halts));
+        return -1;
+    }
+    for (i = 0; i < list->u.array.n; i++) {
+        halts_add(halts, list->u.array.items[i]);
+    }
+    return 0;
+}
+
+static int read_halts(const char *path, Halts *halts)
 {
     char *bytes = NULL;
     size_t len = 0;
     int err = 0;
     JsonValue *root = NULL;
     const JsonValue *list = NULL;
-    size_t i = 0;
+    int rc = -1;
 
-    *names = NULL;
-    *events = NULL;
-    *n = 0U;
+    memset(halts, 0, sizeof(*halts));
     /* No file is no halts. A file that cannot be read or parsed (too big, cut off) is an
        error, so --ack never writes an empty list over rows it could not see. */
     if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
-        return fileio_errno_means_absent(err) ? 0 : -1;
-    }
-    if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
-        jsonread_free(root);
-        free(bytes);
+        if (fileio_errno_means_absent(err)) {
+            return 0;
+        }
         return -1;
     }
-    free(bytes);
-    for (i = 0; i < root->u.object.n; i++) {
-        if (strcmp(root->u.object.members[i].key, "entries") == 0) {
-            list = root->u.object.members[i].value;
-        }
+    if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
+        list = obj_get(root, "entries");
     }
-    if (list == NULL || list->type != JSON_ARRAY) {
-        jsonread_free(root);
-        return -1;
-    }
-    *names = (char **)calloc(list->u.array.n > 0U ? list->u.array.n : 1U, sizeof(char *));
-    *events = (char **)calloc(list->u.array.n > 0U ? list->u.array.n : 1U, sizeof(char *));
-    if (*names == NULL || *events == NULL) {
-        free(*names);
-        free(*events);
-        *names = NULL;
-        *events = NULL;
-        jsonread_free(root);
-        return -1;
-    }
-    for (i = 0; i < list->u.array.n; i++) {
-        const JsonValue *row = list->u.array.items[i];
-        size_t k = 0;
-
-        if (row->type != JSON_OBJECT) {
-            continue;
-        }
-        for (k = 0; k < row->u.object.n; k++) {
-            const JsonValue *value = row->u.object.members[k].value;
-
-            if (value->type != JSON_STRING) {
-                continue;
-            }
-            if (strcmp(row->u.object.members[k].key, "name") == 0) {
-                (*names)[*n] = strdup(value->u.string.bytes);
-            } else if (strcmp(row->u.object.members[k].key, "event_id") == 0) {
-                (*events)[*n] = strdup(value->u.string.bytes);
-            }
-        }
-        if ((*names)[*n] != NULL) {
-            if ((*events)[*n] == NULL) {
-                (*events)[*n] = strdup("");
-            }
-            if ((*events)[*n] != NULL) {
-                (*n)++;
-            }
-        }
+    if (list != NULL && list->type == JSON_ARRAY) {
+        rc = halts_from(list, halts);
     }
     jsonread_free(root);
-    return 0;
-}
-
-static int write_halts(const char *path, char **names, char **events, size_t n)
-{
-    char *tmp = sided(path, ".tmp");
-    FILE *fp = NULL;
-    size_t i = 0;
-    int rc = -1;
-
-    if (tmp == NULL) {
-        return -1;
-    }
-    fp = fopen(tmp, "w");
-    if (fp == NULL) {
-        free(tmp);
-        return -1;
-    }
-    if (fputs("{\"format\":\"remember-loop-halted\",\"version\":1,\"entries\":[", fp) < 0) {
-        (void)fclose(fp);
-        free(tmp);
-        return -1;
-    }
-    for (i = 0; i < n; i++) {
-        if (i > 0U && fputc(',', fp) == EOF) {
-            (void)fclose(fp);
-            free(tmp);
-            return -1;
-        }
-        if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, names[i]) != 0 ||
-            fputs(",\"event_id\":", fp) < 0 || output_json_string(fp, events[i]) != 0 ||
-            fputc('}', fp) == EOF) {
-            (void)fclose(fp);
-            free(tmp);
-            return -1;
-        }
-    }
-    if (fputs("]}\n", fp) < 0) {
-        (void)fclose(fp);
-        free(tmp);
-        return -1;
-    }
-    if (fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
-        (void)fclose(fp);
-    } else if (fclose(fp) == 0 && rename(tmp, path) == 0) {
-        rc = 0;
-    }
-    (void)unlink(tmp);
-    free(tmp);
+    free(bytes);
     return rc;
 }
 
+static int write_halts_doc(FILE *fp, const void *ctx)
+{
+    const Halts *halts = (const Halts *)ctx;
+    size_t i = 0;
+
+    if (fputs("{\"format\":\"remember-loop-halted\",\"version\":1,\"entries\":[", fp) < 0) {
+        return -1;
+    }
+    for (i = 0; i < halts->n; i++) {
+        if ((i > 0U && fputc(',', fp) == EOF) || fputs("{\"name\":", fp) < 0 ||
+            output_json_string(fp, halts->names[i]) != 0 || fputs(",\"event_id\":", fp) < 0 ||
+            output_json_string(fp, halts->events[i]) != 0 || fputc('}', fp) == EOF) {
+            return -1;
+        }
+    }
+    return fputs("]}\n", fp) < 0 ? -1 : 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, then the plugin name
 static int ack_halt(const char *brain, const char *name)
 {
     char *path = halt_file(brain);
-    char *parent = NULL;
-    char **names = NULL;
-    char **events = NULL;
-    size_t n = 0;
-    size_t i = 0;
-    size_t kept = 0;
-    int rc = 0;
+    char *parent = sided(brain, ".d");
+    Halts halts;
+    int rc = -1;
 
-    if (path == NULL) {
-        return -1;
-    }
-    parent = sided(brain, ".d");
-    if (parent == NULL || mkdir_ok(parent) != 0) {
-        free(parent);
-        free(path);
-        return -1;
+    if (path != NULL && parent != NULL && mkdir_ok(parent) == 0 && read_halts(path, &halts) == 0) {
+        size_t i = 0;
+        size_t kept = 0;
+
+        for (i = 0; i < halts.n; i++) {
+            if (strcmp(halts.names[i], name) == 0) {
+                free(halts.names[i]);
+                free(halts.events[i]);
+                continue;
+            }
+            halts.names[kept] = halts.names[i];
+            halts.events[kept] = halts.events[i];
+            kept++;
+        }
+        halts.n = kept;
+        rc = replace_file(path, write_halts_doc, &halts);
+        halts_free(&halts);
     }
     free(parent);
-    if (read_halts(path, &names, &events, &n) != 0) {
-        free(path);
-        return -1;
-    }
-    for (i = 0; i < n; i++) {
-        if (strcmp(names[i], name) == 0) {
-            free(names[i]);
-            free(events[i]);
-            continue;
-        }
-        names[kept] = names[i];
-        events[kept] = events[i];
-        kept++;
-    }
-    rc = write_halts(path, names, events, kept);
-    free(names);
-    free(events);
     free(path);
     return rc;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, then the one plugin or NULL
 static void warn_halts(const char *brain, const char *only)
 {
     char *path = halt_file(brain);
-    char **names = NULL;
-    char **events = NULL;
-    size_t n = 0;
+    Halts halts;
     size_t i = 0;
 
-    if (path == NULL || read_halts(path, &names, &events, &n) != 0) {
+    if (path == NULL || read_halts(path, &halts) != 0) {
         free(path);
         return;
     }
     free(path);
-    for (i = 0; i < n; i++) {
-        if (only == NULL || strcmp(only, names[i]) == 0) {
-            (void)diag_plugin_loop_halted(names[i], events[i]);
+    for (i = 0; i < halts.n; i++) {
+        if (only == NULL || strcmp(only, halts.names[i]) == 0) {
+            (void)diag_plugin_loop_halted(halts.names[i], halts.events[i]);
         }
     }
-    free_halts(names, events, n);
+    halts_free(&halts);
 }
 
 /* ---- hooks.log ------------------------------------------------------------------------------ */
 
+/* One field of "YYYY-MM-DDTHH:MM:SS": digits, then sep when sep is not NUL. */
+static bool stamp_field(const char **cursor, char sep, int *out)
+{
+    char *end = NULL;
+    long value = 0;
+
+    errno = 0;
+    value = strtol(*cursor, &end, DECIMAL);
+    if (end == *cursor || errno != 0 || value < 0 || value > INT_MAX ||
+        (sep != '\0' && *end != sep)) {
+        return false;
+    }
+    *out = (int)value;
+    *cursor = sep != '\0' ? end + 1 : end;
+    return true;
+}
+
+/* Reads "YYYY-MM-DDTHH:MM:SS" (anything may follow) into the UTC fields of tm. */
+static bool parse_stamp(const char *text, struct tm *out)
+{
+    int field[STAMP_FIELDS] = {0, 0, 0, 0, 0, 0};
+    static const char seps[STAMP_FIELDS] = {'-', '-', 'T', ':', ':', '\0'};
+    const char *cursor = text;
+    size_t i = 0;
+
+    if (text == NULL) {
+        return false;
+    }
+    for (i = 0; i < (size_t)STAMP_FIELDS; i++) {
+        if (!stamp_field(&cursor, seps[i], &field[i])) {
+            return false;
+        }
+    }
+    memset(out, 0, sizeof(*out));
+    out->tm_year = field[0] - YEAR_BASE;
+    out->tm_mon = field[1] - 1;
+    out->tm_mday = field[2];
+    out->tm_hour = field[3];
+    out->tm_min = field[4];
+    out->tm_sec = field[STAMP_FIELDS - 1];
+    return true;
+}
+
+/* The instant of an "at" stamp, or -1. */
+static time_t stamp_time(const char *text)
+{
+    struct tm utc;
+
+    if (!parse_stamp(text, &utc)) {
+        return (time_t)-1;
+    }
+    return timegm(&utc);
+}
+
 static bool stamp_old(const char *line, time_t now)
 {
-    const char *p = strstr(line, "\"at\":\"");
-    int y = 0;
-    int mo = 0;
-    int d = 0;
-    int h = 0;
-    int mi = 0;
-    int s = 0;
-    struct tm tm;
-    time_t at = 0;
+    const char *at = strstr(line, "\"at\":\"");
+    time_t then = at != NULL ? stamp_time(at + AT_KEY_LEN) : (time_t)-1;
 
-    if (p == NULL || sscanf(p + 6, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) {
+    if (then == (time_t)-1) {
         return false;
     }
-    memset(&tm, 0, sizeof(tm));
-    tm.tm_year = y - 1900;
-    tm.tm_mon = mo - 1;
-    tm.tm_mday = d;
-    tm.tm_hour = h;
-    tm.tm_min = mi;
-    tm.tm_sec = s;
-    at = timegm(&tm);
-    if (at == (time_t)-1) {
-        return false;
+    if (now > then && (now - then) > (time_t)LOG_DAYS * DAY_SECONDS) {
+        return true;
     }
-    return now > at && (now - at) > (time_t)LOG_DAYS * DAY_SECONDS;
+    return false;
+}
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} Buf;
+
+/* Appends text (n bytes) and a newline. 0, or -1 when memory runs out. */
+static int buf_line(Buf *buf, const char *text, size_t n)
+{
+    if (buf->len + n + 1U > buf->cap) {
+        size_t next = buf->cap == 0U ? n + 1U : buf->cap * 2U;
+        char *grown = NULL;
+
+        if (next < buf->len + n + 1U) {
+            next = buf->len + n + 1U;
+        }
+        grown = (char *)realloc(buf->data, next);
+        if (grown == NULL) {
+            return -1;
+        }
+        buf->data = grown;
+        buf->cap = next;
+    }
+    memcpy(buf->data + buf->len, text, n);
+    buf->len += n;
+    buf->data[buf->len++] = '\n';
+    return 0;
+}
+
+/* What a purge keeps (the lines to write back), whether it dropped any, and the clock it used. */
+typedef struct {
+    Buf kept;
+    time_t now;
+    bool dropped;
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
+    char pad_[7];
+} Purge;
+
+/* Keeps one log line unless it is empty or older than LOG_DAYS. */
+static int keep_line(const char *text, size_t n, Purge *purge)
+{
+    char *line = (char *)malloc(n + 1U);
+    int rc = 0;
+
+    if (line == NULL) {
+        return -1;
+    }
+    memcpy(line, text, n);
+    line[n] = '\0';
+    if (line[0] != '\0' && stamp_old(line, purge->now)) {
+        purge->dropped = true;
+    } else if (line[0] != '\0') {
+        rc = buf_line(&purge->kept, line, n);
+    }
+    free(line);
+    return rc;
+}
+
+static int keep_recent(const char *bytes, size_t len, Purge *purge)
+{
+    const char *p = bytes;
+    const char *end = bytes + len;
+    int rc = 0;
+
+    while (rc == 0 && p < end) {
+        const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t n = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
+
+        rc = keep_line(p, n, purge);
+        if (newline == NULL) {
+            break;
+        }
+        p = newline + 1;
+    }
+    return rc;
 }
 
 static int purge_old(const char *path, time_t now)
@@ -676,90 +918,30 @@ static int purge_old(const char *path, time_t now)
     char *bytes = NULL;
     size_t len = 0;
     int err = 0;
-    char *out = NULL;
-    size_t used = 0;
-    size_t cap = 0;
-    const char *p = NULL;
-    bool dropped = false;
+    Purge purge = {{NULL, 0U, 0U}, now, false, {0}};
+    int rc = 0;
 
-    if (fileio_read_regular(path, (size_t)LOG_MAX_BYTES + 65536U, &bytes, &len, &err) != 0) {
+    if (fileio_read_regular(path, (size_t)LOG_SCAN_MAX, &bytes, &len, &err) != 0) {
         return 0;
     }
-    p = bytes;
-    while (p < bytes + len) {
-        const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
-        size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
-        char *line = (char *)malloc(n + 1U);
-
-        if (line == NULL) {
-            free(bytes);
-            free(out);
-            return -1;
-        }
-        memcpy(line, p, n);
-        line[n] = '\0';
-        if (line[0] != '\0' && !stamp_old(line, now)) {
-            if (used + n + 1U > cap) {
-                size_t next = cap == 0U ? n + 1U : cap * 2U;
-                char *grown = (char *)realloc(out, next);
-
-                if (grown == NULL) {
-                    free(line);
-                    free(bytes);
-                    free(out);
-                    return -1;
-                }
-                out = grown;
-                cap = next;
-            }
-            memcpy(out + used, line, n);
-            used += n;
-            out[used++] = '\n';
-        } else if (line[0] != '\0') {
-            dropped = true;
-        }
-        free(line);
-        if (nl == NULL) {
-            break;
-        }
-        p = nl + 1;
-    }
+    rc = keep_recent(bytes, len, &purge);
     free(bytes);
-    if (!dropped) {
-        free(out);
-        return 0;
-    }
-    if (used == 0U) {
+    if (rc == 0 && purge.dropped && purge.kept.len == 0U) {
         (void)unlink(path);
-        free(out);
-        return 0;
-    }
-    {
+    } else if (rc == 0 && purge.dropped) {
         /* A new 0600 file renamed over the log, so a symlink at the log's path is replaced,
            never written through (the append already opens with O_NOFOLLOW). */
-        char *tmp = fileio_sibling_name(path, "tmp", &err);
-        int fd = tmp != NULL ? open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) : -1;
-        int rc = -1;
+        Blob blob = {purge.kept.data, purge.kept.len};
 
-        if (fd >= 0) {
-            rc = write(fd, out, used) == (ssize_t)used ? 0 : -1;
-            rc = close(fd) == 0 && rc == 0 && rename(tmp, path) == 0 ? 0 : -1;
-            if (rc != 0) {
-                (void)unlink(tmp);
-            }
-        }
-        free(tmp);
-        free(out);
-        return rc;
+        rc = replace_file(path, write_blob, &blob);
     }
+    free(purge.kept.data);
+    return rc;
 }
 
 static char *log_slot(const char *path, int n)
 {
-    char rest[16];
-
-    (void)snprintf(rest, sizeof(rest), ".%d", n);
-    return sided(path, rest);
+    return fmt_alloc("%s.%d", path, n);
 }
 
 static void rotate_log(const char *path)
@@ -830,12 +1012,12 @@ int plugin_hooks_log_append(const char *brain_path, const char *line)
     if (file_size(path) >= LOG_MAX_BYTES) {
         rotate_log(path);
     }
-    fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
+    fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, MODE_FILE);
     free(path);
     if (fd < 0) {
         return -1;
     }
-    (void)fchmod(fd, 0600);
+    (void)fchmod(fd, MODE_FILE);
     n = strlen(line);
     w = write(fd, line, n);
     if (w == (ssize_t)n) {
@@ -858,7 +1040,7 @@ int plugin_log_stdin_wait(int ms)
         return 0;
     }
     rc = poll(&pfd, 1, ms);
-    if (rc < 0 || (rc > 0 && (pfd.revents & POLLIN) == 0)) {
+    if (rc < 0 || (rc > 0 && ((unsigned int)pfd.revents & (unsigned int)POLLIN) == 0U)) {
         return 0;
     }
     if (rc == 0) {
@@ -902,7 +1084,22 @@ static int register_manifest(const Store *store, const PluginManifest *man)
     return 0;
 }
 
-static int set_enabled(Store *store, const char *data, const char *name, bool on,
+/* "unknown setting <key>: plugin <name> isn't installed." with its fix, then rc. */
+static int unknown_setting(const char *key, const char *name, int rc)
+{
+    char *msg = fmt_alloc("unknown setting \"%s\": plugin %s isn't installed.", key, name);
+
+    if (msg == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    (void)diag_error_fix(DIAG_SETTING_UNKNOWN, msg,
+                         "Run 'remember settings list' to see all settings.");
+    free(msg);
+    return rc;
+}
+
+static int set_enabled(Store *store, const char *data, const char *name, bool enable,
                        SettingLayer layer)
 {
     char key[SETTING_KEY_MAX + 1];
@@ -913,9 +1110,9 @@ static int set_enabled(Store *store, const char *data, const char *name, bool on
     char err[ERR_CAP];
     SettingStatus st = SETTING_OK;
 
-    items[0] = on ? "true" : "false";
+    items[0] = tf(enable);
     (void)snprintf(key, sizeof(key), "plugin.%s.enabled", name);
-    if (on && strcmp(name, PLUGIN_HYBRID_NAME) != 0) {
+    if (enable) {
         char plugins[REMEMBER_PATH_MAX];
         int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
         PluginTrustStatus ts = PLUGIN_TRUST_UNTRUSTED;
@@ -923,7 +1120,7 @@ static int set_enabled(Store *store, const char *data, const char *name, bool on
         /* A path that does not resolve was already reported while loading the registry.
            With no folder, the plugin is not trusted. */
         if (resolved == 0) {
-            ts = plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
+            ts = plugin_trust_check_installed_in(data, plugins, name, path_env());
         }
 
         if (ts == PLUGIN_TRUST_OOM) {
@@ -948,18 +1145,10 @@ static int set_enabled(Store *store, const char *data, const char *name, bool on
     write.layer = layer;
     st = store_setting_set(store, userdb, &write, &result, err, sizeof(err));
     if (st != SETTING_OK) {
-        char *msg = fmt_alloc("unknown setting \"%s\": plugin %s isn't installed.", key, name);
-
-        if (msg == NULL) {
-            err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-            return REMEMBER_ERR;
-        }
-        (void)diag_error_fix(DIAG_SETTING_UNKNOWN, msg,
-                             "Run 'remember settings list' to see all settings.");
-        free(msg);
-        return st == SETTING_ERR_UNKNOWN ? REMEMBER_NOT_FOUND : REMEMBER_ERR;
+        return unknown_setting(key, name,
+                               st == SETTING_ERR_UNKNOWN ? REMEMBER_NOT_FOUND : REMEMBER_ERR);
     }
-    if (on && clear_reason(store_path(store), name, "crash_loop") != 0) {
+    if (enable && clear_reason(store_path(store), name, "crash_loop") != 0) {
         err_msg(DIAG_IO_ERROR, "can't update index.json.");
         return REMEMBER_ERR;
     }
@@ -986,21 +1175,6 @@ static int report_manifest(const PluginManifest *man)
         (void)diag_error_fix(DIAG_PLUGIN_MANIFEST_INVALID, man->errors[i].message,
                              man->errors[i].fix);
     }
-    return REMEMBER_ERR;
-}
-
-static int plugin_exists(const char *name)
-{
-    char *message =
-        fmt_alloc("\"%s\" is built in, so you can't add a plugin with that name.", name);
-
-    if (message == NULL) {
-        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return REMEMBER_ERR;
-    }
-    (void)diag_error_fix(DIAG_PLUGIN_EXISTS, message,
-                         "Give your plugin another name in its plugin.json.");
-    free(message);
     return REMEMBER_ERR;
 }
 
@@ -1038,7 +1212,7 @@ static int slot_take(Slot *slot, const char *dest)
     int err = 0;
 
     memset(slot, 0, sizeof(*slot));
-    slot->dest = strdup(dest);
+    slot->dest = dup_text(dest);
     if (slot->dest == NULL) {
         return -1;
     }
@@ -1118,125 +1292,125 @@ static int print_added(const char *name, const char *path, bool dev, bool update
 {
     if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
         fputs(",\"path\":", app_out()) < 0 || output_json_string(app_out(), path) != 0 ||
-        fprintf(app_out(), ",\"dev\":%s,\"updated\":%s}", dev ? "true" : "false",
-                updated ? "true" : "false") < 0) {
+        fprintf(app_out(), ",\"dev\":%s,\"updated\":%s}", tf(dev), tf(updated)) < 0) {
         return REMEMBER_ERR;
     }
     return 0;
 }
 
-static int add_plugin(Store *store, bool json, int argc, const char **argv)
-{
-    const char *dir = NULL;
-    bool dev = false;
-    int i = 0;
-    char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
-    char *json_path = NULL;
-    char *bytes = NULL;
-    PluginManifest *man = NULL;
-    char *dest = NULL;
-    Slot slot;
-    int rc = 0;
-    const char *ran = NULL;
+typedef struct {
+    const char *dir;
+    bool dev;
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
+    char pad_[7];
+} AddArgs;
 
-    memset(&slot, 0, sizeof(slot));
+static int parse_add(int argc, const char **argv, AddArgs *args)
+{
+    int i = 0;
+
+    memset(args, 0, sizeof(*args));
     for (i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--dev") == 0) {
-            dev = true;
+            args->dev = true;
         } else if (argv[i][0] == '-') {
             err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
             return REMEMBER_ERR;
-        } else if (dir != NULL) {
+        } else if (args->dir != NULL) {
             err_msg(DIAG_USAGE, "plugin add takes one directory");
             return REMEMBER_ERR;
         } else {
-            dir = argv[i];
+            args->dir = argv[i];
         }
     }
-    if (dir == NULL) {
+    if (args->dir == NULL) {
         err_msg(DIAG_USAGE, "plugin add needs a directory");
         return REMEMBER_ERR;
     }
-    if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0) {
-        return REMEMBER_ERR;
-    }
-    json_path = sided(dir, "/plugin.json");
+    return 0;
+}
+
+/* The manifest in dir, with its unknown-field warnings printed and its errors reported. */
+static int load_new_manifest(const char *dir, PluginManifest **man)
+{
+    char *json_path = sided(dir, "/plugin.json");
+    char *bytes = NULL;
+    int rc = REMEMBER_ERR;
+
     if (json_path == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
-    rc = read_manifest_file(json_path, &man, &bytes);
-    if (rc != 0) {
-        free(json_path);
-        return rc;
+    rc = read_manifest_file(json_path, man, &bytes);
+    if (rc == 0) {
+        warn_unknown(*man, json_path);
+        free(bytes);
+        if (report_manifest(*man) != 0) {
+            plugin_manifest_free(*man);
+            *man = NULL;
+            rc = REMEMBER_ERR;
+        }
     }
-    warn_unknown(man, json_path);
     free(json_path);
-    free(bytes);
-    if (report_manifest(man) != 0) {
-        plugin_manifest_free(man);
-        return REMEMBER_ERR;
-    }
-    if (strcmp(man->name, PLUGIN_HYBRID_NAME) == 0) {
-        rc = plugin_exists(man->name);
-        plugin_manifest_free(man);
-        return rc;
-    }
-    ran = man->nentries > 0U ? man->entries[0].run.argv[0] : man->name;
+    return rc;
+}
+
+/* The refusals that come before anything is copied. 0 to go on, else the exit code. */
+static int add_preflight(const AddArgs *args, const PluginManifest *man, const char *plugins)
+{
+    const char *ran = man->nentries > 0U ? man->entries[0].run.argv[0] : man->name;
+
     if (!events_processes()) {
-        rc = processes_off(ran);
-        plugin_manifest_free(man);
-        return rc;
+        return processes_off(ran);
     }
     /* A host confirm callback is enough. A terminal is required only when none is set. */
-    if (dev && host_now().confirm == NULL && !terminal_now()) {
-        rc = diag_plugin_approval(PLUGIN_TRUST_NO_CALLBACK, PLUGIN_TRUST_KIND_PLUGIN, man->name,
-                                  "remember plugin add --dev");
-        plugin_manifest_free(man);
-        return rc;
+    if (args->dev && host_now().confirm == NULL && !terminal_now()) {
+        return diag_plugin_approval(PLUGIN_TRUST_NO_CALLBACK, PLUGIN_TRUST_KIND_PLUGIN, man->name,
+                                    "remember plugin add --dev");
     }
     if (mkdir_ok(plugins) != 0) {
-        plugin_manifest_free(man);
         err_msg(DIAG_IO_ERROR, "can't create the plugins folder.");
         return REMEMBER_ERR;
     }
-    if (dev) {
-        char *real = realpath(dir, NULL);
+    return 0;
+}
 
-        if (real == NULL) {
-            plugin_manifest_free(man);
-            err_msg(DIAG_CANNOT_OPEN, "can't read the plugin folder.");
-            return REMEMBER_ERR;
-        }
-        rc = finish_install(store, data, real, man, PLUGIN_TRUST_KIND_PLUGIN, true, true,
-                            "remember plugin add --dev");
-        if (rc == 0 && json) {
-            rc = print_added(man->name, real, true, false);
-        }
-        free(real);
-        plugin_manifest_free(man);
-        return rc;
-    }
-    dest = sided(plugins, "/");
-    if (dest == NULL) {
-        plugin_manifest_free(man);
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, then the plugin folder
+static int install_dev(Store *store, bool json, const char *data, const char *dir,
+                       const PluginManifest *man)
+{
+    char *real = realpath(dir, NULL);
+    int rc = REMEMBER_ERR;
+
+    if (real == NULL) {
+        err_msg(DIAG_CANNOT_OPEN, "can't read the plugin folder.");
         return REMEMBER_ERR;
     }
-    {
-        char *full = sided(dest, man->name);
-
-        free(dest);
-        dest = full;
+    rc = finish_install(store, data, real, man, PLUGIN_TRUST_KIND_PLUGIN, true, true,
+                        "remember plugin add --dev");
+    if (rc == 0 && json) {
+        rc = print_added(man->name, real, true, false);
     }
+    free(real);
+    return rc;
+}
+
+static int install_copy(Store *store, bool json, const Paths *paths, const char *dir,
+                        const PluginManifest *man)
+{
+    int err = 0;
+    char *dest = fileio_join(paths->plugins, man->name, &err);
+    Slot slot;
+    int rc = 0;
+
+    memset(&slot, 0, sizeof(slot));
     if (dest == NULL || slot_take(&slot, dest) != 0 || copy_tree(dir, dest, 0) != 0) {
         slot_rollback(&slot);
         free(dest);
-        plugin_manifest_free(man);
         err_msg(DIAG_IO_ERROR, "can't copy the plugin folder.");
         return REMEMBER_ERR;
     }
-    rc = finish_install(store, data, dest, man, PLUGIN_TRUST_KIND_PLUGIN, false, true,
+    rc = finish_install(store, paths->data, dest, man, PLUGIN_TRUST_KIND_PLUGIN, false, true,
                         "remember plugin add");
     if (rc != 0) {
         slot_rollback(&slot);
@@ -1249,6 +1423,29 @@ static int add_plugin(Store *store, bool json, int argc, const char **argv)
         }
     }
     free(dest);
+    return rc;
+}
+
+static int add_plugin(Store *store, bool json, int argc, const char **argv)
+{
+    AddArgs args;
+    Paths paths;
+    PluginManifest *man = NULL;
+    int rc = parse_add(argc, argv, &args);
+
+    if (rc != 0 || data_paths(&paths) != 0) {
+        return REMEMBER_ERR;
+    }
+    rc = load_new_manifest(args.dir, &man);
+    if (rc != 0) {
+        return rc;
+    }
+    rc = add_preflight(&args, man, paths.plugins);
+    if (rc == 0 && args.dev) {
+        rc = install_dev(store, json, paths.data, args.dir, man);
+    } else if (rc == 0) {
+        rc = install_copy(store, json, &paths, args.dir, man);
+    }
     plugin_manifest_free(man);
     return rc;
 }
@@ -1276,36 +1473,74 @@ typedef struct {
     size_t ncaused;
     bool disabled;
     bool has_timeout;
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
     char pad_[6];
     char name[NAME_CAP];
     char timeout[NORM_MEASURE_CANON_CAP];
     char cwd[REMEMBER_PATH_MAX];
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
     char tail_[7];
 } HookSpec;
 
-static bool is_hook_flag(const char *arg)
+/* The --flags that take one value after them. */
+static const char *const k_value_flags[] = {
+    "--event", "--tag-any", "--tag-all",       "--created-by", "--updated-by",
+    "--bin",   "--origin",  "--not-caused-by", "--timeout",    "--cwd",
+};
+
+static bool is_value_flag(const char *arg)
 {
-    static const char *const flags[] = {
-        "--command", "--event",  "--tag-any",       "--tag-all", "--created-by", "--updated-by",
-        "--bin",     "--origin", "--not-caused-by", "--timeout", "--cwd",        "--disabled"};
     size_t i = 0;
 
-    for (i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
-        if (strcmp(arg, flags[i]) == 0) {
+    for (i = 0; i < sizeof(k_value_flags) / sizeof(k_value_flags[0]); i++) {
+        if (strcmp(arg, k_value_flags[i]) == 0) {
             return true;
         }
     }
     return false;
 }
 
-static int take_list(const char **dst, size_t *n, size_t max, const char *value, const char *flag)
+static bool is_hook_flag(const char *arg)
 {
-    if (*n >= max) {
-        err_fmt(DIAG_USAGE, "too many %s", flag);
+    if (is_value_flag(arg) || strcmp(arg, "--command") == 0 || strcmp(arg, "--disabled") == 0) {
+        return true;
+    }
+    return false;
+}
+
+/* One list a hook flag fills: its flag, the items, how many, and the most it holds. */
+typedef struct {
+    const char *flag;
+    const char **dst;
+    size_t *count;
+    size_t max;
+} ListSlot;
+
+static int take_list(const ListSlot *slot, const char *value)
+{
+    if (*slot->count >= slot->max) {
+        err_fmt(DIAG_USAGE, "too many %s", slot->flag);
         return -1;
     }
-    dst[(*n)++] = value;
+    slot->dst[(*slot->count)++] = value;
     return 0;
+}
+
+static void hook_slots(HookSpec *spec, ListSlot *slots)
+{
+    const ListSlot made[LIST_SLOTS] = {
+        {"--command", spec->args, &spec->nargs, PLUGIN_ARGS_MAX},
+        {"--event", spec->events, &spec->nevents, PLUGIN_EVENTS_MAX},
+        {"--tag-any", spec->tags_any, &spec->nany, PLUGIN_TAGS_MAX},
+        {"--tag-all", spec->tags_all, &spec->nall, PLUGIN_TAGS_MAX},
+        {"--created-by", spec->created, &spec->ncreated, PLUGIN_ACTORS_MAX},
+        {"--updated-by", spec->updated, &spec->nupdated, PLUGIN_ACTORS_MAX},
+        {"--bin", spec->bins, &spec->nbins, PLUGIN_BINS_MAX},
+        {"--origin", spec->origins, &spec->norigins, PLUGIN_ORIGINS_MAX},
+        {"--not-caused-by", spec->caused, &spec->ncaused, PLUGIN_CAUSE_MAX},
+    };
+
+    memcpy(slots, made, sizeof(made));
 }
 
 static bool fold_name(const char *typed, char *out, size_t cap)
@@ -1341,11 +1576,15 @@ static bool name_ok(const char *name)
 {
     char folded[NAME_CAP];
 
-    return name != NULL && strchr(name, '-') == NULL && fold_name(name, folded, sizeof(folded));
+    if (name != NULL && strchr(name, '-') == NULL && fold_name(name, folded, sizeof(folded))) {
+        return true;
+    }
+    return false;
 }
 
 static int expand_cwd(const char *cwd, char *out, size_t cap)
 {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
     const char *home = getenv("HOME");
     const char *use = cwd != NULL ? cwd : "~";
 
@@ -1372,123 +1611,63 @@ static int expand_cwd(const char *cwd, char *out, size_t cap)
     return 0;
 }
 
-static int parse_hook(int argc, const char **argv, HookSpec *spec)
+static int hook_timeout(HookSpec *spec, const char *value)
 {
-    int i = 1;
-    bool in_command = false;
+    long long ms = 0;
 
-    memset(spec, 0, sizeof(*spec));
-    if (argc < 1 || !fold_name(argv[0], spec->name, sizeof(spec->name))) {
-        err_msg(DIAG_USAGE, "invalid plugin name");
+    if (!norm_duration_canonical(value, &ms, spec->timeout, sizeof(spec->timeout)) ||
+        ms < HOOK_TIMEOUT_MIN_MS || ms > HOOK_TIMEOUT_MAX_MS) {
+        err_msg(DIAG_USAGE, "invalid --timeout (must be 1s..1h)");
         return -1;
     }
-    while (i < argc) {
-        const char *arg = argv[i];
+    spec->has_timeout = true;
+    return 0;
+}
 
-        if (in_command) {
-            if (strcmp(arg, "--") == 0) {
-                i++;
-                while (i < argc) {
-                    if (take_list(spec->args, &spec->nargs, PLUGIN_ARGS_MAX, argv[i],
-                                  "--command") != 0) {
-                        return -1;
-                    }
-                    i++;
-                }
-                break;
-            }
-            if (is_hook_flag(arg)) {
-                in_command = false;
-                continue;
-            }
-            if (take_list(spec->args, &spec->nargs, PLUGIN_ARGS_MAX, arg, "--command") != 0) {
-                return -1;
-            }
-            i++;
-            continue;
-        }
-        if (strcmp(arg, "--command") == 0) {
-            in_command = true;
-            i++;
-        } else if (strcmp(arg, "--disabled") == 0) {
-            spec->disabled = true;
-            i++;
-        } else if (strcmp(arg, "--event") == 0 || strcmp(arg, "--tag-any") == 0 ||
-                   strcmp(arg, "--tag-all") == 0 || strcmp(arg, "--created-by") == 0 ||
-                   strcmp(arg, "--updated-by") == 0 || strcmp(arg, "--bin") == 0 ||
-                   strcmp(arg, "--origin") == 0 || strcmp(arg, "--not-caused-by") == 0 ||
-                   strcmp(arg, "--timeout") == 0 || strcmp(arg, "--cwd") == 0) {
-            const char **dst = NULL;
-            size_t *count = NULL;
-            size_t max = 0;
+/* One flag and its value. Every value flag that is not --timeout or --cwd is a list flag, and
+   --not-caused-by is the last slot. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the flag, then its value
+static int hook_option(HookSpec *spec, const ListSlot *slots, const char *flag, const char *value)
+{
+    size_t i = 0;
 
-            if (i + 1 >= argc) {
-                err_fmt(DIAG_USAGE, "%s needs a value", arg);
-                return -1;
-            }
-            if (strcmp(arg, "--timeout") == 0) {
-                long long ms = 0;
-
-                if (!norm_duration_canonical(argv[i + 1], &ms, spec->timeout,
-                                             sizeof(spec->timeout)) ||
-                    ms < HOOK_TIMEOUT_MIN_MS || ms > HOOK_TIMEOUT_MAX_MS) {
-                    err_msg(DIAG_USAGE, "invalid --timeout (must be 1s..1h)");
-                    return -1;
-                }
-                spec->has_timeout = true;
-                i += 2;
-                continue;
-            }
-            if (strcmp(arg, "--cwd") == 0) {
-                if (expand_cwd(argv[i + 1], spec->cwd, sizeof(spec->cwd)) != 0) {
-                    err_msg(DIAG_USAGE, "invalid --cwd (must be absolute, or ~)");
-                    return -1;
-                }
-                i += 2;
-                continue;
-            }
-            if (strcmp(arg, "--event") == 0) {
-                dst = spec->events;
-                count = &spec->nevents;
-                max = PLUGIN_EVENTS_MAX;
-            } else if (strcmp(arg, "--tag-any") == 0) {
-                dst = spec->tags_any;
-                count = &spec->nany;
-                max = PLUGIN_TAGS_MAX;
-            } else if (strcmp(arg, "--tag-all") == 0) {
-                dst = spec->tags_all;
-                count = &spec->nall;
-                max = PLUGIN_TAGS_MAX;
-            } else if (strcmp(arg, "--created-by") == 0) {
-                dst = spec->created;
-                count = &spec->ncreated;
-                max = PLUGIN_ACTORS_MAX;
-            } else if (strcmp(arg, "--updated-by") == 0) {
-                dst = spec->updated;
-                count = &spec->nupdated;
-                max = PLUGIN_ACTORS_MAX;
-            } else if (strcmp(arg, "--bin") == 0) {
-                dst = spec->bins;
-                count = &spec->nbins;
-                max = PLUGIN_BINS_MAX;
-            } else if (strcmp(arg, "--origin") == 0) {
-                dst = spec->origins;
-                count = &spec->norigins;
-                max = PLUGIN_ORIGINS_MAX;
-            } else {
-                dst = spec->caused;
-                count = &spec->ncaused;
-                max = PLUGIN_CAUSE_MAX;
-            }
-            if (take_list(dst, count, max, argv[i + 1], arg) != 0) {
-                return -1;
-            }
-            i += 2;
-        } else {
-            err_fmt(DIAG_USAGE, "unknown option %s", arg);
+    if (strcmp(flag, "--timeout") == 0) {
+        return hook_timeout(spec, value);
+    }
+    if (strcmp(flag, "--cwd") == 0) {
+        if (expand_cwd(value, spec->cwd, sizeof(spec->cwd)) != 0) {
+            err_msg(DIAG_USAGE, "invalid --cwd (must be absolute, or ~)");
             return -1;
         }
+        return 0;
     }
+    while (i + 1U < (size_t)LIST_SLOTS && strcmp(flag, slots[i].flag) != 0) {
+        i++;
+    }
+    return take_list(&slots[i], value);
+}
+
+/* The values after --command, up to the next hook flag. After "--", every value is taken. */
+static int hook_command(const ListSlot *slot, int argc, const char **argv, int *pos)
+{
+    int i = *pos;
+    bool literal = false;
+
+    while (i < argc && (literal || !is_hook_flag(argv[i]))) {
+        if (!literal && strcmp(argv[i], "--") == 0) {
+            literal = true;
+        } else if (take_list(slot, argv[i]) != 0) {
+            return -1;
+        }
+        i++;
+    }
+    *pos = i;
+    return 0;
+}
+
+/* The checks and defaults once every flag is read. */
+static int hook_finish(HookSpec *spec)
+{
     if (spec->nargs == 0U || spec->nevents == 0U) {
         err_msg(DIAG_USAGE, "plugin hook needs --command and --event");
         return -1;
@@ -1502,6 +1681,41 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
         spec->norigins = 1U;
     }
     return 0;
+}
+
+static int parse_hook(int argc, const char **argv, HookSpec *spec)
+{
+    ListSlot slots[LIST_SLOTS];
+    int i = 1;
+    int rc = 0;
+
+    memset(spec, 0, sizeof(*spec));
+    hook_slots(spec, slots);
+    if (argc < 1 || !fold_name(argv[0], spec->name, sizeof(spec->name))) {
+        err_msg(DIAG_USAGE, "invalid plugin name");
+        return -1;
+    }
+    while (rc == 0 && i < argc) {
+        const char *arg = argv[i];
+
+        if (strcmp(arg, "--command") == 0) {
+            i++;
+            rc = hook_command(&slots[0], argc, argv, &i);
+        } else if (strcmp(arg, "--disabled") == 0) {
+            spec->disabled = true;
+            i++;
+        } else if (is_value_flag(arg) && i + 1 < argc) {
+            rc = hook_option(spec, slots, arg, argv[i + 1]);
+            i += 2;
+        } else if (is_value_flag(arg)) {
+            err_fmt(DIAG_USAGE, "%s needs a value", arg);
+            rc = -1;
+        } else {
+            err_fmt(DIAG_USAGE, "unknown option %s", arg);
+            rc = -1;
+        }
+    }
+    return rc == 0 ? hook_finish(spec) : -1;
 }
 
 static int write_string_list(FILE *fp, const char *key, const char *const *items, size_t n,
@@ -1530,125 +1744,108 @@ static int write_string_list(FILE *fp, const char *key, const char *const *items
     return fputc(']', fp) == EOF ? -1 : 0;
 }
 
+static int write_str_array(FILE *fp, const char *const *items, size_t n)
+{
+    size_t i = 0;
+
+    if (fputc('[', fp) == EOF) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if ((i > 0U && fputc(',', fp) == EOF) || output_json_string(fp, items[i]) != 0) {
+            return -1;
+        }
+    }
+    return fputc(']', fp) == EOF ? -1 : 0;
+}
+
+static int write_hook_filter(FILE *fp, const HookSpec *spec)
+{
+    bool first = true;
+    bool tag_first = true;
+
+    /* origins is never empty (hook_finish defaults it to local), so tags always follows a comma. */
+    if (write_string_list(fp, "origins", spec->origins, spec->norigins, &first) != 0) {
+        return -1;
+    }
+    if (spec->nany + spec->nall > 0U) {
+        if (fputs(",\"tags\":{", fp) < 0 ||
+            write_string_list(fp, "any", spec->tags_any, spec->nany, &tag_first) != 0 ||
+            write_string_list(fp, "all", spec->tags_all, spec->nall, &tag_first) != 0 ||
+            fputc('}', fp) == EOF) {
+            return -1;
+        }
+        first = false;
+    }
+    return write_string_list(fp, "created_by", spec->created, spec->ncreated, &first) != 0 ||
+                   write_string_list(fp, "updated_by", spec->updated, spec->nupdated, &first) !=
+                       0 ||
+                   write_string_list(fp, "bins", spec->bins, spec->nbins, &first) != 0 ||
+                   write_string_list(fp, "not_caused_by", spec->caused, spec->ncaused, &first) != 0
+               ? -1
+               : 0;
+}
+
+static int write_hook_action(FILE *fp, const HookSpec *spec)
+{
+    if (fputs("{\"name\":\"run\",\"events\":", fp) < 0 ||
+        write_str_array(fp, spec->events, spec->nevents) != 0 ||
+        fputs(",\"run\":{\"command\":", fp) < 0 ||
+        write_str_array(fp, spec->args, spec->nargs) != 0) {
+        return -1;
+    }
+    if (spec->has_timeout && fprintf(fp, ",\"timeout\":\"%s\"", spec->timeout) < 0) {
+        return -1;
+    }
+    if (fputs("},\"filter\":{", fp) < 0 || write_hook_filter(fp, spec) != 0 ||
+        fputs("},\"working_directory\":", fp) < 0 || output_json_string(fp, spec->cwd) != 0 ||
+        fputc('}', fp) == EOF) {
+        return -1;
+    }
+    return 0;
+}
+
 static char *hook_text(const HookSpec *spec)
 {
     char *text = NULL;
     size_t len = 0;
     FILE *fp = open_memstream(&text, &len);
-    bool first = true;
-    size_t i = 0;
+    int bad = 1;
 
     if (fp == NULL) {
         return NULL;
     }
-    if (fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":", fp) < 0 ||
-        output_json_string(fp, spec->name) != 0 ||
-        fputs(",\"plugin_version\":\"0.1.0\",\"protocol\":1,\"actions\":[{\"name\":\"run\","
-              "\"events\":[",
-              fp) < 0) {
-        (void)fclose(fp);
-        free(text);
-        return NULL;
-    }
-    for (i = 0; i < spec->nevents; i++) {
-        if ((i > 0U && fputc(',', fp) == EOF) || output_json_string(fp, spec->events[i]) != 0) {
-            (void)fclose(fp);
-            free(text);
-            return NULL;
-        }
-    }
-    if (fputs("],\"run\":{\"command\":[", fp) < 0) {
-        (void)fclose(fp);
-        free(text);
-        return NULL;
-    }
-    for (i = 0; i < spec->nargs; i++) {
-        if ((i > 0U && fputc(',', fp) == EOF) || output_json_string(fp, spec->args[i]) != 0) {
-            (void)fclose(fp);
-            free(text);
-            return NULL;
-        }
-    }
-    if (fputs("]", fp) < 0 ||
-        (spec->has_timeout && fprintf(fp, ",\"timeout\":\"%s\"", spec->timeout) < 0) ||
-        fputs("},\"filter\":{", fp) < 0) {
-        (void)fclose(fp);
-        free(text);
-        return NULL;
-    }
-    /* origins is never empty (parse_hook defaults it to local), so tags always follows a comma. */
-    if (write_string_list(fp, "origins", spec->origins, spec->norigins, &first) != 0 ||
-        (spec->nany + spec->nall > 0U && fputs(",\"tags\":{", fp) < 0)) {
-        (void)fclose(fp);
-        free(text);
-        return NULL;
-    }
-    if (spec->nany + spec->nall > 0U) {
-        bool tag_first = true;
-
-        if (write_string_list(fp, "any", spec->tags_any, spec->nany, &tag_first) != 0 ||
-            write_string_list(fp, "all", spec->tags_all, spec->nall, &tag_first) != 0 ||
-            fputc('}', fp) == EOF) {
-            (void)fclose(fp);
-            free(text);
-            return NULL;
-        }
-        first = false;
-    }
-    if (write_string_list(fp, "created_by", spec->created, spec->ncreated, &first) != 0 ||
-        write_string_list(fp, "updated_by", spec->updated, spec->nupdated, &first) != 0 ||
-        write_string_list(fp, "bins", spec->bins, spec->nbins, &first) != 0 ||
-        write_string_list(fp, "not_caused_by", spec->caused, spec->ncaused, &first) != 0 ||
-        fputs("},\"working_directory\":", fp) < 0 || output_json_string(fp, spec->cwd) != 0 ||
-        fputs("}]}", fp) < 0 || fclose(fp) != 0) {
+    bad = fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":", fp) < 0 ||
+          output_json_string(fp, spec->name) != 0 ||
+          fputs(",\"plugin_version\":\"0.1.0\",\"protocol\":1,\"actions\":[", fp) < 0 ||
+          write_hook_action(fp, spec) != 0 || fputs("]}", fp) < 0;
+    if (fclose(fp) != 0 || bad != 0) {
         free(text);
         return NULL;
     }
     return text;
 }
 
-static int write_bytes(const char *path, const char *text)
+/* Writes text as a new 0600 file at path (renamed into place). */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file, then its text
+static int write_text(const char *path, const char *text)
 {
-    FILE *fp = fopen(path, "w");
-    size_t n = strlen(text);
+    Blob blob = {text, strlen(text)};
 
-    if (fp == NULL) {
-        return -1;
-    }
-    if (fwrite(text, 1U, n, fp) != n || fflush(fp) != 0 || fchmod(fileno(fp), 0600) != 0) {
-        (void)fclose(fp);
-        return -1;
-    }
-    (void)fclose(fp);
-    return 0;
+    return replace_file(path, write_blob, &blob);
 }
 
-static int cmd_hook(Store *store, bool json, int argc, const char **argv)
+/* Writes the hook's plugin.json into its slot and reads it back as a checked manifest. 0, or the
+   exit code; the caller rolls the slot back. */
+static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, char **dest,
+                      PluginManifest **man)
 {
-    HookSpec spec;
-    char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
-    char *text = NULL;
-    char *dest = NULL;
+    char *text = hook_text(spec);
     char *file = NULL;
-    PluginManifest *man = NULL;
-    Slot slot;
+    char *bytes = NULL;
+    int err = 0;
     int rc = 0;
 
-    memset(&slot, 0, sizeof(slot));
-    if (parse_hook(argc, argv, &spec) != 0) {
-        return REMEMBER_ERR;
-    }
-    if (!events_processes()) {
-        return processes_off(spec.args[0]);
-    }
-    if (strcmp(spec.name, PLUGIN_HYBRID_NAME) == 0) {
-        return plugin_exists(spec.name);
-    }
-    if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0) {
-        return REMEMBER_ERR;
-    }
-    text = hook_text(&spec);
     if (text == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
@@ -1658,53 +1855,73 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
         err_msg(DIAG_IO_ERROR, "can't create the plugins folder.");
         return REMEMBER_ERR;
     }
-    dest = sided(plugins, "/");
-    if (dest != NULL) {
-        char *full = sided(dest, spec.name);
-
-        free(dest);
-        dest = full;
-    }
-    file = dest != NULL ? sided(dest, "/plugin.json") : NULL;
-    if (dest == NULL || file == NULL || slot_take(&slot, dest) != 0 || mkdir_ok(dest) != 0 ||
-        write_bytes(file, text) != 0) {
-        slot_rollback(&slot);
+    *dest = fileio_join(plugins, spec->name, &err);
+    file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
+    if (file == NULL || slot_take(slot, *dest) != 0 || mkdir_ok(*dest) != 0 ||
+        write_text(file, text) != 0) {
         free(text);
-        free(dest);
         free(file);
         err_msg(DIAG_IO_ERROR, "can't write plugin.json.");
         return REMEMBER_ERR;
     }
     free(text);
-    text = NULL;
-    rc = read_manifest_file(file, &man, &text);
+    rc = read_manifest_file(file, man, &bytes);
     free(file);
-    if (rc != 0) {
-        slot_rollback(&slot);
-        free(dest);
-        return rc;
+    if (rc == 0) {
+        free(bytes);
+        if (report_manifest(*man) != 0) {
+            plugin_manifest_free(*man);
+            *man = NULL;
+            rc = REMEMBER_ERR;
+        }
     }
-    if (report_manifest(man) != 0) {
-        plugin_manifest_free(man);
-        slot_rollback(&slot);
-        free(dest);
-        free(text);
+    return rc;
+}
+
+static int print_hooked(const char *name, const char *path)
+{
+    if (fprintf(app_out(), "{\"name\":") < 0 || output_json_string(app_out(), name) != 0 ||
+        fprintf(app_out(), ",\"path\":") < 0 || output_json_string(app_out(), path) != 0 ||
+        fputc('}', app_out()) == EOF) {
         return REMEMBER_ERR;
     }
-    free(text);
-    rc = finish_install(store, data, dest, man, PLUGIN_TRUST_KIND_HOOK, false, !spec.disabled,
-                        "remember plugin hook");
+    return 0;
+}
+
+static int cmd_hook(Store *store, bool json, int argc, const char **argv)
+{
+    HookSpec spec;
+    Paths paths;
+    char *dest = NULL;
+    PluginManifest *man = NULL;
+    Slot slot;
+    bool write_enabled = true;
+    int rc = 0;
+
+    memset(&slot, 0, sizeof(slot));
+    if (parse_hook(argc, argv, &spec) != 0) {
+        return REMEMBER_ERR;
+    }
+    if (spec.disabled) {
+        write_enabled = false;
+    }
+    if (!events_processes()) {
+        return processes_off(spec.args[0]);
+    }
+    if (data_paths(&paths) != 0) {
+        return REMEMBER_ERR;
+    }
+    rc = hook_stage(&spec, paths.plugins, &slot, &dest, &man);
+    if (rc == 0) {
+        rc = finish_install(store, paths.data, dest, man, PLUGIN_TRUST_KIND_HOOK, false,
+                            write_enabled, "remember plugin hook");
+    }
     if (rc != 0) {
         slot_rollback(&slot);
     } else {
         slot_keep(&slot);
-        if (json && (fprintf(app_out(), "{\"name\":") < 0 ||
-                     output_json_string(app_out(), spec.name) != 0 ||
-                     fprintf(app_out(), ",\"path\":") < 0 ||
-                     output_json_string(app_out(), dest) != 0 || fputc('}', app_out()) == EOF)) {
-            free(dest);
-            plugin_manifest_free(man);
-            return REMEMBER_ERR;
+        if (json) {
+            rc = print_hooked(spec.name, dest);
         }
     }
     free(dest);
@@ -1720,10 +1937,10 @@ typedef struct {
     char *folder;
     PluginManifest *man;
     bool dev;
-    bool builtin;
     bool enabled;
     bool missing;
-    char pad_[4];
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
+    char pad_[5];
 } Plug;
 
 static void plugs_free(Plug *items, size_t n)
@@ -1753,47 +1970,48 @@ static bool plug_named(const Plug *items, size_t n, const char *name)
 
 static int plug_add(Plug **items, size_t *n, Plug plug)
 {
-    Plug *grown = (Plug *)realloc(*items, (*n + 1U) * sizeof(*grown));
+    Plug *grown = (Plug *)malloc((*n + 1U) * sizeof(*grown));
 
     if (grown == NULL) {
         return -1;
     }
+    if (*n > 0U) {
+        memcpy(grown, *items, *n * sizeof(*grown));
+    }
+    free(*items);
     grown[*n] = plug;
     *items = grown;
     (*n)++;
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) qsort's signature
 static int cmp_plug(const void *a, const void *b)
 {
-    const char *left = ((const Plug *)a)->name;
-    const char *right = ((const Plug *)b)->name;
-
-    if (left == NULL || right == NULL) {
-        return -1;
-    }
-    return strcmp(left, right);
+    return strcmp(((const Plug *)a)->name, ((const Plug *)b)->name);
 }
 
 static bool enabled_key(const char *key, char *name, size_t cap)
 {
+    static const char prefix[] = "plugin.";
+    static const char suffix[] = ".enabled";
     size_t n = 0;
-    const char *body = NULL;
+    size_t body = 0;
 
-    if (key == NULL || strncmp(key, "plugin.", 7) != 0) {
+    if (key == NULL || strncmp(key, prefix, sizeof(prefix) - 1U) != 0) {
         return false;
     }
     n = strlen(key);
-    if (n < 15U || strcmp(key + (n - 8U), ".enabled") != 0) {
+    if (n < sizeof(prefix) + sizeof(suffix) - 1U ||
+        strcmp(key + (n - (sizeof(suffix) - 1U)), suffix) != 0) {
         return false;
     }
-    body = key + 7;
-    n = n - 15U;
-    if (n == 0U || n >= cap || memchr(body, '.', n) != NULL) {
+    body = n - (sizeof(prefix) - 1U) - (sizeof(suffix) - 1U);
+    if (body >= cap || memchr(key + sizeof(prefix) - 1U, '.', body) != NULL) {
         return false;
     }
-    memcpy(name, body, n);
-    name[n] = '\0';
+    memcpy(name, key + sizeof(prefix) - 1U, body);
+    name[body] = '\0';
     return true;
 }
 
@@ -1829,9 +2047,9 @@ static int add_folder_plug(Plug **items, size_t *n, const char *folder, bool dev
         return 0;
     }
     memset(&plug, 0, sizeof(plug));
-    plug.name = strdup(man->name);
-    plug.version = strdup(man->plugin_version);
-    plug.folder = strdup(folder);
+    plug.name = dup_text(man->name);
+    plug.version = dup_text(man->plugin_version);
+    plug.folder = dup_text(folder);
     plug.man = man;
     plug.dev = dev;
     if (plug.name == NULL || plug.version == NULL || plug.folder == NULL ||
@@ -1847,34 +2065,141 @@ static int add_folder_plug(Plug **items, size_t *n, const char *folder, bool dev
 
 static bool row_on(const char *value)
 {
-    return value != NULL && strcmp(value, "true") == 0;
+    if (value != NULL && strcmp(value, "true") == 0) {
+        return true;
+    }
+    return false;
 }
 
-static int note_enabled(char names[][NAME_CAP], bool *on, bool *brain, size_t *n, size_t cap,
-                        const char *key, const char *value, bool from_brain)
+/* The plugin.<name>.enabled rows of the layers, one slot per name. */
+typedef struct {
+    char names[FLAG_MAX][NAME_CAP];
+    bool on[FLAG_MAX];
+    bool from_brain[FLAG_MAX];
+    size_t n;
+} Flags;
+
+/* Notes one row. A brain row beats a user row of the same name; a 65th name is dropped. */
+static void note_row(Flags *flags, const SettingStoredRow *row, bool from_brain)
 {
     char name[NAME_CAP];
     size_t i = 0;
 
-    if (!enabled_key(key, name, sizeof(name))) {
-        return 0;
+    if (!enabled_key(row->key, name, sizeof(name))) {
+        return;
     }
-    for (i = 0; i < *n; i++) {
-        if (strcmp(names[i], name) == 0) {
-            if (from_brain || !brain[i]) {
-                on[i] = row_on(value);
-                brain[i] = from_brain || brain[i];
+    for (i = 0; i < flags->n; i++) {
+        if (strcmp(flags->names[i], name) == 0) {
+            if (from_brain || !flags->from_brain[i]) {
+                flags->on[i] = row_on(row->value);
+                if (from_brain) {
+                    flags->from_brain[i] = true;
+                }
             }
-            return 0;
+            return;
         }
     }
-    if (*n >= cap) {
+    if (flags->n < (size_t)FLAG_MAX) {
+        memcpy(flags->names[flags->n], name, NAME_CAP);
+        flags->on[flags->n] = row_on(row->value);
+        flags->from_brain[flags->n] = from_brain;
+        flags->n++;
+    }
+}
+
+/* One folder under plugins, or one dev folder, as a catalogue row. */
+static int scan_plugins_dir(Plug **items, size_t *count, const char *plugins)
+{
+    DIR *dir = opendir(plugins);
+    const struct dirent *ent = NULL;
+    int rc = 0;
+
+    if (dir == NULL) {
+        return 0;
+    }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
+    while (rc == 0 && (ent = readdir(dir)) != NULL) {
+        int err = 0;
+        char *folder = ent->d_name[0] != '.' ? fileio_join(plugins, ent->d_name, &err) : NULL;
+
+        if (folder != NULL) {
+            rc = add_folder_plug(items, count, folder, false);
+        }
+        free(folder);
+    }
+    (void)closedir(dir);
+    return rc;
+}
+
+static int scan_dev_folders(Plug **items, size_t *count)
+{
+    char data[REMEMBER_PATH_MAX];
+    char err[ERR_CAP];
+    char **devs = NULL;
+    size_t ndev = 0;
+    size_t i = 0;
+    int rc = 0;
+
+    err[0] = '\0';
+    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+        return 0;
+    }
+    ndev = plugin_trust_dev_folders(data, &devs);
+    if (ndev == (size_t)-1) {
         return -1;
     }
-    memcpy(names[*n], name, NAME_CAP);
-    on[*n] = row_on(value);
-    brain[*n] = from_brain;
-    (*n)++;
+    for (i = 0; i < ndev; i++) {
+        if (rc == 0) {
+            rc = add_folder_plug(items, count, devs[i], true);
+        }
+        free(devs[i]);
+    }
+    free((void *)devs);
+    return rc;
+}
+
+static void note_layer(Store *store, const char *userdb, SettingLayer layer, Flags *flags)
+{
+    SettingStoredRow *rows = NULL;
+    size_t nrows = 0;
+    size_t i = 0;
+    char err[ERR_CAP];
+
+    if (store_setting_list_live(store, userdb, layer, &rows, &nrows, err, sizeof(err)) !=
+        SETTING_OK) {
+        return;
+    }
+    for (i = 0; i < nrows; i++) {
+        note_row(flags, &rows[i], layer == SETTING_LAYER_BRAIN);
+    }
+    store_setting_rows_free(rows, nrows);
+}
+
+/* Sets enabled on each listed plugin, and adds a missing row for an enabled name with no folder. */
+static int apply_flags(Plug **items, size_t *count, const Flags *flags)
+{
+    size_t i = 0;
+
+    for (i = 0; i < flags->n; i++) {
+        size_t p = 0;
+        Plug missing;
+
+        while (p < *count && strcmp((*items)[p].name, flags->names[i]) != 0) {
+            p++;
+        }
+        if (p < *count) {
+            (*items)[p].enabled = flags->on[i];
+        } else if (flags->on[i]) {
+            memset(&missing, 0, sizeof(missing));
+            missing.name = dup_text(flags->names[i]);
+            missing.enabled = true;
+            missing.missing = true;
+            if (missing.name == NULL || plug_add(items, count, missing) != 0) {
+                free(missing.name);
+                return -1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -1882,126 +2207,27 @@ static int collect(Store *store, const char *plugins, Plug **out, size_t *n)
 {
     Plug *items = NULL;
     size_t count = 0;
-    DIR *dir = NULL;
-    const struct dirent *ent = NULL;
-    char data[REMEMBER_PATH_MAX];
-    char **devs = NULL;
-    size_t ndev = 0;
-    size_t i = 0;
-    char names[64][NAME_CAP];
-    bool on[64];
-    bool from_brain[64];
-    size_t nflags = 0;
-    SettingStoredRow *rows = NULL;
-    size_t nrows = 0;
+    Flags flags;
     char userdb[REMEMBER_PATH_MAX];
     char err[ERR_CAP];
-    Plug hybrid;
 
     *out = NULL;
     *n = 0U;
-    memset(&hybrid, 0, sizeof(hybrid));
-    memset(on, 0, sizeof(on));
-    memset(from_brain, 0, sizeof(from_brain));
-    hybrid.name = strdup(PLUGIN_HYBRID_NAME);
-    hybrid.version = strdup("1.0.0");
-    hybrid.builtin = true;
-    if (hybrid.name == NULL || hybrid.version == NULL || plug_add(&items, &count, hybrid) != 0) {
-        free(hybrid.name);
-        free(hybrid.version);
-        plugs_free(items, count);
-        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return REMEMBER_ERR;
-    }
-    dir = opendir(plugins);
-    if (dir != NULL) {
-        while ((ent = readdir(dir)) != NULL) {
-            char *folder = NULL;
-
-            if (ent->d_name[0] == '.') {
-                continue;
-            }
-            folder = sided(plugins, "/");
-            if (folder != NULL) {
-                char *full = sided(folder, ent->d_name);
-
-                free(folder);
-                folder = full;
-            }
-            if (folder != NULL && add_folder_plug(&items, &count, folder, false) != 0) {
-                free(folder);
-                (void)closedir(dir);
-                plugs_free(items, count);
-                err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-                return REMEMBER_ERR;
-            }
-            free(folder);
-        }
-        (void)closedir(dir);
-    }
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) == 0) {
-        ndev = plugin_trust_dev_folders(data, &devs);
-    }
-    if (ndev == (size_t)-1) {
-        plugs_free(items, count);
-        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return REMEMBER_ERR;
-    }
-    for (i = 0; i < ndev; i++) {
-        if (add_folder_plug(&items, &count, devs[i], true) != 0) {
-            plugs_free(items, count);
-            err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-            return REMEMBER_ERR;
-        }
-        free(devs[i]);
-    }
-    free(devs);
+    memset(&flags, 0, sizeof(flags));
     err[0] = '\0';
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) == 0 &&
-        store_setting_list_live(store, userdb, SETTING_LAYER_USER, &rows, &nrows, err,
-                                sizeof(err)) == SETTING_OK) {
-        for (i = 0; i < nrows; i++) {
-            (void)note_enabled(names, on, from_brain, &nflags, 64, rows[i].key, rows[i].value,
-                               false);
-        }
-        store_setting_rows_free(rows, nrows);
-        rows = NULL;
-        nrows = 0U;
+    if (scan_plugins_dir(&items, &count, plugins) != 0 || scan_dev_folders(&items, &count) != 0) {
+        plugs_free(items, count);
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) == 0 &&
-        store_setting_list_live(store, userdb, SETTING_LAYER_BRAIN, &rows, &nrows, err,
-                                sizeof(err)) == SETTING_OK) {
-        for (i = 0; i < nrows; i++) {
-            (void)note_enabled(names, on, from_brain, &nflags, 64, rows[i].key, rows[i].value,
-                               true);
-        }
-        store_setting_rows_free(rows, nrows);
+    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) == 0) {
+        note_layer(store, userdb, SETTING_LAYER_USER, &flags);
+        note_layer(store, userdb, SETTING_LAYER_BRAIN, &flags);
     }
-    for (i = 0; i < nflags; i++) {
-        size_t p = 0;
-        bool found = false;
-
-        for (p = 0; p < count; p++) {
-            if (strcmp(items[p].name, names[i]) == 0) {
-                items[p].enabled = on[i];
-                found = true;
-                break;
-            }
-        }
-        if (!found && on[i]) {
-            Plug missing;
-
-            memset(&missing, 0, sizeof(missing));
-            missing.name = strdup(names[i]);
-            missing.enabled = true;
-            missing.missing = true;
-            if (missing.name == NULL || plug_add(&items, &count, missing) != 0) {
-                free(missing.name);
-                plugs_free(items, count);
-                err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-                return REMEMBER_ERR;
-            }
-        }
+    if (apply_flags(&items, &count, &flags) != 0) {
+        plugs_free(items, count);
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
     }
     if (count > 1U) {
         qsort(items, count, sizeof(*items), cmp_plug);
@@ -2024,11 +2250,28 @@ static const char *index_plain(const Plug *plug)
 
 static void format_timeout(long long ms, char *buf, size_t cap)
 {
-    if (ms % 1000 == 0) {
-        (void)snprintf(buf, cap, "%llds", ms / 1000);
+    if (ms % MS_PER_SEC == 0) {
+        (void)snprintf(buf, cap, "%llds", ms / MS_PER_SEC);
     } else {
         (void)snprintf(buf, cap, "%lldms", ms);
     }
+}
+
+static int write_action(FILE *fp, const PluginEntry *entry)
+{
+    if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, entry->name) != 0) {
+        return -1;
+    }
+    if (!entry->is_filter) {
+        char timeout[DURATION_CAP];
+
+        format_timeout(entry->run.timeout_ms, timeout, sizeof(timeout));
+        if (fprintf(fp, ",\"timeout\":\"%s\",\"timeout_ms\":%lld", timeout, entry->run.timeout_ms) <
+            0) {
+            return -1;
+        }
+    }
+    return fputc('}', fp) == EOF ? -1 : 0;
 }
 
 static int write_actions(FILE *fp, const PluginManifest *man)
@@ -2038,28 +2281,8 @@ static int write_actions(FILE *fp, const PluginManifest *man)
     if (fputs(",\"actions\":[", fp) < 0) {
         return -1;
     }
-    if (man == NULL) {
-        return fputc(']', fp) == EOF ? -1 : 0;
-    }
-    for (i = 0; i < man->nentries; i++) {
-        const PluginEntry *entry = &man->entries[i];
-
-        if (i > 0U && fputc(',', fp) == EOF) {
-            return -1;
-        }
-        if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, entry->name) != 0) {
-            return -1;
-        }
-        if (!entry->is_filter) {
-            char timeout[32];
-
-            format_timeout(entry->run.timeout_ms, timeout, sizeof(timeout));
-            if (fprintf(fp, ",\"timeout\":\"%s\",\"timeout_ms\":%lld", timeout,
-                        entry->run.timeout_ms) < 0) {
-                return -1;
-            }
-        }
-        if (fputc('}', fp) == EOF) {
+    for (i = 0; man != NULL && i < man->nentries; i++) {
+        if ((i > 0U && fputc(',', fp) == EOF) || write_action(fp, &man->entries[i]) != 0) {
             return -1;
         }
     }
@@ -2070,15 +2293,12 @@ static int write_plug_json(FILE *fp, const Plug *plug)
 {
     if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, plug->name) != 0 ||
         fprintf(fp, ",\"enabled\":%s,\"dev\":%s,\"state\":\"%s\",\"index\":\"%s\"",
-                plug->enabled ? "true" : "false", plug->dev ? "true" : "false",
-                plug->missing ? "missing" : "installed", index_word(plug)) < 0) {
+                tf(plug->enabled), tf(plug->dev), pick(plug->missing, "missing", "installed"),
+                index_word(plug)) < 0) {
         return -1;
     }
     if (plug->version != NULL &&
         (fputs(",\"plugin_version\":", fp) < 0 || output_json_string(fp, plug->version) != 0)) {
-        return -1;
-    }
-    if (plug->builtin && fputs(",\"builtin\":true", fp) < 0) {
         return -1;
     }
     if (write_actions(fp, plug->man) != 0 || fputc('}', fp) == EOF) {
@@ -2099,51 +2319,54 @@ static void warn_listed(const Plug *items, size_t n, const char *brain)
     }
 }
 
+static int write_list_json(const Plug *items, size_t n)
+{
+    size_t i = 0;
+
+    if (fputs("{\"plugins\":[", app_out()) < 0) {
+        return REMEMBER_ERR;
+    }
+    for (i = 0; i < n; i++) {
+        if ((i > 0U && fputc(',', app_out()) == EOF) ||
+            write_plug_json(app_out(), &items[i]) != 0) {
+            return REMEMBER_ERR;
+        }
+    }
+    return fputs("]}", app_out()) < 0 ? REMEMBER_ERR : 0;
+}
+
+static int write_list_plain(const Plug *items, size_t n)
+{
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        const Plug *plug = &items[i];
+
+        if (fprintf(app_out(), "%s  %s  %s  %s%s%s\n", plug->name,
+                    plug->version != NULL ? plug->version : "-",
+                    pick(plug->enabled, "enabled", "disabled"), index_plain(plug),
+                    pick(plug->dev, "  dev", ""), pick(plug->missing, "  missing", "")) < 0) {
+            return REMEMBER_ERR;
+        }
+    }
+    return 0;
+}
+
 static int list_plugins(Store *store, bool json)
 {
-    char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
+    Paths paths;
     Plug *items = NULL;
     size_t n = 0;
-    size_t i = 0;
     int rc = 0;
 
-    if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0 ||
-        collect(store, plugins, &items, &n) != 0) {
+    if (data_paths(&paths) != 0 || collect(store, paths.plugins, &items, &n) != 0) {
         return REMEMBER_ERR;
     }
     warn_listed(items, n, store_path(store));
     if (json) {
-        if (fputs("{\"plugins\":[", app_out()) < 0) {
-            plugs_free(items, n);
-            return REMEMBER_ERR;
-        }
-        for (i = 0; i < n; i++) {
-            if (i > 0U && fputc(',', app_out()) == EOF) {
-                plugs_free(items, n);
-                return REMEMBER_ERR;
-            }
-            if (write_plug_json(app_out(), &items[i]) != 0) {
-                plugs_free(items, n);
-                return REMEMBER_ERR;
-            }
-        }
-        if (fputs("]}", app_out()) < 0) {
-            plugs_free(items, n);
-            return REMEMBER_ERR;
-        }
+        rc = write_list_json(items, n);
     } else {
-        for (i = 0; i < n; i++) {
-            const Plug *plug = &items[i];
-
-            if (fprintf(app_out(), "%s  %s  %s  %s%s%s\n", plug->name,
-                        plug->version != NULL ? plug->version : "-",
-                        plug->enabled ? "enabled" : "disabled", index_plain(plug),
-                        plug->dev ? "  dev" : "", plug->missing ? "  missing" : "") < 0) {
-                plugs_free(items, n);
-                return REMEMBER_ERR;
-            }
-        }
+        rc = write_list_plain(items, n);
     }
     plugs_free(items, n);
     return rc;
@@ -2171,62 +2394,44 @@ static int require_name(int argc, const char **argv, const char **name)
     return 0;
 }
 
-static int write_status(FILE *fp, const Plug *plug, const char *brain)
+/* The disabled_reason string of the plugin's index.json (kept in reason), when it has one. */
+static bool read_reason(const char *brain, const Plug *plug, char *reason, size_t cap)
 {
-    char reason[32];
-    char *index_path = NULL;
+    char *path = plug->missing || brain == NULL ? NULL : index_file(brain, plug->name);
     char *bytes = NULL;
     size_t len = 0;
     int err = 0;
     JsonValue *root = NULL;
-    const char *disabled = NULL;
-    const char *state = index_word(plug);
+    bool found = false;
 
-    reason[0] = '\0';
-    if (!plug->builtin && !plug->missing && brain != NULL && plug->name != NULL) {
-        char *dir = sided(brain, ".d/plugins/");
+    if (path != NULL &&
+        fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) == 0) {
+        const JsonValue *value = NULL;
 
-        index_path = dir != NULL ? sided(dir, plug->name) : NULL;
-        free(dir);
-        if (index_path != NULL) {
-            char *file = sided(index_path, "/index.json");
-
-            free(index_path);
-            index_path = file;
+        if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
+            value = obj_get(root, "disabled_reason");
         }
-    }
-    if (index_path != NULL &&
-        fileio_read_regular(index_path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) == 0 &&
-        jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
-        for (size_t i = 0; i < root->u.object.n; i++) {
-            const JsonValue *value = root->u.object.members[i].value;
-
-            if (strcmp(root->u.object.members[i].key, "disabled_reason") == 0 &&
-                value->type == JSON_STRING && value->u.string.len < sizeof(reason)) {
-                memcpy(reason, value->u.string.bytes, value->u.string.len + 1U);
-                disabled = reason;
-                state = "disabled";
-            }
+        if (value != NULL && value->type == JSON_STRING && value->u.string.len < cap) {
+            memcpy(reason, value->u.string.bytes, value->u.string.len + 1U);
+            found = true;
         }
+        jsonread_free(root);
+        free(bytes);
     }
-    jsonread_free(root);
-    free(bytes);
-    free(index_path);
-    if (disabled == NULL && !plug->enabled) {
-        disabled = "user";
-    }
+    free(path);
+    return found;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the disabled reason, then the index state
+static int write_status_head(FILE *fp, const Plug *plug, const char *disabled, const char *state)
+{
     if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, plug->name) != 0 ||
         fputs(",\"plugin_version\":", fp) < 0 ||
         output_json_string(fp, plug->version != NULL ? plug->version : "") != 0 ||
-        fprintf(fp, ",\"protocol\":1,\"enabled\":%s,\"disabled_reason\":",
-                plug->enabled ? "true" : "false") < 0) {
+        fprintf(fp, ",\"protocol\":1,\"enabled\":%s,\"disabled_reason\":", tf(plug->enabled)) < 0) {
         return -1;
     }
-    if (disabled == NULL) {
-        if (fputs("null", fp) < 0) {
-            return -1;
-        }
-    } else if (output_json_string(fp, disabled) != 0) {
+    if (disabled == NULL ? fputs("null", fp) < 0 : output_json_string(fp, disabled) != 0) {
         return -1;
     }
     if (fprintf(fp,
@@ -2234,111 +2439,142 @@ static int write_status(FILE *fp, const Plug *plug, const char *brain)
                 "\"cold_start_ms\":null,\"strikes\":0,\"crashes_10m\":0},\"index\":{\"state\":\"%"
                 "s\",\"coverage\":null,\"index_version\":null,\"backfill\":{\"pending\":false,"
                 "\"mode\":null,\"seq\":null,\"total\":null}},\"entries\":[",
-                plug->dev ? "true" : "false", state) < 0) {
+                tf(plug->dev), state) < 0) {
         return -1;
     }
-    if (plug->man != NULL) {
-        for (size_t i = 0; i < plug->man->nentries; i++) {
-            const PluginEntry *entry = &plug->man->entries[i];
-            char budget[32];
+    return 0;
+}
 
-            if (i > 0U && fputc(',', fp) == EOF) {
-                return -1;
-            }
-            format_timeout(entry->is_filter ? entry->budget_ms : 0, budget, sizeof(budget));
-            if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, entry->name) != 0 ||
-                fprintf(fp, ",\"point\":\"%s\",\"budget\":",
-                        entry->is_filter ? entry->point : "action") < 0) {
-                return -1;
-            }
-            if (entry->is_filter) {
-                if (output_json_string(fp, budget) != 0) {
-                    return -1;
-                }
-            } else if (fputs("null", fp) < 0) {
-                return -1;
-            }
-            if (fputs(",\"last_status\":null,\"last_duration_ms\":null}", fp) < 0) {
-                return -1;
-            }
+static int write_status_entry(FILE *fp, const PluginEntry *entry)
+{
+    char budget[DURATION_CAP];
+
+    format_timeout(entry->budget_ms, budget, sizeof(budget));
+    if (fputs("{\"name\":", fp) < 0 || output_json_string(fp, entry->name) != 0 ||
+        fprintf(fp, ",\"point\":\"%s\",\"budget\":",
+                pick(entry->is_filter, entry->point, "action")) < 0) {
+        return -1;
+    }
+    if (entry->is_filter && output_json_string(fp, budget) != 0) {
+        return -1;
+    }
+    if (!entry->is_filter && fputs("null", fp) < 0) {
+        return -1;
+    }
+    return fputs(",\"last_status\":null,\"last_duration_ms\":null}", fp) < 0 ? -1 : 0;
+}
+
+static int write_status(FILE *fp, const Plug *plug, const char *brain)
+{
+    char reason[REASON_CAP];
+    const char *disabled = NULL;
+    const char *state = index_word(plug);
+    size_t i = 0;
+
+    if (read_reason(brain, plug, reason, sizeof(reason))) {
+        disabled = reason;
+        state = "disabled";
+    } else if (!plug->enabled) {
+        disabled = "user";
+    }
+    if (write_status_head(fp, plug, disabled, state) != 0) {
+        return -1;
+    }
+    for (i = 0; plug->man != NULL && i < plug->man->nentries; i++) {
+        if ((i > 0U && fputc(',', fp) == EOF) ||
+            write_status_entry(fp, &plug->man->entries[i]) != 0) {
+            return -1;
         }
     }
     return fputs("],\"last_problems\":[]}", fp) < 0 ? -1 : 0;
 }
 
-static int cmd_status(Store *store, bool json, int argc, const char **argv)
-{
-    const char *name = NULL;
-    const char *ack = NULL;
-    int i = 0;
-    char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
-    Plug *items = NULL;
-    size_t n = 0;
-    size_t p = 0;
-    int rc = 0;
+typedef struct {
+    const char *name;
+    const char *ack;
+} StatusArgs;
 
+static int parse_status(int argc, const char **argv, StatusArgs *args)
+{
+    int i = 0;
+
+    memset(args, 0, sizeof(*args));
     for (i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--ack") == 0) {
             if (i + 1 >= argc) {
                 err_msg(DIAG_USAGE, "--ack needs a name");
                 return REMEMBER_ERR;
             }
-            ack = argv[++i];
+            args->ack = argv[++i];
         } else if (argv[i][0] == '-') {
             err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
             return REMEMBER_ERR;
-        } else if (name != NULL) {
+        } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "plugin status takes one name");
             return REMEMBER_ERR;
         } else {
-            name = argv[i];
+            args->name = argv[i];
         }
     }
-    if (ack != NULL && ack_halt(store_path(store), ack) != 0) {
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the one name, then the brain path
+static int write_status_json(const Plug *items, size_t n, const char *name, const char *brain)
+{
+    bool any = false;
+    size_t p = 0;
+
+    if (fputs("{\"plugins\":[", app_out()) < 0) {
+        return REMEMBER_ERR;
+    }
+    for (p = 0; p < n; p++) {
+        if (name != NULL && strcmp(items[p].name, name) != 0) {
+            continue;
+        }
+        if (any && fputc(',', app_out()) == EOF) {
+            return REMEMBER_ERR;
+        }
+        any = true;
+        if (write_status(app_out(), &items[p], brain) != 0) {
+            return REMEMBER_ERR;
+        }
+    }
+    return fputs("]}", app_out()) < 0 ? REMEMBER_ERR : 0;
+}
+
+static int cmd_status(Store *store, bool json, int argc, const char **argv)
+{
+    StatusArgs args;
+    Paths paths;
+    Plug *items = NULL;
+    size_t n = 0;
+    size_t p = 0;
+    int rc = parse_status(argc, argv, &args);
+
+    if (rc != 0) {
+        return rc;
+    }
+    if (args.ack != NULL && ack_halt(store_path(store), args.ack) != 0) {
         err_msg(DIAG_IO_ERROR, "can't update the halt record.");
         return REMEMBER_ERR;
     }
-    if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0 ||
-        collect(store, plugins, &items, &n) != 0) {
+    if (data_paths(&paths) != 0 || collect(store, paths.plugins, &items, &n) != 0) {
         return REMEMBER_ERR;
     }
-    if (name != NULL && find_plug(items, n, name) == NULL) {
+    if (args.name != NULL && find_plug(items, n, args.name) == NULL) {
         plugs_free(items, n);
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
+        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", args.name);
         return REMEMBER_NOT_FOUND;
     }
-    warn_halts(store_path(store), name);
+    warn_halts(store_path(store), args.name);
     for (p = 0; p < n; p++) {
-        if (items[p].missing && (name == NULL || strcmp(name, items[p].name) == 0)) {
+        if (items[p].missing && (args.name == NULL || strcmp(args.name, items[p].name) == 0)) {
             (void)diag_plugin_missing(items[p].name);
         }
     }
     if (json) {
-        bool any = false;
-
-        if (fputs("{\"plugins\":[", app_out()) < 0) {
-            plugs_free(items, n);
-            return REMEMBER_ERR;
-        }
-        for (p = 0; p < n; p++) {
-            if (name != NULL && strcmp(items[p].name, name) != 0) {
-                continue;
-            }
-            if (any && fputc(',', app_out()) == EOF) {
-                plugs_free(items, n);
-                return REMEMBER_ERR;
-            }
-            any = true;
-            if (write_status(app_out(), &items[p], store_path(store)) != 0) {
-                plugs_free(items, n);
-                return REMEMBER_ERR;
-            }
-        }
-        if (fputs("]}", app_out()) < 0) {
-            plugs_free(items, n);
-            return REMEMBER_ERR;
-        }
+        rc = write_status_json(items, n, args.name, store_path(store));
     }
     plugs_free(items, n);
     return rc;
@@ -2347,18 +2583,17 @@ static int cmd_status(Store *store, bool json, int argc, const char **argv)
 static int cmd_show(Store *store, bool json, int argc, const char **argv)
 {
     const char *name = NULL;
-    char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
+    Paths paths;
     Plug *items = NULL;
     size_t n = 0;
     const Plug *plug = NULL;
     PluginTrustStatus trusted = PLUGIN_TRUST_UNTRUSTED;
+    int rc = 0;
 
     if (require_name(argc, argv, &name) != 0) {
         return REMEMBER_ERR;
     }
-    if (data_paths(data, sizeof(data), plugins, sizeof(plugins)) != 0 ||
-        collect(store, plugins, &items, &n) != 0) {
+    if (data_paths(&paths) != 0 || collect(store, paths.plugins, &items, &n) != 0) {
         return REMEMBER_ERR;
     }
     plug = find_plug(items, n, name);
@@ -2367,79 +2602,85 @@ static int cmd_show(Store *store, bool json, int argc, const char **argv)
         err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
         return REMEMBER_NOT_FOUND;
     }
-    trusted = strcmp(name, PLUGIN_HYBRID_NAME) == 0
-                  ? PLUGIN_TRUST_OK
-                  : plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
+    trusted = plugin_trust_check_installed_in(paths.data, paths.plugins, name, path_env());
     if (json) {
-        if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), plug->name) != 0 ||
-            fprintf(app_out(), ",\"enabled\":%s,\"dev\":%s,\"trusted\":%s,\"index\":\"%s\"}",
-                    plug->enabled ? "true" : "false", plug->dev ? "true" : "false",
-                    trusted == PLUGIN_TRUST_OK ? "true" : "false", index_word(plug)) < 0) {
-            plugs_free(items, n);
-            return REMEMBER_ERR;
-        }
+        /* --json writes into run_json's buffer, which reports a buffer that failed. */
+        (void)fputs("{\"name\":", app_out());
+        (void)output_json_string(app_out(), plug->name);
+        (void)fprintf(app_out(), ",\"enabled\":%s,\"dev\":%s,\"trusted\":%s,\"index\":\"%s\"}",
+                      tf(plug->enabled), tf(plug->dev), tf(trusted == PLUGIN_TRUST_OK),
+                      index_word(plug));
     } else if (fprintf(app_out(), "%s  %s  %s  %s\n", plug->name,
                        plug->version != NULL ? plug->version : "-",
-                       trusted == PLUGIN_TRUST_OK ? "trusted" : "untrusted",
+                       pick(trusted == PLUGIN_TRUST_OK, "trusted", "untrusted"),
                        index_plain(plug)) < 0) {
-        plugs_free(items, n);
-        return REMEMBER_ERR;
+        rc = REMEMBER_ERR;
     }
     plugs_free(items, n);
-    return 0;
+    return rc;
 }
 
+/* The manifest of the dev plugin called name (its folder in *folder when not NULL), or NULL. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, then the plugin name
+static PluginManifest *dev_manifest(const char *data, const char *name, char **folder)
+{
+    char **devs = NULL;
+    size_t ndev = plugin_trust_dev_folders(data, &devs);
+    PluginManifest *found = NULL;
+    size_t i = 0;
+
+    if (folder != NULL) {
+        *folder = NULL;
+    }
+    if (ndev == (size_t)-1) {
+        return NULL;
+    }
+    for (i = 0; i < ndev; i++) {
+        char *file = sided(devs[i], "/plugin.json");
+        PluginManifest *one = file != NULL ? quiet_manifest(file) : NULL;
+
+        free(file);
+        if (found == NULL && one != NULL && strcmp(one->name, name) == 0) {
+            found = one;
+            if (folder != NULL) {
+                *folder = dup_text(devs[i]);
+            }
+        } else {
+            plugin_manifest_free(one);
+        }
+        free(devs[i]);
+    }
+    free((void *)devs);
+    return found;
+}
+
+/* The manifest of the plugin called name: its installed folder, else a dev folder. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the plugins dir, the name
+static PluginManifest *named_manifest(const char *data, const char *plugins, const char *name)
+{
+    int err = 0;
+    char *folder = fileio_join(plugins, name, &err);
+    char *file = folder != NULL ? fileio_join(folder, "plugin.json", &err) : NULL;
+    PluginManifest *man = file != NULL ? quiet_manifest(file) : NULL;
+
+    free(folder);
+    free(file);
+    return man != NULL ? man : dev_manifest(data, name, NULL);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, then the plugin name
 static int ensure_plugin(const Store *store, const char *data, const char *name)
 {
     char plugins[REMEMBER_PATH_MAX];
-    char *folder = NULL;
     PluginManifest *man = NULL;
 
-    if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
-        return 0;
-    }
     if (!name_ok(name)) {
         return 1;
     }
     if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
         return -1;
     }
-    folder = sided(plugins, "/");
-    if (folder != NULL) {
-        char *full = sided(folder, name);
-
-        free(folder);
-        folder = full;
-    }
-    if (folder != NULL) {
-        char *file = sided(folder, "/plugin.json");
-
-        man = file != NULL ? quiet_manifest(file) : NULL;
-        free(file);
-    }
-    free(folder);
-    if (man == NULL) {
-        char **devs = NULL;
-        size_t ndev = plugin_trust_dev_folders(data, &devs);
-        size_t i = 0;
-
-        if (ndev == (size_t)-1) {
-            return -1;
-        }
-        for (i = 0; i < ndev && man == NULL; i++) {
-            char *file = sided(devs[i], "/plugin.json");
-            PluginManifest *one = file != NULL ? quiet_manifest(file) : NULL;
-
-            free(file);
-            if (one != NULL && strcmp(one->name, name) == 0) {
-                man = one;
-            } else {
-                plugin_manifest_free(one);
-            }
-            free(devs[i]);
-        }
-        free(devs);
-    }
+    man = named_manifest(data, plugins, name);
     if (man == NULL) {
         return 1;
     }
@@ -2451,16 +2692,18 @@ static int ensure_plugin(const Store *store, const char *data, const char *name)
     return 0;
 }
 
-static int cmd_switch(Store *store, bool json, int argc, const char **argv, bool on)
-{
-    const char *name = NULL;
-    SettingLayer layer = SETTING_LAYER_USER;
-    char data[REMEMBER_PATH_MAX];
-    char err[ERR_CAP];
-    int i = 0;
-    int have = 0;
+typedef struct {
+    const char *name;
+    SettingLayer layer;
+    char pad_[4];
+} SwitchArgs;
 
-    err[0] = '\0';
+static int parse_switch(int argc, const char **argv, SwitchArgs *args)
+{
+    int i = 0;
+
+    memset(args, 0, sizeof(*args));
+    args->layer = SETTING_LAYER_USER;
     for (i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--scope") == 0) {
             if (i + 1 >= argc ||
@@ -2468,61 +2711,83 @@ static int cmd_switch(Store *store, bool json, int argc, const char **argv, bool
                 err_msg(DIAG_USAGE, "invalid --scope (must be brain or user)");
                 return REMEMBER_ERR;
             }
-            layer = strcmp(argv[++i], "brain") == 0 ? SETTING_LAYER_BRAIN : SETTING_LAYER_USER;
+            args->layer =
+                strcmp(argv[++i], "brain") == 0 ? SETTING_LAYER_BRAIN : SETTING_LAYER_USER;
         } else if (argv[i][0] == '-') {
             err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
             return REMEMBER_ERR;
-        } else if (name != NULL) {
+        } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "the command takes one name");
             return REMEMBER_ERR;
         } else {
-            name = argv[i];
+            args->name = argv[i];
         }
     }
-    if (name == NULL) {
+    if (args->name == NULL) {
         err_msg(DIAG_USAGE, "the command needs a plugin name");
         return REMEMBER_ERR;
     }
+    return 0;
+}
+
+static int cmd_switch(Store *store, bool json, int argc, const char **argv, bool enable)
+{
+    SwitchArgs args;
+    char data[REMEMBER_PATH_MAX];
+    char err[ERR_CAP];
+    int have = parse_switch(argc, argv, &args);
+
+    if (have != 0) {
+        return have;
+    }
+    err[0] = '\0';
     if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return REMEMBER_ERR;
     }
-    have = ensure_plugin(store, data, name);
+    have = ensure_plugin(store, data, args.name);
     if (have < 0) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
     if (have > 0) {
         char key[SETTING_KEY_MAX + 1];
-        char *msg = NULL;
 
-        (void)snprintf(key, sizeof(key), "plugin.%s.enabled", name);
-        msg = fmt_alloc("unknown setting \"%s\": plugin %s isn't installed.", key, name);
-        if (msg == NULL) {
-            err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-            return REMEMBER_ERR;
-        }
-        (void)diag_error_fix(DIAG_SETTING_UNKNOWN, msg,
-                             "Run 'remember settings list' to see all settings.");
-        free(msg);
-        return REMEMBER_NOT_FOUND;
+        (void)snprintf(key, sizeof(key), "plugin.%s.enabled", args.name);
+        return unknown_setting(key, args.name, REMEMBER_NOT_FOUND);
     }
-    if (set_enabled(store, data, name, on, layer) != 0) {
+    if (set_enabled(store, data, args.name, enable, args.layer) != 0) {
         return REMEMBER_ERR;
     }
-    if (json &&
-        fprintf(app_out(), "{\"name\":\"%s\",\"enabled\":%s,\"scope\":\"%s\"}", name,
-                on ? "true" : "false", layer == SETTING_LAYER_BRAIN ? "brain" : "user") < 0) {
+    if (json && fprintf(app_out(), "{\"name\":\"%s\",\"enabled\":%s,\"scope\":\"%s\"}", args.name,
+                        tf(enable), pick(args.layer == SETTING_LAYER_BRAIN, "brain", "user")) < 0) {
         return REMEMBER_ERR;
     }
     return 0;
 }
 
+/* The folder the typed name stands for: a copied install, else a dev folder (*dev is set). */
+static char *trust_folder(const Paths *paths, const char *name, bool *dev)
+{
+    int err = 0;
+    char *folder = fileio_join(paths->plugins, name, &err);
+    PluginManifest *man = NULL;
+
+    if (folder != NULL && fileio_is_dir(folder)) {
+        return folder;
+    }
+    free(folder);
+    folder = NULL;
+    *dev = true;
+    man = dev_manifest(paths->data, name, &folder);
+    plugin_manifest_free(man);
+    return folder;
+}
+
 static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
 {
     const char *name = NULL;
-    char data[REMEMBER_PATH_MAX];
-    char err[ERR_CAP];
+    Paths paths;
     char *folder = NULL;
     bool dev = false;
     int rc = 0;
@@ -2530,77 +2795,38 @@ static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
     if (require_name(argc, argv, &name) != 0) {
         return REMEMBER_ERR;
     }
-    if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
-        if (json && fputs("{\"name\":\"hybrid\",\"trusted\":true}", app_out()) < 0) {
-            return REMEMBER_ERR;
-        }
-        return 0;
-    }
     if (!name_ok(name)) {
         err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
         return REMEMBER_NOT_FOUND;
     }
-    err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
-        err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
+    if (data_paths(&paths) != 0) {
         return REMEMBER_ERR;
     }
-    {
-        char plugins[REMEMBER_PATH_MAX];
-
-        if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
-            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
-            return REMEMBER_ERR;
-        }
-        folder = sided(plugins, "/");
-    }
-    if (folder != NULL) {
-        char *full = sided(folder, name);
-
-        free(folder);
-        folder = full;
-    }
-    if (folder == NULL || !fileio_is_dir(folder)) {
-        char **devs = NULL;
-        size_t ndev = plugin_trust_dev_folders(data, &devs);
-        size_t i = 0;
-
-        free(folder);
-        folder = NULL;
-        dev = true;
-        for (i = 0; i < ndev; i++) {
-            char *file = sided(devs[i], "/plugin.json");
-            PluginManifest *man = file != NULL ? quiet_manifest(file) : NULL;
-
-            free(file);
-            if (folder == NULL && man != NULL && strcmp(man->name, name) == 0) {
-                folder = strdup(devs[i]);
-            }
-            plugin_manifest_free(man);
-            free(devs[i]);
-        }
-        free(devs);
-    }
+    folder = trust_folder(&paths, name, &dev);
     if (folder == NULL) {
         err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
         return REMEMBER_NOT_FOUND;
     }
-    rc =
-        allow_installed(data, folder, name, PLUGIN_TRUST_KIND_PLUGIN, dev, "remember plugin trust");
-    if (rc == 0) {
-        (void)clear_reason(store_path(store), name, NULL);
-        if (json &&
-            (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
-             fputs(",\"trusted\":true}", app_out()) < 0)) {
-            free(folder);
-            return REMEMBER_ERR;
-        }
-    }
+    rc = allow_installed(paths.data, folder, name, PLUGIN_TRUST_KIND_PLUGIN, dev,
+                         "remember plugin trust");
     free(folder);
-    return rc;
+    if (rc != 0) {
+        return rc;
+    }
+    /* P34-15: the trust record is written, but the halt reason it clears must be too. */
+    if (clear_reason(store_path(store), name, NULL) != 0) {
+        err_msg(DIAG_IO_ERROR, "can't update index.json.");
+        return REMEMBER_ERR;
+    }
+    if (json && (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
+                 fputs(",\"trusted\":true}", app_out()) < 0)) {
+        return REMEMBER_ERR;
+    }
+    return 0;
 }
 
-static size_t data_dirs(const char *name, const char *skip_note)
+/* How many brains have <brain>.d/plugins/<name>; with remove, those folders are deleted too. */
+static size_t brain_dirs(const char *name, bool remove)
 {
     char data[REMEMBER_PATH_MAX];
     char err[ERR_CAP];
@@ -2608,59 +2834,26 @@ static size_t data_dirs(const char *name, const char *skip_note)
     BrainList list;
     size_t i = 0;
     size_t count = 0;
-
-    (void)skip_note;
-    memset(&list, 0, sizeof(list));
-    err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
-        return 0U;
-    }
-    file = sided(data, "/brains.json");
-    if (file != NULL) {
-        (void)brain_list_read(file, &list);
-        free(file);
-    }
-    for (i = 0; i < list.count; i++) {
-        char *dir = sided(list.rows[i].path, ".d/plugins/");
-        char *full = dir != NULL ? sided(dir, name) : NULL;
-
-        free(dir);
-        if (full != NULL && fileio_is_dir(full)) {
-            count++;
-        }
-        free(full);
-    }
-    brain_list_free(&list);
-    return count;
-}
-
-static size_t delete_data_dirs(const char *name)
-{
-    char data[REMEMBER_PATH_MAX];
-    char err[ERR_CAP];
-    char *file = NULL;
-    BrainList list;
-    size_t i = 0;
-    size_t count = 0;
+    int sys_err = 0;
 
     memset(&list, 0, sizeof(list));
     err[0] = '\0';
     if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
         return 0U;
     }
-    file = sided(data, "/brains.json");
+    file = fileio_join(data, "brains.json", &sys_err);
     if (file == NULL) {
         return 0U;
     }
     (void)brain_list_read(file, &list);
     free(file);
     for (i = 0; i < list.count; i++) {
-        char *dir = sided(list.rows[i].path, ".d/plugins/");
-        char *full = dir != NULL ? sided(dir, name) : NULL;
+        char *full = plugin_data_dir(list.rows[i].path, name);
 
-        free(dir);
         if (full != NULL && fileio_is_dir(full)) {
-            fileio_remove_tree(full);
+            if (remove) {
+                fileio_remove_tree(full);
+            }
             count++;
         }
         free(full);
@@ -2671,12 +2864,11 @@ static size_t delete_data_dirs(const char *name)
 
 static int print_removed(bool json, const char *name, size_t count, bool deleted)
 {
-    char line[512];
+    char line[REMOVED_CAP];
 
     if (json) {
         if (fputs("{\"name\":", app_out()) < 0 || output_json_string(app_out(), name) != 0 ||
-            fprintf(app_out(), ",\"brains\":%zu,\"deleted\":%s}", count,
-                    deleted ? "true" : "false") < 0) {
+            fprintf(app_out(), ",\"brains\":%zu,\"deleted\":%s}", count, tf(deleted)) < 0) {
             return REMEMBER_ERR;
         }
         return 0;
@@ -2716,395 +2908,400 @@ static int remove_nothing(bool json, const char *name)
     if (diag_plugin_not_installed(name) != 0) {
         return REMEMBER_ERR;
     }
-    return json ? print_removed(true, name, 0U, false) : 0;
-}
-
-static int cmd_remove(Store *store, bool json, int argc, const char **argv)
-{
-    const char *name = NULL;
-    bool wipe = false;
-    int i = 0;
-    char data[REMEMBER_PATH_MAX];
-    char err[ERR_CAP];
-    char *folder = NULL;
-    size_t count = 0;
-    PluginTrustStatus st = PLUGIN_TRUST_OK;
-    bool found = false;
-
-    (void)store;
-    for (i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--delete-data") == 0) {
-            wipe = true;
-        } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
-            return REMEMBER_ERR;
-        } else if (name != NULL) {
-            err_msg(DIAG_USAGE, "plugin remove takes one name");
-            return REMEMBER_ERR;
-        } else {
-            name = argv[i];
-        }
-    }
-    if (name == NULL) {
-        err_msg(DIAG_USAGE, "plugin remove needs a name");
-        return REMEMBER_ERR;
-    }
-    if (strcmp(name, PLUGIN_HYBRID_NAME) == 0) {
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
-        return REMEMBER_NOT_FOUND;
-    }
-    if (!name_ok(name)) {
-        return remove_nothing(json, name);
-    }
-    err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
-        err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
-        return REMEMBER_ERR;
-    }
-    {
-        char plugins[REMEMBER_PATH_MAX];
-
-        if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
-            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
-            return REMEMBER_ERR;
-        }
-        folder = sided(plugins, "/");
-        if (folder != NULL) {
-            char *full = sided(folder, name);
-
-            free(folder);
-            folder = full;
-        }
-        found = folder != NULL && fileio_is_dir(folder);
-        if (!found) {
-            /* No copied folder. A trust record (including a dev install) still counts as
-               installed. No record is the warning, and the command exits 0. */
-            PluginTrustStatus have =
-                plugin_trust_check_installed_in(data, plugins, name, getenv("PATH"));
-
-            if (have == PLUGIN_TRUST_OOM) {
-                free(folder);
-                err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-                return REMEMBER_ERR;
-            }
-            if (have == PLUGIN_TRUST_UNTRUSTED) {
-                free(folder);
-                return remove_nothing(json, name);
-            }
-        }
-    }
-    st = plugin_trust_forget(data, name);
-    if (st != PLUGIN_TRUST_OK) {
-        free(folder);
-        return trust_failed(st, PLUGIN_TRUST_KIND_PLUGIN, name, "remember plugin remove");
-    }
-    if (found) {
-        fileio_remove_tree(folder);
-    }
-    free(folder);
-    count = wipe ? delete_data_dirs(name) : data_dirs(name, NULL);
-    return print_removed(json, name, count, wipe);
-}
-
-/* ---- log ------------------------------------------------------------------------------------- */
-
-static const JsonValue *obj_get(const JsonValue *obj, const char *key)
-{
-    size_t i = 0;
-
-    if (obj == NULL || obj->type != JSON_OBJECT) {
-        return NULL;
-    }
-    for (i = 0; i < obj->u.object.n; i++) {
-        if (strcmp(obj->u.object.members[i].key, key) == 0) {
-            return obj->u.object.members[i].value;
-        }
-    }
-    return NULL;
-}
-
-static const char *obj_str(const JsonValue *obj, const char *key)
-{
-    const JsonValue *value = obj_get(obj, key);
-
-    if (value == NULL || value->type != JSON_STRING) {
-        return NULL;
-    }
-    return value->u.string.bytes;
-}
-
-static time_t obj_time(const JsonValue *obj)
-{
-    const char *at = obj_str(obj, "at");
-    int y = 0;
-    int mo = 0;
-    int d = 0;
-    int h = 0;
-    int mi = 0;
-    int s = 0;
-    struct tm tm;
-
-    if (at == NULL || sscanf(at, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) {
-        return (time_t)-1;
-    }
-    memset(&tm, 0, sizeof(tm));
-    tm.tm_year = y - 1900;
-    tm.tm_mon = mo - 1;
-    tm.tm_mday = d;
-    tm.tm_hour = h;
-    tm.tm_min = mi;
-    tm.tm_sec = s;
-    return timegm(&tm);
-}
-
-static void human_at(const char *stamp, char *buf, size_t cap)
-{
-    time_t instant = 0;
-    time_t now = time(NULL);
-    struct tm utc;
-    struct tm local;
-    struct tm nowtm;
-    SettingWhen when;
-    int y = 0;
-    int mo = 0;
-    int d = 0;
-    int h = 0;
-    int mi = 0;
-    int s = 0;
-
-    (void)snprintf(buf, cap, "%s", stamp != NULL ? stamp : "");
-    if (stamp == NULL || sscanf(stamp, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) != 6) {
-        return;
-    }
-    memset(&utc, 0, sizeof(utc));
-    utc.tm_year = y - 1900;
-    utc.tm_mon = mo - 1;
-    utc.tm_mday = d;
-    utc.tm_hour = h;
-    utc.tm_min = mi;
-    utc.tm_sec = s;
-    instant = timegm(&utc);
-    memset(&when, 0, sizeof(when));
-    when.year = y;
-    when.month = mo;
-    when.day = d;
-    when.hour = h;
-    when.minute = mi;
-    when.utc_suffix = true;
-    if (localtime_r(&now, &nowtm) != NULL) {
-        when.year_now = nowtm.tm_year + 1900;
-    }
-    if (instant != (time_t)-1 && localtime_r(&instant, &local) != NULL) {
-        when.year = local.tm_year + 1900;
-        when.month = local.tm_mon + 1;
-        when.day = local.tm_mday;
-        when.hour = local.tm_hour;
-        when.minute = local.tm_min;
-        when.utc_suffix = false;
-    }
-    {
-        char formatted[64];
-
-        if (setting_format_when(when, formatted, sizeof(formatted))) {
-            (void)snprintf(buf, cap, "%s", formatted);
-        }
-    }
-}
-
-static int emit_run(bool json, bool follow, const JsonValue *obj)
-{
-    const char *event = obj_str(obj, "event");
-    const char *at = obj_str(obj, "at");
-    const char *plugin = obj_str(obj, "plugin");
-    const char *action = obj_str(obj, "action");
-
-    if (json && follow) {
-        if (fputs(
-                "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.run\",\"data\":",
-                app_out()) < 0) {
-            return -1;
-        }
-        if (event != NULL && strcmp(event, "skipped_source") == 0) {
-            const JsonValue *count = obj_get(obj, "count");
-            const char *text =
-                count != NULL && count->type == JSON_NUMBER ? count->u.number.bytes : "0";
-
-            if (fputs("{\"version\":1,\"at\":", app_out()) < 0 ||
-                output_json_string(app_out(), at != NULL ? at : "") != 0 ||
-                fputs(",\"event\":\"skipped_source\",\"event_type\":", app_out()) < 0 ||
-                output_json_string(app_out(), obj_str(obj, "event_type") != NULL
-                                                  ? obj_str(obj, "event_type")
-                                                  : "") != 0 ||
-                fputs(",\"command\":", app_out()) < 0 ||
-                output_json_string(app_out(), obj_str(obj, "command") != NULL
-                                                  ? obj_str(obj, "command")
-                                                  : "") != 0 ||
-                fputs(",\"origin\":", app_out()) < 0 ||
-                output_json_string(
-                    app_out(), obj_str(obj, "origin") != NULL ? obj_str(obj, "origin") : "") != 0 ||
-                fputs(",\"plugin\":", app_out()) < 0 ||
-                output_json_string(app_out(), plugin != NULL ? plugin : "") != 0 ||
-                fputs(",\"action\":", app_out()) < 0 ||
-                output_json_string(app_out(), action != NULL ? action : "") != 0 ||
-                fprintf(app_out(), ",\"count\":%s}}\n", text) < 0) {
-                return -1;
-            }
-            return 0;
-        }
-        if (fputs("{\"version\":1,\"at\":", app_out()) < 0 ||
-            output_json_string(app_out(), at != NULL ? at : "") != 0 ||
-            fputs(",\"event\":", app_out()) < 0 ||
-            output_json_string(app_out(), event != NULL ? event : "") != 0 ||
-            fputs(",\"plugin\":", app_out()) < 0 ||
-            output_json_string(app_out(), plugin != NULL ? plugin : "") != 0 ||
-            fputs(",\"action\":", app_out()) < 0 ||
-            output_json_string(app_out(), action != NULL ? action : "") != 0 ||
-            fputs("}}\n", app_out()) < 0) {
-            return -1;
-        }
-        return 0;
-    }
-    if (!json) {
-        char when[64];
-        char line[LINE_CAP];
-
-        human_at(at, when, sizeof(when));
-        if (event != NULL && strcmp(event, "skipped_source") == 0) {
-            const JsonValue *count = obj_get(obj, "count");
-            long long n = 0;
-
-            if (count != NULL && count->type == JSON_NUMBER) {
-                n = atoll(count->u.number.bytes);
-            }
-            (void)snprintf(line, sizeof(line),
-                           "%s  skipped \"%s\" for %lld %s %s from 'remember %s', because its "
-                           "origins don't include %s.",
-                           when, action != NULL ? action : "", n,
-                           obj_str(obj, "event_type") != NULL ? obj_str(obj, "event_type") : "",
-                           n == 1 ? "event" : "events",
-                           obj_str(obj, "command") != NULL ? obj_str(obj, "command") : "",
-                           obj_str(obj, "origin") != NULL ? obj_str(obj, "origin") : "");
-        } else {
-            (void)snprintf(line, sizeof(line), "%s  %s %s/%s", when, event != NULL ? event : "",
-                           plugin != NULL ? plugin : "", action != NULL ? action : "");
-        }
-        if (output_text_human(app_out(), line, false) != 0 || fputc('\n', app_out()) == EOF) {
-            return -1;
-        }
+    if (json) {
+        return print_removed(true, name, 0U, false);
     }
     return 0;
 }
 
-static int scan_file(const char *path, const char *plugin, time_t cutoff, bool use_cutoff,
-                     bool json, bool follow, size_t *seen, size_t *shown)
+typedef struct {
+    const char *name;
+    bool wipe;
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
+    char pad_[7];
+} RemoveArgs;
+
+static int parse_remove(int argc, const char **argv, RemoveArgs *args)
+{
+    int i = 0;
+
+    memset(args, 0, sizeof(*args));
+    for (i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--delete-data") == 0) {
+            args->wipe = true;
+        } else if (argv[i][0] == '-') {
+            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            return REMEMBER_ERR;
+        } else if (args->name != NULL) {
+            err_msg(DIAG_USAGE, "plugin remove takes one name");
+            return REMEMBER_ERR;
+        } else {
+            args->name = argv[i];
+        }
+    }
+    if (args->name == NULL) {
+        err_msg(DIAG_USAGE, "plugin remove needs a name");
+        return REMEMBER_ERR;
+    }
+    return 0;
+}
+
+/* Whether the name is installed. 0: installed (a copied folder in *folder, or a trust record
+   only, as a dev install has). 1: neither. -1: out of memory (a message was printed). */
+static int installed_how(const Paths *paths, const char *name, char **folder)
+{
+    int err = 0;
+    PluginTrustStatus have = PLUGIN_TRUST_OK;
+
+    *folder = fileio_join(paths->plugins, name, &err);
+    if (*folder != NULL && fileio_is_dir(*folder)) {
+        return 0;
+    }
+    free(*folder);
+    *folder = NULL;
+    /* No copied folder. A trust record (including a dev install) still counts as installed. */
+    have = plugin_trust_check_installed_in(paths->data, paths->plugins, name, path_env());
+    if (have == PLUGIN_TRUST_OOM) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return -1;
+    }
+    return have == PLUGIN_TRUST_UNTRUSTED ? 1 : 0;
+}
+
+static int cmd_remove(Store *store, bool json, int argc, const char **argv)
+{
+    RemoveArgs args;
+    Paths paths;
+    char *folder = NULL;
+    PluginTrustStatus st = PLUGIN_TRUST_OK;
+    int how = parse_remove(argc, argv, &args);
+
+    (void)store;
+    if (how != 0) {
+        return how;
+    }
+    if (!name_ok(args.name)) {
+        return remove_nothing(json, args.name);
+    }
+    if (data_paths(&paths) != 0) {
+        return REMEMBER_ERR;
+    }
+    how = installed_how(&paths, args.name, &folder);
+    if (how < 0) {
+        return REMEMBER_ERR;
+    }
+    if (how > 0) {
+        return remove_nothing(json, args.name);
+    }
+    st = plugin_trust_forget(paths.data, args.name);
+    if (st != PLUGIN_TRUST_OK) {
+        free(folder);
+        return trust_failed(st, PLUGIN_TRUST_KIND_PLUGIN, args.name, "remember plugin remove");
+    }
+    if (folder != NULL) {
+        fileio_remove_tree(folder);
+    }
+    free(folder);
+    return print_removed(json, args.name, brain_dirs(args.name, args.wipe), args.wipe);
+}
+
+/* ---- log ------------------------------------------------------------------------------------- */
+
+static time_t obj_time(const JsonValue *obj)
+{
+    return stamp_time(obj_str(obj, "at"));
+}
+
+/* The local calendar fields of instant, when it has them (utc_suffix is then off). */
+static void local_when(time_t instant, SettingWhen *when)
+{
+    struct tm local;
+
+    if (instant != (time_t)-1 && localtime_r(&instant, &local) != NULL) {
+        when->year = local.tm_year + YEAR_BASE;
+        when->month = local.tm_mon + 1;
+        when->day = local.tm_mday;
+        when->hour = local.tm_hour;
+        when->minute = local.tm_min;
+        when->utc_suffix = false;
+    }
+}
+
+static void human_at(const char *stamp, char *buf, size_t cap)
+{
+    time_t now = time(NULL);
+    struct tm utc;
+    struct tm copy;
+    struct tm nowtm;
+    SettingWhen when;
+    char formatted[WHEN_CAP];
+
+    (void)snprintf(buf, cap, "%s", stamp != NULL ? stamp : "");
+    if (!parse_stamp(stamp, &utc)) {
+        return;
+    }
+    copy = utc;
+    memset(&when, 0, sizeof(when));
+    when.year = utc.tm_year + YEAR_BASE;
+    when.month = utc.tm_mon + 1;
+    when.day = utc.tm_mday;
+    when.hour = utc.tm_hour;
+    when.minute = utc.tm_min;
+    when.utc_suffix = true;
+    if (localtime_r(&now, &nowtm) != NULL) {
+        when.year_now = nowtm.tm_year + YEAR_BASE;
+    }
+    local_when(timegm(&copy), &when);
+    if (setting_format_when(when, formatted, sizeof(formatted))) {
+        (void)snprintf(buf, cap, "%s", formatted);
+    }
+}
+
+/* What `plugin log` reads and how it prints. */
+typedef struct {
+    const char *plugin;
+    time_t cutoff;
+    bool use_cutoff;
+    bool json;
+    bool follow;
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
+    char pad_[5];
+} LogOpts;
+
+/* How many records one log source has been read to (seen) and has printed (shown). */
+typedef struct {
+    size_t seen;
+    size_t shown;
+} LogCount;
+
+static const char *str_or(const JsonValue *obj, const char *key)
+{
+    const char *value = obj_str(obj, key);
+
+    return value != NULL ? value : "";
+}
+
+static bool is_skipped(const JsonValue *obj)
+{
+    const char *event = obj_str(obj, "event");
+
+    if (event != NULL && strcmp(event, "skipped_source") == 0) {
+        return true;
+    }
+    return false;
+}
+
+/* The count of a skipped_source record, as the number text the log holds. */
+static const char *count_text(const JsonValue *obj)
+{
+    const JsonValue *count = obj_get(obj, "count");
+
+    return count != NULL && count->type == JSON_NUMBER ? count->u.number.bytes : "0";
+}
+
+/* The data of one plugin.run record: the one shape --follow and the plain list use. */
+static int write_run_data(FILE *fp, const JsonValue *obj)
+{
+    const char *const keys[] = {"event_type", "command", "origin", "plugin", "action"};
+    size_t i = 0;
+
+    if (fputs("{\"version\":1,\"at\":", fp) < 0 || output_json_string(fp, str_or(obj, "at")) != 0) {
+        return -1;
+    }
+    if (!is_skipped(obj)) {
+        return fputs(",\"event\":", fp) < 0 || output_json_string(fp, str_or(obj, "event")) != 0 ||
+                       fputs(",\"plugin\":", fp) < 0 ||
+                       output_json_string(fp, str_or(obj, "plugin")) != 0 ||
+                       fputs(",\"action\":", fp) < 0 ||
+                       output_json_string(fp, str_or(obj, "action")) != 0 || fputc('}', fp) == EOF
+                   ? -1
+                   : 0;
+    }
+    if (fputs(",\"event\":\"skipped_source\"", fp) < 0) {
+        return -1;
+    }
+    for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (fprintf(fp, ",\"%s\":", keys[i]) < 0 ||
+            output_json_string(fp, str_or(obj, keys[i])) != 0) {
+            return -1;
+        }
+    }
+    return fprintf(fp, ",\"count\":%s}", count_text(obj)) < 0 ? -1 : 0;
+}
+
+/* One plain line: "<when>  skipped ..." for a skipped_source record, else the run. */
+static int emit_text(const JsonValue *obj)
+{
+    char when[WHEN_CAP];
+    char line[LINE_CAP];
+    long long n = strtoll(count_text(obj), NULL, DECIMAL);
+
+    human_at(obj_str(obj, "at"), when, sizeof(when));
+    if (is_skipped(obj)) {
+        (void)snprintf(line, sizeof(line),
+                       "%s  skipped \"%s\" for %lld %s %s from 'remember %s', because its "
+                       "origins don't include %s.",
+                       when, str_or(obj, "action"), n, str_or(obj, "event_type"),
+                       n == 1 ? "event" : "events", str_or(obj, "command"), str_or(obj, "origin"));
+    } else {
+        (void)snprintf(line, sizeof(line), "%s  %s %s/%s", when, str_or(obj, "event"),
+                       str_or(obj, "plugin"), str_or(obj, "action"));
+    }
+    if (output_text_human(app_out(), line, false) != 0 || fputc('\n', app_out()) == EOF) {
+        return -1;
+    }
+    return 0;
+}
+
+/* Prints one record. index is how many were printed before it. */
+static int emit_run(const LogOpts *opts, const JsonValue *obj, size_t index)
+{
+    if (!opts->json) {
+        return emit_text(obj);
+    }
+    if (!opts->follow) {
+        return (index > 0U && fputc(',', app_out()) == EOF) || write_run_data(app_out(), obj) != 0
+                   ? -1
+                   : 0;
+    }
+    return fputs("{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.run\",\"data\":",
+                 app_out()) < 0 ||
+                   write_run_data(app_out(), obj) != 0 || fputs("}\n", app_out()) < 0
+               ? -1
+               : 0;
+}
+
+/* True when the record is this plugin's and (with --since) not older than the cutoff. */
+static bool wanted(const LogOpts *opts, const JsonValue *obj)
+{
+    const char *who = obj_str(obj, "plugin");
+    time_t at = obj_time(obj);
+
+    if (who != NULL && strcmp(who, opts->plugin) == 0 &&
+        (!opts->use_cutoff || (at != (time_t)-1 && at >= opts->cutoff))) {
+        return true;
+    }
+    return false;
+}
+
+static int scan_line(const char *text, size_t n, const LogOpts *opts, LogCount *count)
+{
+    JsonValue *obj = NULL;
+    int rc = 0;
+
+    if (n > 0U && jsonread_parse(text, n, &obj) == JSONREAD_OK && obj->type == JSON_OBJECT &&
+        wanted(opts, obj)) {
+        if (count->seen >= count->shown) {
+            rc = emit_run(opts, obj, count->shown);
+            count->shown++;
+        }
+        count->seen++;
+    }
+    jsonread_free(obj);
+    return rc;
+}
+
+static int scan_file(const char *path, const LogOpts *opts, LogCount *count)
 {
     char *bytes = NULL;
     size_t len = 0;
     int err = 0;
     const char *p = NULL;
+    const char *end = NULL;
+    int rc = 0;
 
-    if (fileio_read_regular(path, (size_t)LOG_MAX_BYTES + 65536U, &bytes, &len, &err) != 0) {
+    if (fileio_read_regular(path, (size_t)LOG_SCAN_MAX, &bytes, &len, &err) != 0) {
         return 0;
     }
     p = bytes;
-    while (p < bytes + len) {
-        const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
-        size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
-        JsonValue *obj = NULL;
+    end = bytes + len;
+    while (rc == 0 && p < end) {
+        const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t n = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
 
-        if (n > 0U && jsonread_parse(p, n, &obj) == JSONREAD_OK && obj->type == JSON_OBJECT) {
-            const char *who = obj_str(obj, "plugin");
-            time_t at = obj_time(obj);
-            if (who != NULL && strcmp(who, plugin) == 0 &&
-                (!use_cutoff || (at != (time_t)-1 && at >= cutoff))) {
-                if (*seen >= *shown) {
-                    if (!json || follow) {
-                        if (emit_run(json, follow, obj) != 0) {
-                            jsonread_free(obj);
-                            free(bytes);
-                            return -1;
-                        }
-                    }
-                    if (json && !follow) {
-                        if (*shown > 0U && fputc(',', app_out()) == EOF) {
-                            jsonread_free(obj);
-                            free(bytes);
-                            return -1;
-                        }
-                        if (fputc('{', app_out()) == EOF) {
-                            jsonread_free(obj);
-                            free(bytes);
-                            return -1;
-                        }
-                        /* Re-print the data fields without the envelope emit_run would add.
-                           Use the skipped_source order when that is the event. */
-                        {
-                            bool skipped = obj_str(obj, "event") != NULL &&
-                                           strcmp(obj_str(obj, "event"), "skipped_source") == 0;
-
-                            if (skipped) {
-                                const JsonValue *count = obj_get(obj, "count");
-                                const char *text = count != NULL && count->type == JSON_NUMBER
-                                                       ? count->u.number.bytes
-                                                       : "0";
-
-                                if (fputs("\"version\":1,\"at\":", app_out()) < 0 ||
-                                    output_json_string(app_out(), obj_str(obj, "at") != NULL
-                                                                      ? obj_str(obj, "at")
-                                                                      : "") != 0 ||
-                                    fputs(",\"event\":\"skipped_source\",\"event_type\":",
-                                          app_out()) < 0 ||
-                                    output_json_string(app_out(), obj_str(obj, "event_type") != NULL
-                                                                      ? obj_str(obj, "event_type")
-                                                                      : "") != 0 ||
-                                    fputs(",\"command\":", app_out()) < 0 ||
-                                    output_json_string(app_out(), obj_str(obj, "command") != NULL
-                                                                      ? obj_str(obj, "command")
-                                                                      : "") != 0 ||
-                                    fputs(",\"origin\":", app_out()) < 0 ||
-                                    output_json_string(app_out(), obj_str(obj, "origin") != NULL
-                                                                      ? obj_str(obj, "origin")
-                                                                      : "") != 0 ||
-                                    fputs(",\"plugin\":", app_out()) < 0 ||
-                                    output_json_string(app_out(), who) != 0 ||
-                                    fputs(",\"action\":", app_out()) < 0 ||
-                                    output_json_string(app_out(), obj_str(obj, "action") != NULL
-                                                                      ? obj_str(obj, "action")
-                                                                      : "") != 0 ||
-                                    fprintf(app_out(), ",\"count\":%s}", text) < 0) {
-                                    jsonread_free(obj);
-                                    free(bytes);
-                                    return -1;
-                                }
-                            } else if (fputs("\"version\":1,\"plugin\":", app_out()) < 0 ||
-                                       output_json_string(app_out(), who) != 0 ||
-                                       fputc('}', app_out()) == EOF) {
-                                jsonread_free(obj);
-                                free(bytes);
-                                return -1;
-                            }
-                        }
-                    }
-                    (*shown)++;
-                }
-                (*seen)++;
-            }
-        }
-        jsonread_free(obj);
-        if (nl == NULL) {
+        rc = scan_line(p, n, opts, count);
+        if (newline == NULL) {
             break;
         }
-        p = nl + 1;
+        p = newline + 1;
     }
     free(bytes);
-    return 0;
+    return rc;
 }
 
-static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool use_cutoff,
-                     bool json, bool follow, size_t *seen, size_t *shown)
+/* One stderr.log line as a plugin.stderr record. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugin name, then the line
+static int emit_stderr(const char *plugin, const char *text, size_t n)
 {
-    /* seen and shown hold two counts: [0] the run records, [1] the stderr.log lines. One
-       shared count lost a run written after a stderr line and printed that line again. */
+    char *line = (char *)malloc(n + 1U);
+    char now[STAMP_CAP];
+    int rc = -1;
+
+    if (line == NULL) {
+        return -1;
+    }
+    memcpy(line, text, n);
+    line[n] = '\0';
+    now[0] = '\0';
+    (void)stamp_now(now, sizeof(now));
+    if (fputs("{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.stderr\","
+              "\"data\":{\"plugin\":",
+              app_out()) >= 0 &&
+        output_json_string(app_out(), plugin) == 0 && fputs(",\"line\":", app_out()) >= 0 &&
+        output_json_string(app_out(), line) == 0 && fputs(",\"at\":", app_out()) >= 0 &&
+        output_json_string(app_out(), now) == 0 && fputs("}}\n", app_out()) >= 0) {
+        rc = 0;
+    }
+    free(line);
+    return rc;
+}
+
+static int scan_stderr(const char *brain, const LogOpts *opts, LogCount *count)
+{
+    char *folder = NULL;
+    char *errlog = NULL;
+    char *bytes = NULL;
+    size_t len = 0;
+    int err = 0;
+    const char *p = NULL;
+    int rc = 0;
+
+    if (name_ok(opts->plugin)) {
+        folder = plugin_data_dir(brain, opts->plugin);
+    }
+    if (folder != NULL) {
+        errlog = sided(folder, "/stderr.log");
+    }
+    free(folder);
+    if (errlog != NULL &&
+        fileio_read_regular(errlog, (size_t)LOG_MAX_BYTES, &bytes, &len, &err) == 0) {
+        const char *end = bytes + len;
+
+        p = bytes;
+        while (rc == 0 && p < end) {
+            const char *newline = (const char *)memchr(p, '\n', (size_t)(end - p));
+            size_t n = newline != NULL ? (size_t)(newline - p) : (size_t)(end - p);
+
+            if (count->seen >= count->shown) {
+                rc = opts->json && opts->follow ? emit_stderr(opts->plugin, p, n) : 0;
+                count->shown++;
+            }
+            count->seen++;
+            if (newline == NULL) {
+                break;
+            }
+            p = newline + 1;
+        }
+        free(bytes);
+    }
+    free(errlog);
+    return rc;
+}
+
+/* counts[0] holds the run records, counts[1] the stderr.log lines. One shared count lost a run
+   written after a stderr line and printed that line again. */
+static int scan_logs(const char *brain, const LogOpts *opts, LogCount *counts)
+{
     char *live = sided(brain, ".d/hooks.log");
     int slot = 0;
     int rc = 0;
@@ -3116,134 +3313,78 @@ static int scan_logs(const char *brain, const char *plugin, time_t cutoff, bool 
         char *turned = log_slot(live, slot);
 
         if (turned != NULL) {
-            rc = scan_file(turned, plugin, cutoff, use_cutoff, json, follow, seen, shown);
+            rc = scan_file(turned, opts, &counts[0]);
             free(turned);
         }
     }
     if (rc == 0) {
-        rc = scan_file(live, plugin, cutoff, use_cutoff, json, follow, seen, shown);
+        rc = scan_file(live, opts, &counts[0]);
     }
     free(live);
-    if (rc != 0) {
-        return rc;
-    }
-    {
-        char *dir = sided(brain, ".d/plugins/");
-        char *folder = dir != NULL && name_ok(plugin) ? sided(dir, plugin) : NULL;
-        char *errlog = folder != NULL ? sided(folder, "/stderr.log") : NULL;
-        char *bytes = NULL;
-        size_t len = 0;
-        int err = 0;
+    return rc == 0 ? scan_stderr(brain, opts, &counts[1]) : rc;
+}
 
-        free(dir);
-        free(folder);
-        if (errlog != NULL &&
-            fileio_read_regular(errlog, (size_t)LOG_MAX_BYTES, &bytes, &len, &err) == 0) {
-            const char *p = bytes;
+/* The options of `plugin log`; since_ms is read into opts->cutoff by the caller. */
+static int parse_log(int argc, const char **argv, LogOpts *opts)
+{
+    long long since_ms = 0;
+    int i = 0;
 
-            while (p < bytes + len) {
-                const char *nl = (const char *)memchr(p, '\n', (size_t)(bytes + len - p));
-                size_t n = nl != NULL ? (size_t)(nl - p) : (size_t)(bytes + len - p);
+    memset(opts, 0, sizeof(*opts));
+    for (i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--follow") == 0) {
+            opts->follow = true;
+        } else if (strcmp(argv[i], "--since") == 0) {
+            char canon[NORM_MEASURE_CANON_CAP];
 
-                if (seen[1] >= shown[1] && json && follow) {
-                    char *line = (char *)malloc(n + 1U);
-                    char now[STAMP_CAP];
-
-                    if (line == NULL) {
-                        free(bytes);
-                        free(errlog);
-                        return -1;
-                    }
-                    memcpy(line, p, n);
-                    line[n] = '\0';
-                    now[0] = '\0';
-                    (void)stamp_now(now, sizeof(now));
-                    if (fputs("{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin."
-                              "stderr\","
-                              "\"data\":{\"plugin\":",
-                              app_out()) < 0 ||
-                        output_json_string(app_out(), plugin) != 0 ||
-                        fputs(",\"line\":", app_out()) < 0 ||
-                        output_json_string(app_out(), line) != 0 ||
-                        fputs(",\"at\":", app_out()) < 0 ||
-                        output_json_string(app_out(), now) != 0 || fputs("}}\n", app_out()) < 0) {
-                        free(line);
-                        free(bytes);
-                        free(errlog);
-                        return -1;
-                    }
-                    free(line);
-                    shown[1]++;
-                } else if (seen[1] >= shown[1]) {
-                    shown[1]++;
-                }
-                seen[1]++;
-                if (nl == NULL) {
-                    break;
-                }
-                p = nl + 1;
+            if (i + 1 >= argc ||
+                !norm_duration_canonical(argv[i + 1], &since_ms, canon, sizeof(canon))) {
+                err_msg(DIAG_USAGE, "invalid --since");
+                return REMEMBER_ERR;
             }
-            free(bytes);
+            i++;
+            opts->use_cutoff = true;
+            opts->cutoff = time(NULL) - (time_t)(since_ms / MS_PER_SEC);
+        } else if (argv[i][0] == '-') {
+            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            return REMEMBER_ERR;
+        } else if (opts->plugin != NULL) {
+            err_msg(DIAG_USAGE, "plugin log takes one name");
+            return REMEMBER_ERR;
+        } else {
+            opts->plugin = argv[i];
         }
-        free(errlog);
+    }
+    if (opts->plugin == NULL) {
+        err_msg(DIAG_USAGE, "plugin log needs a name");
+        return REMEMBER_ERR;
     }
     return 0;
 }
 
 static int cmd_log(const Store *store, bool json, int argc, const char **argv)
 {
-    const char *name = NULL;
-    bool follow = false;
-    bool use_since = false;
-    long long since_ms = 0;
-    int i = 0;
-    time_t cutoff = 0;
-    size_t seen[2] = {0U, 0U};
-    size_t shown[2] = {0U, 0U};
-    int rc = 0;
+    LogOpts opts;
+    LogCount counts[2] = {{0U, 0U}, {0U, 0U}};
+    int rc = parse_log(argc, argv, &opts);
 
-    for (i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--follow") == 0) {
-            follow = true;
-        } else if (strcmp(argv[i], "--since") == 0) {
-            char canon[NORM_MEASURE_CANON_CAP];
-
-            if (i + 1 >= argc ||
-                !norm_duration_canonical(argv[++i], &since_ms, canon, sizeof(canon))) {
-                err_msg(DIAG_USAGE, "invalid --since");
-                return REMEMBER_ERR;
-            }
-            use_since = true;
-        } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
-            return REMEMBER_ERR;
-        } else if (name != NULL) {
-            err_msg(DIAG_USAGE, "plugin log takes one name");
-            return REMEMBER_ERR;
-        } else {
-            name = argv[i];
-        }
+    if (rc != 0) {
+        return rc;
     }
-    if (name == NULL) {
-        err_msg(DIAG_USAGE, "plugin log needs a name");
+    opts.json = json;
+    if (json && !opts.follow && fputs("{\"entries\":[", app_out()) < 0) {
         return REMEMBER_ERR;
     }
-    if (use_since) {
-        cutoff = time(NULL) - (time_t)(since_ms / 1000);
+    rc = scan_logs(store_path(store), &opts, counts);
+    while (rc == 0 && opts.follow && follow_more() == 1) {
+        counts[0].seen = 0U;
+        counts[1].seen = 0U;
+        rc = scan_logs(store_path(store), &opts, counts);
     }
-    if (json && !follow && fputs("{\"entries\":[", app_out()) < 0) {
+    if (rc == 0 && json && !opts.follow && fputc(']', app_out()) == EOF) {
         return REMEMBER_ERR;
     }
-    rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, seen, shown);
-    while (rc == 0 && follow && follow_more() == 1) {
-        seen[0] = 0U;
-        seen[1] = 0U;
-        rc = scan_logs(store_path(store), name, cutoff, use_since, json, follow, seen, shown);
-    }
-    if (rc == 0 && json && !follow && fputc(']', app_out()) == EOF) {
-        return REMEMBER_ERR;
-    }
-    if (rc == 0 && json && follow) {
+    if (rc == 0 && json && opts.follow) {
         app_mark_document();
     }
     return rc == 0 ? 0 : REMEMBER_ERR;
@@ -3369,4 +3510,3 @@ int cmd_plugin(Store *store, bool json, int rest_argc, const char **rest_argv)
         return REMEMBER_ERR;
     }
 }
-// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,readability-function-cognitive-complexity,android-cloexec-open,android-cloexec-fopen,android-cloexec-dup,android-cloexec-pipe,cert-err34-c,hicpp-signed-bitwise,misc-no-recursion,bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions,bugprone-sizeof-expression,bugprone-implicit-widening-of-multiplication-result,bugprone-inc-dec-in-conditions,cppcoreguidelines-avoid-non-const-global-variables,readability-implicit-bool-conversion,bugprone-unchecked-string-to-number-conversion)

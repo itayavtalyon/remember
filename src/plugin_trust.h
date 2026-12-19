@@ -97,9 +97,8 @@ char *plugin_trust_file_path(const char *data_dir);
 /*
  * Is the code of subject what the person allowed? PLUGIN_TRUST_OK, PLUGIN_TRUST_UNTRUSTED,
  * PLUGIN_TRUST_UNHASHABLE, PLUGIN_TRUST_UNREADABLE or PLUGIN_TRUST_OOM. Only OK is trusted. The
- * built-in plugin (PLUGIN_HYBRID_NAME) is trusted and has no record. The stored folder_sha256,
- * manifest_sha256, files (path and sha256) and interpreter are compared with the code now;
- * size, mtime, needs, dev and trusted_at are not.
+ * stored folder_sha256, manifest_sha256, files (path and sha256) and interpreter are compared with
+ * the code now; size, mtime, needs, dev and trusted_at are not.
  */
 PluginTrustStatus plugin_trust_check(const char *data_dir, const PluginTrustSubject *subject);
 
