@@ -532,7 +532,16 @@ static Store *open_store(const CliArgs *args, int *out_rc)
     if (util_resolve_db_path(args->globals.db_path, path, sizeof(path), err, sizeof(err)) != 0) {
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
-        err_msg(code_for_store_text(msg), msg);
+        if (strcmp(msg, REMEMBER_DB_DASH_ERR) == 0) {
+            /* DRAFT fix line (Story Weaver to approve). */
+            (void)diag_error_split(
+                DIAG_USAGE,
+                (DiagSplit){.message = msg,
+                            .fix = "Pass a file path, such as --db ./remember.db; "
+                                   "remember does not use stdin or stdout as a database."});
+        } else {
+            err_msg(code_for_store_text(msg), msg);
+        }
         *out_rc = REMEMBER_ERR;
         return NULL;
     }

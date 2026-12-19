@@ -83,6 +83,10 @@ static int copy_regular_db_path(const char *chosen, char *buf, size_t buflen, ch
 {
     size_t n = 0;
 
+    if (strcmp(chosen, "-") == 0) {
+        set_err(err, errlen, REMEMBER_DB_DASH_ERR);
+        return -1;
+    }
     if (path_is_ephemeral(chosen)) {
         set_err(err, errlen, "database path must be a regular file (not :memory: or file: URI)");
         return -1;

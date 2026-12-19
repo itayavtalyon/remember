@@ -162,6 +162,16 @@ TEST(util_resolve_path_too_long)
     ASSERT_STR_CONTAINS(err, "too long");
 }
 
+TEST(util_resolve_rejects_dash)
+{
+    char buf[32];
+    char err[128];
+    ASSERT_EQ_INT(util_resolve_db_path("-", buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path must be a file name, not -");
+    ASSERT_EQ_INT(util_resolve_db_path("-x", buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_STREQ(buf, "-x");
+}
+
 TEST(util_resolve_home_missing)
 {
     char buf[REMEMBER_PATH_MAX];
@@ -1291,6 +1301,7 @@ void register_coverage_edges_tests(void)
     RUN_TEST(util_resolve_zero_buflen_fails);
     RUN_TEST(util_resolve_empty_env_falls_through_to_home);
     RUN_TEST(util_resolve_path_too_long);
+    RUN_TEST(util_resolve_rejects_dash);
     RUN_TEST(util_resolve_home_missing);
     RUN_TEST(util_resolve_home_empty);
     RUN_TEST(util_resolve_default_path_buffer_too_small);

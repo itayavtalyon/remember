@@ -9,9 +9,14 @@
  */
 #define REMEMBER_STDIN_MAX ((size_t)16U * 1024U * 1024U)
 
+/* The error text for a database path of "-". DRAFT wording (Story Weaver to
+   approve): decision:open-2026-12-15-null-scan (2) rejects it, since "-" is not
+   stdin or stdout for a SQLite file and would create a file named "-". */
+#define REMEMBER_DB_DASH_ERR "database path must be a file name, not -"
+
 /* Precedence: --db > REMEMBER_DB > the absolute path in ~/.remember/default-db
  * > ~/.remember/remember.db (specs/DEFAULT-DB.md). Never creates default-db.
- * Rejects :memory: and file: URIs (silent data-loss via sqlite open flags).
+ * Rejects "-" (REMEMBER_DB_DASH_ERR), :memory: and file: URIs (silent data-loss via sqlite open flags).
  */
 int util_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err, size_t errlen);
 
