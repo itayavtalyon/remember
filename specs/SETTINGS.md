@@ -2,7 +2,7 @@
 
 Status: the settings this binary reads and writes, and the `remember settings` commands.
 
-Decisions are `decision:…` entries tagged `subject:settings`. A section with no such key names the 007 ST section. Printed sentences are the COPY-PENDING rows named here. A row still open there (C-42, C-43) is printed as drafted and is not part of this spec. JSON value rules are [JSON-STYLE.md](JSON-STYLE.md). The envelope, error and warning objects, and cursor paging are [JSON-ENVELOPE.md](JSON-ENVELOPE.md).
+Decisions are `decision:…` entries tagged `subject:settings`. A section with no such key names the 007 ST section; log 007 is removed from the repo and kept in Remember as `archive:design-log-007-settings`. Printed sentences are the COPY-PENDING rows named here. A row still open there (C-42, C-43) is printed as drafted and is not part of this spec. JSON value rules are [JSON-STYLE.md](JSON-STYLE.md). The envelope, error and warning objects, and cursor paging are [JSON-ENVELOPE.md](JSON-ENVELOPE.md).
 
 ## Registry
 

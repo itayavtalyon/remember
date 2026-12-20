@@ -8,7 +8,7 @@
 **Created:** 2026-10-18
 
 Cross-refs: [002](002-core-facade.md) (`remember_run` is byte-identical to CLI `--json`), [005](005-sync-foundations.md)
-(`sync_id`), [006](006-ui-overhaul-engine.md) (E6 export, E12.8 output), [007](007-settings.md) (settings shapes, schema v6),
+(`sync_id`), [006](006-ui-overhaul-engine.md) (E6 export, E12.8 output), 007 (removed from the repo, Remember `archive:design-log-007-settings`) (settings shapes, schema v6),
 [009](009-plugin-protocol.md) (plugin messages), [010](010-plugins-and-hooks.md) (event messages).
 fortkeeps-cloud [001](../../fortkeeps-cloud/design-logs/001-cloud-brain-core.md) (public API).
 Sources: `fk-review/JSON-STYLE.md` (cited **JS**, revision of 2026-10-18 14:57, the normative style guide),

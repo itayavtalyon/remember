@@ -8,7 +8,7 @@
 **Created:** 2026-10-15 (as 007-event-hooks), merged and renumbered 2026-10-18
 
 Cross-refs: [001](001-foundations.md), [002](002-core-facade.md), [003](003-ttl.md), [004](004-related-memories.md),
-[005](005-sync-foundations.md), [006](006-ui-overhaul-engine.md), [007](007-settings.md), [008](008-json-envelope.md),
+[005](005-sync-foundations.md), [006](006-ui-overhaul-engine.md), 007 (removed from the repo, Remember `archive:design-log-007-settings`), [008](008-json-envelope.md),
 [009](009-plugin-protocol.md) and its spec `docs/PLUGIN-PROTOCOL.md` (cited **PP**, revision 7).
 remember-mac [003](../../remember-mac/design-logs/003-url-fetch.md) (URL fetch, moves into a plugin, §14).
 Sources: `fk-review/HOOKS-INTERFACE.md` (cited **HK**), `fk-review/SETTINGS-SCHEME.md` (**SS**), `fk-review/JSON-STYLE.md`
