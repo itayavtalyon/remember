@@ -6,7 +6,7 @@ Sources of truth, in priority order:
 1. Itay's locked decisions. The decisions of 2026-10-18 are in sections 0.1 to 0.4. Older decisions in his Remember DB are cited as `[key]`, for example `[decision:plugins-strikes]`.
 2. `fk-review/JSON-STYLE.md` (cited **JS**). Where a decision in section 0 differs from JS, the decision wins.
 3. `fk-review/HOOKS-INTERFACE.md` (cited **HK**) and `fk-review/SETTINGS-SCHEME.md` (cited **SS**).
-4. Design logs 007 (settings), 008 (JSON envelope), 009 (plugin protocol) and 010 (plugins and hooks). Log 010 replaces the old `design-logs/007-event-hooks.md`, which this spec no longer cites.
+4. Design logs 007 (settings), 008 (JSON envelope), 009 (plugin protocol) and 010 (plugins and hooks). Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) replaces the old `design-logs/007-event-hooks.md`, which this spec no longer cites.
 
 Normative words: **must**, **must not**, **should**, **may** (RFC 2119). Each normative rule names its actor: **Remember** (the engine, CLI or in-app engine), the **plugin**, the **dispatcher**, or the **user**.
 

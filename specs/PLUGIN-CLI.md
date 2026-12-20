@@ -2,7 +2,7 @@
 
 Status: the `plugin` commands that install, list, trust, enable and remove plugins and hooks. The code is `src/cmd_plugin.c`. Dispatch, persistent processes, `plugin rerun`, `plugin reindex` and `plugin test` are later plans.
 
-Decisions are `decision:…` entries. Sentences are the approved copy in `implementation-plans/COPY-PENDING.md` (C-19, C-23, C-35, C-36, C-37) and the locked `plugin_loop_halted` line (log 010 H-5.6). `decision:2026-11-18-top-level-approvals` approves the noun. `decision:2026-11-18-hook-under-plugin` makes `plugin hook` the hook command. `decision:2026-11-18-plugin-reads-stay` and `decision:2026-11-18-plugin-enable-stays` keep list, show, status, enable and disable. `decision:2026-11-20-plugin-enable-asks-nothing` is why trust is its own command. None of these commands has a REST route or an MCP tool (`decision:2026-11-18-surfaces-catalog-plus-rekey`).
+Decisions are `decision:…` entries. Sentences are the approved copy in `implementation-plans/COPY-PENDING.md` (C-19, C-23, C-35, C-36, C-37) and the locked `plugin_loop_halted` line (log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-5.6). `decision:2026-11-18-top-level-approvals` approves the noun. `decision:2026-11-18-hook-under-plugin` makes `plugin hook` the hook command. `decision:2026-11-18-plugin-reads-stay` and `decision:2026-11-18-plugin-enable-stays` keep list, show, status, enable and disable. `decision:2026-11-20-plugin-enable-asks-nothing` is why trust is its own command. None of these commands has a REST route or an MCP tool (`decision:2026-11-18-surfaces-catalog-plus-rekey`).
 
 Items marked **OPEN** have no approved sentence, or the remember decision that would word them was not available. They are listed in [Open](#open).
 

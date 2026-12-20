@@ -16,7 +16,7 @@ Read these Design sections. Do not implement a rule that appears only in Questio
 
 - Log 007 (removed from the repo, Remember `archive:design-log-007-settings`) §10 (ST-10.1 through ST-10.4) and the settings steps in that section. ST-4.1 is the table shape.
 - [`design-logs/008-json-envelope.md`](../design-logs/008-json-envelope.md) §8 (the four rebuild steps) and JE-5.2 (the counter).
-- [`design-logs/010-plugins-and-hooks.md`](../design-logs/010-plugins-and-hooks.md) §17 (outbox, `expired_at`).
+- Log 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`) §17 (outbox, `expired_at`).
 - 006 E12.2 and E12.7, only for the prefix value this migration writes. 006 E12.5, E12.6, E12.8, and E12.9 are dead. Do not implement them.
 
 A later Design section wins. 007, 008, and 010 win over 006 where they name the same behavior.
@@ -226,7 +226,7 @@ Coverage stays 100% functions and 100% effective lines.
 
 ## Second review handover
 
-Hand a fresh session this plan, 007 §10, 008 §8, 010 §17, the branch, and the gate output. The reviewer runs the probes. The reviewer does not read the code in place of running.
+Hand a fresh session this plan, 007 §10, 008 §8, log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) §17, the branch, and the gate output. The reviewer runs the probes. The reviewer does not read the code in place of running.
 
 Probes:
 

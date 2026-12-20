@@ -38,7 +38,7 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 18. Plan: [Union search](18-union-search.md). Done when: Prefix ∪ raw FTS; never fails on input; `keys`/`tags` facets with tiers; utf8proc vendored (006 §2, §9). Itay finishes this plan and merges it. Do not tick it here.
 - 18b. Plan: [Branch-coverage gate](18b-branch-coverage-gate.md). Done when: `check-coverage.sh` fails on any untaken branch side in `search_terms.c`, `unicode.c`, `normalize.c`, `output.c`; no excuses. Runs on `plan18-union-search` between plan 18 stages 2 and 3 ✅.
 - 18c. Plan: [Import control bytes](18c-import-control-bytes.md). Done when: `import --from-db` skips and counts (`rejected`) rows whose key or tag is not canonical; human output masks C0/DEL in every stored string it prints. On `fix/import-control-bytes` (off plan 18b) ✅.
-- 19. Plan: [Schema v6](19-schema-v6.md). Done when: One v5→v6 migration for 007 §10, 008 §8, and 010 §17. Copy approved 2026-10-25 (C-01 `schema_too_new`). ✅.
+- 19. Plan: [Schema v6](19-schema-v6.md). Done when: One v5→v6 migration for 007 §10, 008 §8, and 010 §17 (log 010 is archived in Remember: `archive:design-log-010-plugins-and-hooks`). Copy approved 2026-10-25 (C-01 `schema_too_new`). ✅.
 - 20. Plan: Settings (file removed, Remember `archive:plan-20-settings`). Done when: Registry, user.db, resolution, commands, credential helper, settings export/import. Copy approved 2026-10-25. After plan 19. Command JSON after plan 21. The `unknown_key` and `bad_field` import-skip lines are written (copy item C-43), and every warning has a `fix` (E3 B).
 - 21. Plan: [JSON envelope](21-json-envelope.md). Done when: `remember-message` 1, locators, actors, `--trash` means Trash. Copy approved 2026-10-25. After plan 19. Does not implement `brains.json`. The hook-depth `--as`/`--actor` line is a C-42-style draft. ✅.
 - 22. Plan: [Export](22-export.md). Done when: JSON, Markdown, CSV memory export. READY. D-04 is answered (2026-10-25).
@@ -59,8 +59,8 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 34. Plan: [Plugin commands](34-plugin-commands.md). Done when: `plugin hook`, `plugin add/list/show/enable/disable/trust/remove/log/status`. Needs 30, 33.
 - 35. Plan: [Dispatcher](35-dispatcher.md). Done when: Pre-flight, detached dispatch, once-runs, allow list, kill switch, rerun. Needs 27a, 29, 31, 32, 33.
 - 36. Plan: [Persistent processes](36-persistent-processes.md). Done when: Sockets, ping, strikes, crash loop, `index.json`, backfill. Needs 35. Not blocked: X1 answered.
-- 37. Plan: [Search filter chain](37-search-filter-chain.md). Done when: Three stages, budget, cold start. Needs 36. Not blocked: X5 answered.
-- 38. Plan: [Plugin test](38-plugin-test.md). Done when: `plugin test NAME|DIR`. Needs 35, 36.
+- 37. Plan: Search filter chain (file removed, not built; Remember `archive:plan-37-search-filter-chain`). Done when: Three stages, budget, cold start. Needs 36. Not blocked: X5 answered.
+- 38. Plan: Plugin test (file removed, not built; Remember `archive:plan-38-plugin-test`). Done when: `plugin test NAME|DIR`. Needs 35, 36.
 - 39. Plan: [Daemon process](39-daemon-lock.md). Done when: `daemon.lock`, `daemon.json`, drain. Needs 21, 35.
 - 40. Plan: [Daemon install](40-daemon-install.md). Done when: `remember daemon install`, `--plugin-dir`. Needs 34, 39. Ships with 41 (`decision:2026-11-20-plans-40-41-ship-together`).
 - 41. Plan: [Daemon takeover](41-daemon-takeover.md). Done when: the takeover path of `remember daemon install [--yes]` (`decision:2026-11-18-daemon-install-absorbs-takeover`). Needs 39, 40. Ships with 40. Copy: R30-4 (pending `decision:open-2026-11-18-daemon-install-copy`); `confirmation_required` exits 5 (E2 A).

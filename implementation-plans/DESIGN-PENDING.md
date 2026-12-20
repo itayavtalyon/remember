@@ -12,7 +12,7 @@ These are recorded so a later session does not grill them again.
 
 - Itay will finish plan 18 and merge it. Plans 18b and 18c stay as they are on that branch. This extract does not tick plan 18 and does not edit 18, 18b, or 18c.
 - Approved sentences are in COPY-PENDING. Nothing in that file is pending. Two phrases are still unwritten, and the copy editor writes them: the `unknown_key` reason words (C-12), and the `--as`/`--actor` rejection when `REMEMBER_HOOK_DEPTH` is 1 or more (code `invalid_argument`, plans 20 and 21). Do not invent either.
-- The daemon log is not part of this extract. Plans 19–26 implement the CLI and the host path only. When the daemon is not running, the CLI and the host run each job as the logs already write it. The hourly sweep stays the fallback (010 H-18.1).
+- The daemon log is not part of this extract. Plans 19–26 implement the CLI and the host path only. When the daemon is not running, the CLI and the host run each job as the logs already write it. The hourly sweep stays the fallback (log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-18.1).
 - Add-wins for bucket prefixes is deleted (007 ST-5.4, decision S-03). Plan 19 in this folder is the schema migration, not the old prefix command.
 - Do not re-extract plans 16, 17, 17a, or 18. Log 008's draft step 5 says to re-extract them. That draft is not a plan. Plan 21 updates tests that still cite `--json-errors`. It does not rewrite those plan files.
 

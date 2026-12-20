@@ -38,4 +38,4 @@ These subjects have no spec yet. Until the plan that next changes a subject writ
 | Entry links (`subject:wiki-links` extends them) | 004 |
 | Sync, import merge, conflicts (`subject:sync`) | 005 |
 | Union search, errors, export and import (`subject:search`, `subject:export`) | 006 |
-| Plugins and hooks in the engine (`subject:plugins-and-hooks`) | 010, with [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) |
+| Plugins and hooks in the engine (`subject:plugins-and-hooks`) | Log 010, removed from the repo and archived in Remember: `archive:design-log-010-plugins-and-hooks` (`:part-2` to `:part-7`), with [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) |

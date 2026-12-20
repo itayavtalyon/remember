@@ -10,7 +10,7 @@ The user installs, lists, enables, disables, trusts and removes plugins and hook
 
 ## Source
 
-- Log 010 H-10 (install), H-11 (enable), H-15 (logs), H-16 (CLI); `decision:s-05`, `decision:s-14`.
+- Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-10 (install), H-11 (enable), H-15 (logs), H-16 (CLI); `decision:s-05`, `decision:s-14`.
 - Old plan 25 "Trust and install" paragraphs 6 to 11 and "Logs and CLI".
 - `decision:2026-11-11-d17-sync-commands` (G6 A): only `plugin rerun` and `plugin test` print `plugin_action_timeout` and `plugin_action_failed`.
 - 007 tests 10 and 30: `plugin enable` and `plugin disable --scope brain`; `hook add url-expand` creates `url_expand` (now `plugin hook url-expand`).

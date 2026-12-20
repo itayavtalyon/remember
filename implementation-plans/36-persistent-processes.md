@@ -10,7 +10,7 @@ Persistent actions and filters run as long-lived processes on a per-brain socket
 
 ## Source
 
-- Log 010 H-12.1 to H-12.3 (processes), H-13 (backfill and index); PLUGIN-PROTOCOL R6.1 (env), R3.21, R8.16; `decision:protocol-oq-12-15`.
+- Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-12.1 to H-12.3 (processes), H-13 (backfill and index); PLUGIN-PROTOCOL R6.1 (env), R3.21, R8.16; `decision:protocol-oq-12-15`.
 - Old plan 25 "Processes", "Backfill and index", "Delivery" last paragraph, "Chain and allow list" persistent paragraph.
 - `decision:2026-11-11-d17-sync-commands` (G6 A): the backfill does not print C-30/C-31; it exits 1 `plugin_backfill_incomplete` (C-24) when it does not finish.
 - Copy: C-24, C-26 in `COPY-PENDING.md`.

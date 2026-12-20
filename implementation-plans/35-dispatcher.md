@@ -10,7 +10,7 @@ After a write commits, Remember checks each matching once-action and starts `rem
 
 ## Source
 
-- Log 010 H-4.4 to H-4.9, H-5 (chain), H-6 (pre-flight), H-8 (once-run env); `decision:g-22`, `decision:g-27`, `decision:g2-06`, `decision:2026-11-12-hook-delivery-retry` (X3 A), `decision:s-15` (superseded; the 7-day `plugin rerun` window is restated in `decision:2026-11-12-hook-delivery-retry`), `decision:hooks-never-wait`, `decision:2026-11-11-d17-sync-commands` (G6 A).
+- Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-4.4 to H-4.9, H-5 (chain), H-6 (pre-flight), H-8 (once-run env); `decision:g-22`, `decision:g-27`, `decision:g2-06`, `decision:2026-11-12-hook-delivery-retry` (X3 A), `decision:s-15` (superseded; the 7-day `plugin rerun` window is restated in `decision:2026-11-12-hook-delivery-retry`), `decision:hooks-never-wait`, `decision:2026-11-11-d17-sync-commands` (G6 A).
 - Old plan 25 "Delivery" paragraphs 3 to 6, "Chain and allow list", "Pre-flight".
 - Copy: the locked `plugin_loop_halted` line, the C-01 `plugin_run_forbidden` row, C-20, C-21, C-22, C-30, C-31 in `COPY-PENDING.md`.
 - Spec: `specs/DISPATCH.md` (new). `specs/API-SURFACE.md`: the `dispatch` and `plugin rerun` rows move from planned to shipped.

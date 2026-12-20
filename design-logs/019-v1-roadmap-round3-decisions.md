@@ -6,7 +6,7 @@
 **Author:** Itay (answers) + Chief Architect (recording)
 **Created:** 2026-10-29
 
-Cross-refs: [008](008-json-envelope.md), [010](010-plugins-and-hooks.md), 018 (`design/018-v1-roadmap-decisions-v2`, PR #51).
+Cross-refs: [008](008-json-envelope.md), 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`), 018 (`design/018-v1-roadmap-decisions-v2`, PR #51).
 Numbering: R 011-R 017 stay reserved for the feature logs; 018 is the roadmap log, so this log is 019.
 
 ## Background

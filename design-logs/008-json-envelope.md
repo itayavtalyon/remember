@@ -3,13 +3,13 @@
 > **Frozen 2026-10-31.** This log is history, not the source of truth. What remember does today: [`specs/JSON-STYLE.md`](../specs/JSON-STYLE.md). Decisions made after this log, and changes to its own, are Remember entries tagged `subject:json-envelope`. Where they disagree with this log, they win.
 
 **Status:** Design (grill closed 2026-10-21). J-Q1 to J-Q10 closed 2026-10-20. The deep review of 2026-10-21 (G-01 to G-36) reopened the log. Rounds 2 and 3 (simplification) closed the same day. Round 4 closed the same day. The grill is closed. Design states each winner. Amended 2026-10-22: §6 says the log wins where a JSON-STYLE row differs (M-05); `--as` replaces `--source` on writes (M-19 N8).
-**Changes:** 2026-10-25 copy final (`ANSWERS-FINAL.md`, K-1): JE-3.4 uses the Story Weaver locator line. Earlier the same day (Itay, copy-pending answer 17): `--source` is gone completely, and J-Q9 now names `--as` and `--actor`. The settings `data` objects and page sizes are log 007 ST-7.11a–7.14 (D-03), shown in JSON-STYLE rev 2.2. 2026-10-25 (Itay, D-04): the CSV export has no `#settings` row (JE-8.3, log 007 ST-8.3). 2026-10-26 (Itay): J-Q6 `--follow --json` lines are `type` `plugin.run`, not `hook.run`, matching log 010 H-15.3 and PLUGIN-PROTOCOL R9.28.
+**Changes:** 2026-10-25 copy final (`ANSWERS-FINAL.md`, K-1): JE-3.4 uses the Story Weaver locator line. Earlier the same day (Itay, copy-pending answer 17): `--source` is gone completely, and J-Q9 now names `--as` and `--actor`. The settings `data` objects and page sizes are log 007 ST-7.11a–7.14 (D-03), shown in JSON-STYLE rev 2.2. 2026-10-25 (Itay, D-04): the CSV export has no `#settings` row (JE-8.3, log 007 ST-8.3). 2026-10-26 (Itay): J-Q6 `--follow --json` lines are `type` `plugin.run`, not `hook.run`, matching log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-15.3 and PLUGIN-PROTOCOL R9.28.
 **Author:** Itay (+ agent facilitation)
 **Created:** 2026-10-18
 
 Cross-refs: [002](002-core-facade.md) (`remember_run` is byte-identical to CLI `--json`), [005](005-sync-foundations.md)
 (`sync_id`), [006](006-ui-overhaul-engine.md) (E6 export, E12.8 output), 007 (removed from the repo, Remember `archive:design-log-007-settings`) (settings shapes, schema v6),
-[009](009-plugin-protocol.md) (plugin messages), [010](010-plugins-and-hooks.md) (event messages).
+[009](009-plugin-protocol.md) (plugin messages), 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`) (event messages).
 fortkeeps-cloud [001](../../fortkeeps-cloud/design-logs/001-cloud-brain-core.md) (public API).
 Sources: `fk-review/JSON-STYLE.md` (cited **JS**, revision of 2026-10-18 14:57, the normative style guide),
 `drafts/remember/PLUGIN-PROTOCOL.md` revision 5 (**PP**), `fk-review/INTERFACE-REVIEW.md` (**IR**), and the

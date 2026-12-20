@@ -35,7 +35,7 @@ Items marked **OPEN** have no approved copy. The code does what this spec says f
 
 ## Confirm
 
-`decision:2026-11-12-plugin-approval-required-exit-5`, `decision:2026-11-12-hook-approval-required-exit-5`, `decision:g2-13`, log 010 H-9.4 and H-9.6.
+`decision:2026-11-12-plugin-approval-required-exit-5`, `decision:2026-11-12-hook-approval-required-exit-5`, `decision:g2-13`, log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-9.4 and H-9.6.
 
 - `plugin_trust_allow` hashes the code, builds the body, calls `env->confirm(callback_ctx, "plugin" or "hook", name, body)`, and only after a yes stores the record. It is the one function that writes `trust.json`. A NULL `env`, or a NULL callback, is no callback and never a yes.
 - No callback: exit 5, `plugin_approval_required` (`hook_approval_required` for a hook), nothing recorded. A false return: exit 1, `plugin_approval_denied` for either kind, nothing recorded.
