@@ -347,6 +347,20 @@ static int refused_errno(int fd, bool owner_only, bool allow_pipe)
     return 0;
 }
 
+bool fileio_is_not_regular(const char *path)
+{
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    bool refused = false;
+
+    if (fd < 0) {
+        return false;
+    }
+    refused = fstat(fd, &st) != 0 || !S_ISREG(st.st_mode);
+    (void)close(fd);
+    return refused;
+}
+
 typedef struct {
     bool owner_only;
     bool allow_pipe;

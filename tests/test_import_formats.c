@@ -1961,16 +1961,22 @@ TEST(import_json_missing_file_names_the_path)
 
 /* A source that is neither a regular file nor a pipe (a device, a folder) is refused before any
    read, so an endless source cannot fill memory (decision 2026-12-20). */
-static void then_import_refuses_source(const char *dst, const char *src)
+static void then_import_refuses(const char *dst, const char *flag, const char *src)
 {
-    const char *args[] = {"import", "--from-json", src};
+    const char *args[] = {"import", flag, src};
     CmdResult r = run_remember(dst, args, 3, NULL);
 
     ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STREQ(r.err, "remember: can't read the import source: it isn't a regular file or a "
-                        "pipe. Import reads a file or a pipe; pass one of those.\n");
+    /* Placeholder wording: the text comes from Story Weaver (C-45). */
+    ASSERT_STREQ(r.err, "remember: can't read the import source: wording pending (C-45). "
+                        "Wording pending (C-45).\n");
     cmd_result_free(&r);
     then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
+}
+
+static void then_import_refuses_source(const char *dst, const char *src)
+{
+    then_import_refuses(dst, "--from-json", src);
 }
 
 TEST(import_json_refuses_dev_zero)
@@ -1993,6 +1999,21 @@ TEST(read_regular_still_refuses_a_fifo)
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
     ASSERT_EQ_INT(fileio_read_regular(fifo, 16U, &bytes, &len, &err), -1);
     ASSERT_EQ_INT(err, EINVAL);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+
+/* --from-db needs a seekable regular file, so it refuses a FIFO too. */
+TEST(import_db_refuses_a_fifo_a_device_and_a_folder)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-dbfifo.db");
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    then_import_refuses(dst, "--from-db", fifo);
+    then_import_refuses(dst, "--from-db", "/dev/zero");
+    then_import_refuses(dst, "--from-db", "/");
     (void)remove(fifo);
     free(fifo);
     free(dst);
@@ -2227,6 +2248,7 @@ void register_import_formats_tests(void)
     RUN_TEST(import_json_missing_file_names_the_path);
     RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
     RUN_TEST(import_json_refuses_a_folder);
+    RUN_TEST(import_db_refuses_a_fifo_a_device_and_a_folder);
     RUN_TEST(read_regular_still_refuses_a_fifo);
     RUN_TEST(import_json_refuses_dev_zero);
     RUN_TEST(import_json_bad_record_members_of_the_wrong_type);

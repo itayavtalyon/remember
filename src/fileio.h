@@ -74,6 +74,12 @@ void fileio_remove_tree(const char *path);
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno);
 
+/* True when path opens (O_NONBLOCK, so a FIFO cannot hang it) and fstat on that fd says it is not a
+   regular file (a FIFO, device, folder, socket). False for a regular file and for a path that
+   does not open: the caller's own open then reports that failure. For a reader that needs its
+   own path (SQLite): the check and that reader's open are two opens of the path. */
+bool fileio_is_not_regular(const char *path);
+
 /* fileio_read_regular that also reads a FIFO or pipe (a named pipe, <(cmd), /dev/stdin on a
    pipe), blocking until its writer closes. Still EINVAL for a device, folder or socket. */
 int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,

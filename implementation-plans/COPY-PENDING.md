@@ -384,6 +384,6 @@ Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
 
-## import_parse, source is not a regular file (pending)
+## import_parse, source is not readable as a file (pending)
 
-**C-45. PENDING, not approved.** `remember import --from-json` refuses a device such as /dev/zero, a folder or a socket, and reads a regular file or a pipe (`decision:open-2026-12-19-pr98-nonregular-file-refusal`, Itay 2026-12-20). The CLI prints this draft; Copy approves or rewrites it. Both sentences are drafts (the pipe wording follows Itay's pipe decision, 2026-12-20). Plain: `remember: can't read the import source: it isn't a regular file or a pipe. Import reads a file or a pipe; pass one of those.` Code `import_parse`. JSON `message` is `can't read the import source: it isn't a regular file or a pipe.`; `fix` is `Import reads a file or a pipe; pass one of those.`
+**C-45. PENDING, not approved. Text to come from Story Weaver, record `decision:open-2026-12-20-pr98-story-weaver-copy`.** Facts only. Code `import_parse`, one message and one fix, no path. `diag_import_not_regular()` prints a placeholder until the text arrives. `import --from-json` refuses a device, a folder or a socket, and reads a regular file or a pipe. `import --from-db` refuses everything but a regular file, a FIFO included, because SQLite needs a seekable file. A folder given to `--from-json` used to say "Is a directory".
