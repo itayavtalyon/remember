@@ -266,9 +266,9 @@ typedef struct {
 } DiagUnknownField;
 
 /*
- * An import source that is not a regular file (a FIFO, a device such as /dev/zero). Error code
- * import_parse; the wording is pending Itay's approval (COPY-PENDING.md). Returns 0, or -1 when
- * the error cannot be written.
+ * An import source that is neither a regular file nor a pipe (a device such as /dev/zero, a folder,
+ * a socket). Error code import_parse; the wording is pending Itay's approval (COPY-PENDING.md).
+ * Returns 0, or -1 when the error cannot be written.
  */
 int diag_import_not_regular(void);
 

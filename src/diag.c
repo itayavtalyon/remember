@@ -866,8 +866,8 @@ int diag_schema_too_new_error(StoreSchemaGap gap, const char *cli_version)
 int diag_import_not_regular(void)
 {
     return diag_error_fix(DIAG_IMPORT_PARSE,
-                          "can't read the import source: it isn't a regular file.",
-                          "Import reads a file; pass a regular file.");
+                          "can't read the import source: it isn't a regular file or a pipe.",
+                          "Import reads a file or a pipe; pass one of those.");
 }
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); used by tests and later readers */

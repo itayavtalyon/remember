@@ -328,13 +328,18 @@ static char *grow_read_buffer(char *buf, size_t next)
 
 /* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
    user and not writable by group or others. Else the errno to fail with. */
-static int refused_errno(int fd, bool owner_only)
+static int refused_errno(int fd, bool owner_only, bool allow_pipe)
 {
     struct stat st;
     unsigned others_write = (unsigned)S_IWGRP | (unsigned)S_IWOTH;
 
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || (allow_pipe && S_ISFIFO(st.st_mode)))) {
         return EINVAL;
+    }
+    if (S_ISFIFO(st.st_mode)) {
+        /* Opened O_NONBLOCK so the open cannot hang; read it blocking so a slow writer is waited
+           for. A pipe ends when its writer closes. */
+        (void)fcntl(fd, F_SETFL, 0);
     }
     if (owner_only && (st.st_uid != geteuid() || ((unsigned)st.st_mode & others_write) != 0U)) {
         return EPERM;
@@ -342,7 +347,12 @@ static int refused_errno(int fd, bool owner_only)
     return 0;
 }
 
-static int read_regular(const char *path, size_t max_bytes, bool owner_only, char **out_bytes,
+typedef struct {
+    bool owner_only;
+    bool allow_pipe;
+} ReadRule;
+
+static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char **out_bytes,
                         size_t *out_len, int *sys_errno)
 {
     char *buf = NULL;
@@ -355,7 +365,7 @@ static int read_regular(const char *path, size_t max_bytes, bool owner_only, cha
     if (fd < 0) {
         goto fail;
     }
-    errno = refused_errno(fd, owner_only);
+    errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);
     if (errno != 0) {
         goto fail;
     }
@@ -405,13 +415,19 @@ fail:
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, false, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){false, false}, out_bytes, out_len, sys_errno);
 }
 
 int fileio_read_private(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, true, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){true, false}, out_bytes, out_len, sys_errno);
+}
+
+int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
+                       int *sys_errno)
+{
+    return read_regular(path, max_bytes, (ReadRule){false, true}, out_bytes, out_len, sys_errno);
 }
 
 int fileio_mkdir_parents(char *file_path, int *sys_errno)

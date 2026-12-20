@@ -1,13 +1,19 @@
+#include "fileio.h"
 #include "fixture_roundtrip.h"
 #include "harness.h"
 #include "normalize.h"
 #include "register.h"
 #include "test.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 /*
  * Plan 23 import formats (suite import_formats). Stage 2: memories through
@@ -1953,30 +1959,18 @@ TEST(import_json_missing_file_names_the_path)
     free(dst);
 }
 
-/* A source that is not a regular file (a FIFO, a device) is refused before any read, so an
-   endless source cannot fill memory (decision 2026-12-20). */
+/* A source that is neither a regular file nor a pipe (a device, a folder) is refused before any
+   read, so an endless source cannot fill memory (decision 2026-12-20). */
 static void then_import_refuses_source(const char *dst, const char *src)
 {
     const char *args[] = {"import", "--from-json", src};
     CmdResult r = run_remember(dst, args, 3, NULL);
 
     ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STREQ(r.err, "remember: can't read the import source: it isn't a regular file. "
-                        "Import reads a file; pass a regular file.\n");
+    ASSERT_STREQ(r.err, "remember: can't read the import source: it isn't a regular file or a "
+                        "pipe. Import reads a file or a pipe; pass one of those.\n");
     cmd_result_free(&r);
     then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
-}
-
-TEST(import_json_refuses_a_fifo)
-{
-    char *dst = open_empty_brain();
-    char *fifo = harness_side_path(dst, "-fifo.json");
-
-    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
-    then_import_refuses_source(dst, fifo);
-    (void)remove(fifo);
-    free(fifo);
-    free(dst);
 }
 
 TEST(import_json_refuses_dev_zero)
@@ -1984,6 +1978,86 @@ TEST(import_json_refuses_dev_zero)
     char *dst = open_empty_brain();
 
     then_import_refuses_source(dst, "/dev/zero");
+    free(dst);
+}
+
+/* The pipe allowance is the import's alone: fileio_read_regular still refuses a FIFO. */
+TEST(read_regular_still_refuses_a_fifo)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-fifo2.json");
+    char *bytes = NULL;
+    size_t len = 0;
+    int err = 0;
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    ASSERT_EQ_INT(fileio_read_regular(fifo, 16U, &bytes, &len, &err), -1);
+    ASSERT_EQ_INT(err, EINVAL);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+
+TEST(import_json_refuses_a_folder)
+{
+    char *dst = open_empty_brain();
+
+    then_import_refuses_source(dst, "/");
+    free(dst);
+}
+
+/* The writer end of a FIFO that sends doc in two writes with a pause between, after the
+   reader has had time to open and block. The parent holds a write end open first (O_RDWR), so
+   the reader never sees an early end of file. */
+static pid_t start_slow_writer(const char *fifo, const char *doc)
+{
+    enum { PAUSE_NS = 300000000 };
+    int fd = open(fifo, O_RDWR | O_CLOEXEC);
+    size_t half = strlen(doc) / 2U;
+    const struct timespec pause = {.tv_nsec = PAUSE_NS};
+    pid_t pid = 0;
+
+    ASSERT_TRUE(fd >= 0);
+    pid = fork();
+    if (pid == 0) {
+        (void)write(fd, doc, half);
+        (void)nanosleep(&pause, NULL);
+        (void)write(fd, doc + half, strlen(doc) - half);
+        (void)close(fd);
+        _exit(0);
+    }
+    (void)close(fd);
+    return pid;
+}
+
+TEST(import_json_reads_a_fifo_fed_by_a_slow_writer)
+{
+    char *dst = open_empty_brain();
+    char *src = harness_side_path(dst, "-in.json");
+    char *fifo = harness_side_path(dst, "-fifo.json");
+    char doc[TEXT_BUF] = {0};
+    FILE *f = NULL;
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+
+    ASSERT_EQ_INT(write_one_memory_json(src), 0);
+    /* NOLINTNEXTLINE(android-cloexec-fopen) */
+    f = fopen(src, "rb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
+    (void)fclose(f);
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = start_slow_writer(fifo, doc);
+    r = fixed_import(dst, args, 3);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "1");
+    (void)remove(fifo);
+    free(fifo);
+    free(src);
     free(dst);
 }
 
@@ -2151,7 +2225,9 @@ void register_import_formats_tests(void)
     RUN_TEST(import_rejects_two_different_source_flags);
     RUN_TEST(import_rejects_a_repeated_origin);
     RUN_TEST(import_json_missing_file_names_the_path);
-    RUN_TEST(import_json_refuses_a_fifo);
+    RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
+    RUN_TEST(import_json_refuses_a_folder);
+    RUN_TEST(read_regular_still_refuses_a_fifo);
     RUN_TEST(import_json_refuses_dev_zero);
     RUN_TEST(import_json_bad_record_members_of_the_wrong_type);
     RUN_TEST(import_json_actor_with_an_id_is_kept);

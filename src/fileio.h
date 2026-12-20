@@ -74,6 +74,11 @@ void fileio_remove_tree(const char *path);
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno);
 
+/* fileio_read_regular that also reads a FIFO or pipe (a named pipe, <(cmd), /dev/stdin on a
+   pipe), blocking until its writer closes. Still EINVAL for a device, folder or socket. */
+int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
+                       int *sys_errno);
+
 /* fileio_read_regular for a file only its owner may write (decision:2026-11-23-plan33-trust-json-
    owner-mode): also fails, with EPERM, when the file is not owned by the effective user or group
    or others may write it. */

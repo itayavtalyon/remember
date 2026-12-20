@@ -29,6 +29,8 @@ D22, D33, and D34 are amended below. Do not implement the old text. E12.6 is del
 
 ## Context
 
+`--from-json PATH` reads a regular file or a pipe (a FIFO, `<(cmd)`), blocking until the writer closes; a device, folder or socket is `import_parse` (`decision:open-2026-12-19-pr98-nonregular-file-refusal`).
+
 Exactly one of `--from-json`, `--from-md`, `--from-csv`, `--from-db` (P9). Zero or several: `usage`, `import requires exactly one of --from-json, --from-md, --from-csv, --from-db`. A repeated `--from-*` or `--origin`: `usage`, `duplicate <flag>` (P7).
 
 JSON reader: `src/jsonread.c`. Pure. No I/O. Own RFC 8259 reader. No vendored JSON library. Do not use SQLite JSON1 for this. Return a tree with the 1-based line of every value start. Nesting limit 64, one named constant, tested. No document size cap. Read the file whole into memory. Reject trailing garbage, NaN, Infinity, invalid UTF-8, and lone surrogates (D3).
