@@ -9,8 +9,8 @@
 #include "export_format.h"
 #include "normalize.h"
 #include "output.h"
-#include "remember_env.h"
 #include "plugin_trust.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "sync_credential.h"
@@ -2412,12 +2412,14 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     if (strcmp(key, enabled) != 0) {
         return 0;
     }
-    /* No data dir means no folder to check: untrusted, never a pass. */
+    /* No data dir means no folder to check: untrusted, never a pass. The code checked is the
+       folder the registry loads (the env's plugins dir, set whenever the data dir is), not
+       <data dir>/plugins. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
     status = util_resolve_data_dir(app_env(), dir, sizeof(dir), err, sizeof(err)) != 0
                  ? PLUGIN_TRUST_UNTRUSTED
-                 : plugin_trust_check_installed(dir, name, search_path);
+                 : plugin_trust_check_installed(dir, app_env()->pub.plugins_dir, name, search_path);
     if (status == PLUGIN_TRUST_OK) {
         return 0;
     }

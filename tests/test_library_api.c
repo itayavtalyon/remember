@@ -6,6 +6,7 @@
 #include "events.h"
 #include "harness.h"
 #include "normalize.h"
+#include "plugin_trust.h"
 #include "register.h"
 #include "remember.h"
 #include "remember_api.h"
@@ -1228,6 +1229,61 @@ TEST(plugin_enable_null_confirm_does_not_ask)
     reply = call(h, REQ("setting.get",
                         "{\"key\":\"plugin.hooker.enabled\",\"scope\":\"brain\",\"value\":true}"));
     ASSERT_STR_CONTAINS(reply, "true");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+static bool say_yes(void *ctx, const char *kind, const char *name, const char *body)
+{
+    (void)ctx;
+    (void)kind;
+    (void)name;
+    (void)body;
+    return true;
+}
+
+#define ALT_HOOKER                                                                                 \
+    "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","                           \
+    "\"plugin_version\":\"9.9.9\",\"protocol\":1,\"actions\":[" ACTION(ALL_TYPES, "") "]}"
+
+/* decision:2026-12-20-itay-answers (1): the env's plugins_dir is the folder that loads, so it is
+   the folder whose code trust hashes. A trusted hooker in <data>/plugins must not make an
+   untrusted hooker in another plugins_dir pass; trusting the code in that dir does. */
+TEST(enabling_a_plugin_checks_trust_of_the_env_plugins_dir_not_the_data_dir_default)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *reply = NULL;
+    char alt[1024];
+    char manifest[1024];
+    PluginTrustInstalled installed;
+    RememberEnv host;
+
+    given_fixture(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    (void)snprintf(alt, sizeof(alt), "%s/alt-plugins", f.data_dir);
+    (void)snprintf(manifest, sizeof(manifest), "%s/hooker/plugin.json", alt);
+    harness_write_file(manifest, ALT_HOOKER);
+    f.env.plugins_dir = alt;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("setting.set",
+                        "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"plugin_untrusted\"");
+    free(reply);
+    memset(&host, 0, sizeof(host));
+    host.confirm = say_yes;
+    ASSERT_EQ_INT(
+        plugin_trust_load_installed(alt, "hooker", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+        PLUGIN_TRUST_OK);
+    ASSERT_EQ_INT(
+        plugin_trust_allow(f.data_dir, &host, &installed.subject, "2026-12-20T10:00:00.000Z"),
+        PLUGIN_TRUST_OK);
+    plugin_trust_installed_free(&installed);
+    reply = call(h, REQ("setting.set",
+                        "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":true");
     free(reply);
     remember_close(h);
     fixture_free(&f);
@@ -2888,6 +2944,7 @@ void register_library_api_tests(void)
     RUN_TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5);
     RUN_TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built);
     RUN_TEST(plugin_enable_null_confirm_does_not_ask);
+    RUN_TEST(enabling_a_plugin_checks_trust_of_the_env_plugins_dir_not_the_data_dir_default);
     RUN_TEST(plugin_enable_needs_a_name);
     RUN_TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists);
     RUN_TEST(archive_unarchive_sync_rows_answer_unknown_request_type);

@@ -110,7 +110,8 @@ PluginTrustStatus plugin_trust_confirm(const RememberEnv *env, PluginTrustKind k
                                        const char *name, const char *body);
 
 /*
- * An installed plugin's code as a subject: <data dir>/plugins/<name>/plugin.json parsed, one
+ * An installed plugin's code as a subject: <plugins dir>/<name>/plugin.json parsed (the plugins dir
+ * the registry loads from, RememberEnv.plugins_dir, not a path rebuilt from the data dir), one
  * command for each entry (entry order), the distinct needs of the entries. A folder with no
  * plugin.json, a manifest with an error or another name, or a name that is not one path segment
  * is PLUGIN_TRUST_UNHASHABLE: the code of that name cannot be told, so it is not trusted.
@@ -127,15 +128,16 @@ typedef struct PluginTrustInstalled {
     char *manifest_bytes; /* the plugin.json bytes subject.manifest points at */
 } PluginTrustInstalled;
 
-PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
+PluginTrustStatus plugin_trust_load_installed(const char *plugins_dir, const char *name,
                                               PluginTrustKind kind, const char *search_path,
                                               PluginTrustInstalled *out);
 void plugin_trust_installed_free(PluginTrustInstalled *installed);
 
 /* plugin_trust_check of the installed plugin called name, of the kind its record says (a hook's
-   record is kind hook). No record is PLUGIN_TRUST_UNTRUSTED. The built-in is trusted. */
-PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
-                                               const char *search_path);
+   record is kind hook). trust.json is in data_dir, the code in plugins_dir. No record is
+   PLUGIN_TRUST_UNTRUSTED. The built-in is trusted. */
+PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *plugins_dir,
+                                               const char *name, const char *search_path);
 
 /*
  * Hash the code, ask the host (the body of H-9.4, H-9.6: for an update only the needs the old

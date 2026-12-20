@@ -1649,12 +1649,12 @@ static bool fill_subject(PluginTrustInstalled *installed)
 }
 
 // cppcheck-suppress staticFunction ; public API (plugin_trust.h); plans 34 and 35 call it
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the name, the kind, the PATH
-PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugins dir, the name, the kind, the
+// PATH
+PluginTrustStatus plugin_trust_load_installed(const char *plugins_dir, const char *name,
                                               PluginTrustKind kind, const char *search_path,
                                               PluginTrustInstalled *out)
 {
-    char *plugins = join_path(data_dir, "plugins");
     char *json_path = NULL;
     char *bytes = NULL;
     size_t len = 0;
@@ -1662,8 +1662,7 @@ PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *
     PluginParseStatus parsed = PLUGIN_PARSE_SYNTAX;
 
     memset(out, 0, sizeof(*out));
-    out->folder = plugins != NULL ? join_path(plugins, name) : NULL;
-    free(plugins);
+    out->folder = join_path(plugins_dir, name);
     json_path = out->folder != NULL ? join_path(out->folder, "plugin.json") : NULL;
     if (json_path == NULL) {
         plugin_trust_installed_free(out);
@@ -1699,8 +1698,9 @@ PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *
     return PLUGIN_TRUST_OK;
 }
 
-PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
-                                               const char *search_path)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the plugins dir, the name
+PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *plugins_dir,
+                                               const char *name, const char *search_path)
 {
     char *file = plugin_trust_file_path(data_dir);
     TrustDoc doc;
@@ -1725,8 +1725,8 @@ PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char 
         doc_clear(&doc);
         return PLUGIN_TRUST_UNTRUSTED;
     }
-    status =
-        plugin_trust_load_installed(data_dir, name, doc.entries[at].kind, search_path, &installed);
+    status = plugin_trust_load_installed(plugins_dir, name, doc.entries[at].kind, search_path,
+                                         &installed);
     doc_clear(&doc);
     if (status == PLUGIN_TRUST_OK) {
         status = plugin_trust_check(data_dir, &installed.subject);

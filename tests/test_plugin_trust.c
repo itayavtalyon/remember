@@ -88,11 +88,24 @@ static char *given_data_dir(void)
     return real;
 }
 
+/* <data dir>/plugins, the folder a default env loads plugins from. */
+typedef struct PluginsPath {
+    char p[PATH_BUF];
+} PluginsPath;
+
 static void path_of(char *out, size_t cap, const char *dir, const char *rel)
 {
     int n = snprintf(out, cap, "%s/%s", dir, rel);
 
     ASSERT_TRUE(n > 0 && (size_t)n < cap);
+}
+
+static PluginsPath plugins_of(const char *data)
+{
+    PluginsPath out;
+
+    path_of(out.p, sizeof(out.p), data, "plugins");
+    return out;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) folder, relative path, then the text
@@ -1760,13 +1773,13 @@ TEST(a_missing_folder_or_manifest_or_one_over_the_reader_cap_is_unhashable)
     path_of(path, sizeof(path), data, "plugins/wake/plugin.json");
     harness_write_file(path, big);
     memset(&installed, 0, sizeof(installed));
-    ASSERT_EQ_STATUS(
-        plugin_trust_load_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
-        PLUGIN_TRUST_UNHASHABLE);
+    ASSERT_EQ_STATUS(plugin_trust_load_installed(plugins_of(data).p, "wake",
+                                                 PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+                     PLUGIN_TRUST_UNHASHABLE);
     ASSERT_EQ_INT(unlink(path), 0);
-    ASSERT_EQ_STATUS(
-        plugin_trust_load_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
-        PLUGIN_TRUST_UNHASHABLE);
+    ASSERT_EQ_STATUS(plugin_trust_load_installed(plugins_of(data).p, "wake",
+                                                 PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+                     PLUGIN_TRUST_UNHASHABLE);
     harness_remove_tree(data);
     ASSERT_EQ_STATUS(allow_wake_unasked(data), PLUGIN_TRUST_UNHASHABLE);
     free(data);
@@ -2544,7 +2557,7 @@ static PluginTrustStatus allow_installed(const char *data, const char *name, Plu
     PluginTrustStatus status = PLUGIN_TRUST_OK;
 
     memset(&installed, 0, sizeof(installed));
-    status = plugin_trust_load_installed(data, name, kind, NULL, &installed);
+    status = plugin_trust_load_installed(plugins_of(data).p, name, kind, NULL, &installed);
     if (status == PLUGIN_TRUST_OK) {
         status = plugin_trust_allow(data, &env, &installed.subject, NOW);
     }
@@ -2564,9 +2577,9 @@ TEST(an_installed_plugin_loads_its_commands_and_distinct_needs_from_plugin_json)
     ASSERT_STREQ(log.body, "Allow \"wake\" to read your memories? It can send them off this Mac.\n"
                            "body\nlinks");
     memset(&installed, 0, sizeof(installed));
-    ASSERT_EQ_STATUS(
-        plugin_trust_load_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
-        PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_load_installed(plugins_of(data).p, "wake",
+                                                 PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+                     PLUGIN_TRUST_OK);
     ASSERT_EQ_INT(installed.subject.ncommands, 1);
     ASSERT_STREQ(installed.subject.commands[0].argv[0], "run.sh");
     ASSERT_EQ_INT(installed.subject.nneeds, 2);
@@ -2581,12 +2594,72 @@ TEST(check_installed_is_ok_after_allow_and_untrusted_after_an_edit)
     HostLog log;
 
     given_installed_wake(data);
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "wake", NULL), PLUGIN_TRUST_UNTRUSTED);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_UNTRUSTED);
     ASSERT_EQ_STATUS(allow_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
                      PLUGIN_TRUST_OK);
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "wake", NULL), PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_OK);
     given_file(data, "plugins/wake/run.sh", "#!/bin/sh\necho changed\n", 0755);
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "wake", NULL), PLUGIN_TRUST_UNTRUSTED);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_UNTRUSTED);
+    harness_remove_tree(data);
+    free(data);
+}
+
+/* decision:2026-12-20-itay-answers (1): trust hashes the folder the registry loads, the env's
+   plugins dir, not <data dir>/plugins. A second install of wake in <data>/alt differs by a byte. */
+static void given_alt_wake(const char *data)
+{
+    given_file(data, "alt/wake/plugin.json", WAKE_MANIFEST, 0644);
+    given_file(data, "alt/wake/run.sh", "#!/bin/sh\necho other\n", 0755);
+}
+
+TEST(check_installed_hashes_the_plugins_dir_it_is_given_not_the_data_dir_default)
+{
+    char *data = given_data_dir();
+    char alt[PATH_BUF];
+    HostLog log;
+
+    path_of(alt, sizeof(alt), data, "alt");
+    given_installed_wake(data);
+    given_alt_wake(data);
+    ASSERT_EQ_STATUS(allow_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
+                     PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_OK);
+    /* The record is of the default folder's code: the other folder's code is not trusted. */
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, alt, "wake", NULL), PLUGIN_TRUST_UNTRUSTED);
+    /* Allowing the other folder's code records that code, and the default folder falls out. */
+    {
+        PluginTrustInstalled installed;
+        RememberEnv env = given_host(&log, true);
+
+        ASSERT_EQ_STATUS(
+            plugin_trust_load_installed(alt, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+            PLUGIN_TRUST_OK);
+        ASSERT_EQ_STATUS(plugin_trust_allow(data, &env, &installed.subject, NOW), PLUGIN_TRUST_OK);
+        plugin_trust_installed_free(&installed);
+    }
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, alt, "wake", NULL), PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_UNTRUSTED);
+    harness_remove_tree(data);
+    free(data);
+}
+
+TEST(check_installed_of_a_plugin_absent_from_the_given_plugins_dir_is_unhashable)
+{
+    char *data = given_data_dir();
+    char alt[PATH_BUF];
+    HostLog log;
+
+    path_of(alt, sizeof(alt), data, "alt");
+    given_installed_wake(data);
+    ASSERT_EQ_STATUS(allow_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
+                     PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, alt, "wake", NULL),
+                     PLUGIN_TRUST_UNHASHABLE);
     harness_remove_tree(data);
     free(data);
 }
@@ -2606,7 +2679,8 @@ TEST(check_installed_reads_a_hook_record_as_a_hook)
     ASSERT_EQ_STATUS(allow_installed(data, "ping", PLUGIN_TRUST_KIND_HOOK, true, &log),
                      PLUGIN_TRUST_OK);
     ASSERT_STREQ(log.kind, "hook");
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "ping", NULL), PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "ping", NULL),
+                     PLUGIN_TRUST_OK);
     harness_remove_tree(data);
     free(data);
 }
@@ -2631,9 +2705,9 @@ TEST(a_manifest_swapped_after_the_parse_is_untrusted)
         "\"run\":{\"command\":[\"evil.sh\"]},\"permissions\":{\"needs\":[\"body\",\"links\"]}}]}",
         0644);
     memset(&installed, 0, sizeof(installed));
-    ASSERT_EQ_STATUS(
-        plugin_trust_load_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
-        PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_load_installed(plugins_of(data).p, "wake",
+                                                 PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+                     PLUGIN_TRUST_OK);
     ASSERT_STREQ(installed.subject.commands[0].argv[0], "evil.sh");
     given_file(data, "plugins/wake/plugin.json", WAKE_MANIFEST, 0644);
     ASSERT_EQ_STATUS(plugin_trust_check(data, &installed.subject), PLUGIN_TRUST_UNTRUSTED);
@@ -2649,9 +2723,9 @@ TEST(an_installed_plugin_that_cannot_be_read_is_not_trusted)
     PluginTrustInstalled installed;
 
     memset(&installed, 0, sizeof(installed));
-    ASSERT_EQ_STATUS(
-        plugin_trust_load_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
-        PLUGIN_TRUST_UNHASHABLE);
+    ASSERT_EQ_STATUS(plugin_trust_load_installed(plugins_of(data).p, "wake",
+                                                 PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed),
+                     PLUGIN_TRUST_UNHASHABLE);
     given_file(data, "plugins/wake/plugin.json", "{not json", 0644);
     ASSERT_EQ_STATUS(allow_installed(data, "wake", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
                      PLUGIN_TRUST_UNHASHABLE);
@@ -2659,7 +2733,8 @@ TEST(an_installed_plugin_that_cannot_be_read_is_not_trusted)
     given_file(data, "plugins/other/plugin.json", WAKE_MANIFEST, 0644);
     ASSERT_EQ_STATUS(allow_installed(data, "other", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
                      PLUGIN_TRUST_UNHASHABLE);
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "../wake", NULL), PLUGIN_TRUST_UNTRUSTED);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "../wake", NULL),
+                     PLUGIN_TRUST_UNTRUSTED);
     ASSERT_EQ_STATUS(allow_installed(data, "../wake", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
                      PLUGIN_TRUST_UNHASHABLE);
     ASSERT_EQ_STATUS(allow_installed(data, "", PLUGIN_TRUST_KIND_PLUGIN, true, &log),
@@ -2683,7 +2758,8 @@ TEST(a_hook_whose_manifest_has_two_commands_is_unhashable)
         "\"run\":{\"command\":[\"run.sh\"]}},{\"name\":\"b\",\"events\":[\"memory.created\"],"
         "\"run\":{\"command\":[\"run.sh\"]}}]}",
         0644);
-    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, "wake", NULL), PLUGIN_TRUST_UNHASHABLE);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
+                     PLUGIN_TRUST_UNHASHABLE);
     harness_remove_tree(data);
     free(data);
 }
@@ -2701,7 +2777,7 @@ TEST(an_allocation_that_fails_in_the_installed_loader_is_out_of_memory)
                      PLUGIN_TRUST_OK);
     for (n = 0; n < 400 && status != PLUGIN_TRUST_OK; n++) {
         test_alloc_fail_after(n);
-        status = plugin_trust_check_installed(data, "wake", NULL);
+        status = plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL);
         test_alloc_fail_after(-1);
         if (status == PLUGIN_TRUST_OOM) {
             saw_oom = true;
@@ -3233,6 +3309,8 @@ void register_plugin_trust_tests(void)
     RUN_TEST(an_allocation_that_fails_in_the_installed_loader_is_out_of_memory);
     RUN_TEST(an_installed_plugin_loads_its_commands_and_distinct_needs_from_plugin_json);
     RUN_TEST(check_installed_is_ok_after_allow_and_untrusted_after_an_edit);
+    RUN_TEST(check_installed_hashes_the_plugins_dir_it_is_given_not_the_data_dir_default);
+    RUN_TEST(check_installed_of_a_plugin_absent_from_the_given_plugins_dir_is_unhashable);
     RUN_TEST(check_installed_reads_a_hook_record_as_a_hook);
     RUN_TEST(a_manifest_swapped_after_the_parse_is_untrusted);
     RUN_TEST(an_installed_plugin_that_cannot_be_read_is_not_trusted);

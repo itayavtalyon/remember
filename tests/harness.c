@@ -742,6 +742,7 @@ int harness_trust_plugin(const char *name)
     const char *xdg = getenv("XDG_DATA_HOME"); // NOLINT(concurrency-mt-unsafe)
     size_t cap = (xdg != NULL ? strlen(xdg) : 0U) + sizeof("/remember");
     char *data = (char *)malloc(cap);
+    char plugins[PATH_BUFSIZE];
     PluginTrustInstalled installed;
     RememberEnv env;
     PluginTrustStatus status = PLUGIN_TRUST_OOM;
@@ -751,9 +752,10 @@ int harness_trust_plugin(const char *name)
         return -1;
     }
     (void)snprintf(data, cap, "%s/remember", xdg);
+    (void)snprintf(plugins, sizeof(plugins), "%s/plugins", data);
     memset(&env, 0, sizeof(env));
     env.confirm = allow_all;
-    status = plugin_trust_load_installed(data, name, PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed);
+    status = plugin_trust_load_installed(plugins, name, PLUGIN_TRUST_KIND_PLUGIN, NULL, &installed);
     if (status == PLUGIN_TRUST_OK) {
         status = plugin_trust_allow(data, &env, &installed.subject, "2026-11-22T10:00:00.000Z");
     }
