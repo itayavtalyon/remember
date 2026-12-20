@@ -129,15 +129,9 @@ Question: is the non-timeout failure code exactly `plugin_filter_failed`? If not
 
 The plain lines are C-27 and C-28. Print them. Blocks: none. Answered.
 
-### D-09. Hybrid ranking log
+### D-09. Removed
 
-Remember #485. The algorithm, the model, and the failure behavior beyond "built-in plugin, default disabled" are not in logs 007–010.
-
-Plan 25 reserves the built-in name `hybrid`. It is trusted. `plugin.<name>.enabled` defaults to false. Plan 25 does not add a filter entry and does not rank. `plugin add hybrid` fails with `plugin_exists` once that stage exists.
-
-Do not implement the ranker in these plans.
-
-**Who answers:** the hybrid ranking log. Not these plans.
+2026-12-20: this item is withdrawn; the number stays so D-10 and later keep theirs. Itay decided the plugin does not exist yet, so nothing about it is kept here.
 
 ### D-10. API surface v1
 

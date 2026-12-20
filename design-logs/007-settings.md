@@ -48,7 +48,7 @@ Decisions that shape this log, in the words of the decisions:
 - `[decision:settings-scope]` (#444): "Each setting declares scope user, brain or both. User settings live only in user.db. Brain settings, such as sync and hook sync-events, live in the brain settings table and travel with the brain. ... A wrong layer gives setting_scope_mismatch with the correct layer."
 - `[decision:settings-dotted-keys]` (#445): "Settings keys use the lowercase dotted form ... The rename happens before plan 19 ships. There are no aliases for the old colon keys."
 - `[decision:settings-api-readonly]` (#447): MCP and HTTP list, get and explain settings, and never change them.
-- `[decision:hybrid-enable-ask-once]` (#446): the app asks once whether to use hybrid search everywhere, and sets the user setting only when the user agrees. The CLI default stays off until then.
+- `[decision:hybrid-enable-ask-once]` (#446): the app asks once whether to use hybrid search everywhere, and sets the user setting only when the user agrees. The CLI default stays off until then. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - `[decision:plugins-filter-budget]` (#430), `[decision:plugins-budget-defaults]` (#432), `[decision:plugins-chain-cap]` (#436), `[decision:plugins-budget-clip]` (#442): manifest budget, user override up to a 30 s hard cap, 800 ms warm, 10 s cold grace, 1.5 s chain cap, clip to the cap with a warning.
 - `[decision:protocol-oq-1-2]` (#464), OQ-2: a manifest setting declares its scope (`user`, `brain` or `both`), default `user`.
 - `[decision:protocol-nq-14]` (#506): each filter entry has its own budget, and every entry counts toward the chain cap.
@@ -423,7 +423,7 @@ The settings steps:
 - ST-11.1. The Settings window builds its rows from `remember settings explain --all --json` (SS §3.4).
 - ST-11.2. The app writes settings only through `remember_call` (ST-9.3), with `updated_by` `{kind: human, id: null}`.
 - ST-11.3. Next to a value whose `updated_by.kind` is `agent`, the app shows `Changed by an agent, 2 hours ago` and **Undo**. Next to a value whose `updated_by.kind` is `tool`, the app shows `Changed by <name>, 2 hours ago` and **Undo**, where `<name>` is the plugin name from `updated_by.id` `[decision:q4-03]`. **Undo** follows ST-4.7.
-- ST-11.4. The app asks the hybrid question only when the user layer has no `plugin.hybrid.enabled` row. The dialog carries the log 010 H-9.6 sentence (G2-14). **Yes** sets `plugin.hybrid.enabled` to `true` on the user layer. **No** sets it to `false` on the user layer, so the app does not ask again. Closing the window writes nothing, and the app asks again on the next launch (#446 as amended by G-24).
+- ST-11.4. The app asks the hybrid question only when the user layer has no `plugin.hybrid.enabled` row. The dialog carries the log 010 H-9.6 sentence (G2-14). **Yes** sets `plugin.hybrid.enabled` to `true` on the user layer. **No** sets it to `false` on the user layer, so the app does not ask again. Closing the window writes nothing, and the app asks again on the next launch (#446 as amended by G-24). (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - ST-11.5. The app keeps its own UI preferences in its own store, device-only in v1 (#571), and exposes them to agents read-only; only the GUI writes them, tagged `human` (amended 2026-10-22, #739). The app keeps the Cloud token in its own Keychain item, answers the id `keychain` through its token callback (ST-3.4), and sets `remember.sync.credential_helper` to `keychain`. Remember stores the id and never the token.
 
 ## Cross-repo dependencies
@@ -471,7 +471,7 @@ $ remember plugin enable hybrid --scope brain
 7. `remember.plugins.chain_budget` of 45s fails with `setting_out_of_range`.
 8. A manifest with a setting key `enabled` is `plugin_manifest_invalid`.
 9. Any `settings set` with `REMEMBER_HOOK_DEPTH=1` fails with `setting_from_hook`, including a known key. The message is the ST-7.10 sentence.
-10. `settings set plugin.hybrid.enabled true` works (built-in, trusted). For an added plugin whose folder changed after trust, it fails with `plugin_untrusted`.
+10. `settings set plugin.hybrid.enabled true` works (built-in, trusted). For an added plugin whose folder changed after trust, it fails with `plugin_untrusted`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 11. `settings export` then `settings import` into an empty user.db gives an equal export, except `exported_at` and `updated_by`.
 12. A file with one bad value imports every other row, warns `setting_invalid`, and gives that row `result` `skipped`, `reason` `invalid_value`. A file with one unknown key imports every other row, warns `setting_import_skipped`, and gives that row `reason` `unknown_key`.
 13. A brain export holds no user row.
@@ -484,7 +484,7 @@ $ remember plugin enable hybrid --scope brain
 20. Every brain-layer settings write bumps `change_seq` (#543).
 21. `settings get --scope user` on a key that has only a brain row prints `(unset)` and exits 0. JSON `value` is null.
 22. `remember.sync.credential_helper` rejects `~/bin/helper` and accepts `env` and `pass`. With `pass` and `remember-credential-pass` on `PATH`, sync reads its first stdout line. With no such program, sync fails with `sync_credential_unavailable`.
-23. `plugin enable hybrid` writes the user layer. `plugin disable hybrid --scope brain` turns it off in this brain only, and another brain still runs it.
+23. `plugin enable hybrid` writes the user layer. `plugin disable hybrid --scope brain` turns it off in this brain only, and another brain still runs it. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 24. A user.db row written while brain A is open is effective when brain B is open.
 25. `set` of `1500ms`, then `get --value`, prints `1.5s`. `0.5ms` fails with `setting_invalid_value`. A second `set` of the same value writes no history row.
 26. `settings import` of a file with rows of a plugin that is not installed writes the other rows and names the skipped ones. Importing an older brain row over a newer local row keeps the local value.

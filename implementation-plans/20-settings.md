@@ -272,7 +272,7 @@ Assert stored rows, codes, exits, the approved COPY-PENDING lines, and the ST-7.
 | 007-38 | Importing a file with a row of an uninstalled plugin warns `setting_import_skipped`, reason `plugin_not_installed`. It fires once plan 25 exists. Until then, test it with an unknown key. |
 | 007-39 | `reset --all --scope user` without `--yes` fails with `confirmation_required`, changes nothing, and names the number of keys. |
 | no hybrid key | `remember.search.hybrid` is `setting_unknown`. |
-| M-24 | `settings set plugin.hybrid.budget 1s` is exit 2. The fix is the locked M-24 sentence. |
+| M-24 | `settings set plugin.hybrid.budget 1s` is exit 2. The fix is the locked M-24 sentence. | (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 | quota | The 257th brain row is `quota_exceeded` with `detail.quota` `settings_limit`. Assert the locked brain sentence only. |
 
 007 tests 5, 8, 10, 13, 15, 23, 28, 30, and 33 are not this plan. They need sync delivery, the manifest parser, search limits, or HTTP. Plan 21, plan 23, or plan 25 names the ones it owns. Do not stub them green.

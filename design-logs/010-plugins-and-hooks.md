@@ -29,7 +29,7 @@ Baseline: schema `user_version` 5 (log 006). Verified facts:
 - Expired is a bin derived from the clock at read time (003, 005). The engine stores no state change when a memory expires.
 - `store_search` (box copy of `src/store_sqlite.c`, `search_query_exec`) runs one `COUNT` and one `SELECT` of full rows, ordered by `bm25(entries_fts)`, with `LIMIT` and `OFFSET`. It has no stage that returns ids only.
 - remember-mac log 003 (Done) fetches page metadata in the main app and **updates the body** of the saved memory (`store.update(body:)`).
-- PRINCIPLES: local hooks and plugins are in Remember (free). The hooks and plugins UI is in the Fortkeeps apps. Webhooks are in Cloud. Hybrid search is a Remember built-in; URL expansion is a Fortkeeps plugin. Plugins never change writes.
+- PRINCIPLES: local hooks and plugins are in Remember (free). The hooks and plugins UI is in the Fortkeeps apps. Webhooks are in Cloud. Hybrid search is a Remember built-in; URL expansion is a Fortkeeps plugin. Plugins never change writes. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - `[decision:design-log-split]` (#485): one log for plugins and hooks, merged with the old 007.
 
 ## Problem
@@ -71,7 +71,7 @@ Plugins:
 - `[decision:plugins-sidecar-data]` (#456), `[decision:plugins-backfill]` (#457), `[decision:plugins-rebuild-policy]` (#460), `[decision:plugins-partial-index-owned-by-plugin]` (#461), `[decision:protocol-nq-16]` (#507), `[decision:protocol-cf-10]` (#513), `[decision:protocol-cf-6]` (#514), `[decision:protocol-index-version-report]` (#515).
 - `[decision:plugins-mobile-builtin-only]` (#458), `[decision:plugins-open-core-adapters]` (#459), `[decision:plugins-open-builtins]` (#484).
 - `[decision:url-expansion-linked-memory]` (#449): the URL expansion plugin stores fetched content in a new linked memory tagged `source:url`, never edits the original, and skips its own memories with `not_caused_by`. "Today remember-mac edits the original memory and appends the content, so that code must change."
-- `[decision:hybrid-enable-ask-once]` (#446).
+- `[decision:hybrid-enable-ask-once]` (#446). (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 Decisions of 2026-10-18 and 2026-10-19 (Itay) that change this log:
 - `[decision:plugins-degraded-exit-code]` (#516), `[decision:strict-warnings]` (#574): a degraded search or write exits 0 with the warning. With `--strict` or `REMEMBER_STRICT=1`, every plugin and hook degradation warning gives exit 4, including `hook_preflight_failed` and `hook_dispatch_failed` on writes. Exit 4 by default stays only where a command's own job failed in part (`plugin reindex`, the `plugin enable` backfill). *(Superseded 2026-10-22: S-09 changed this; an incomplete `plugin reindex` or `plugin enable` backfill exits 1 with `plugin_backfill_incomplete`, and exit 4 means only that strict saw a warning.)*
@@ -326,14 +326,14 @@ typedef int  (*remember_token_fn)(void *ctx, const char *helper_id, char *buf, s
 ### 10. Install, enable and remove
 
 - H-10.1. Plugins install once per user into `<data dir>/plugins/<name>/` (#454). `plugin add DIR` copies the folder there. `plugin add --dev DIR` uses the folder in place (G-35.9).
-- H-10.2. `plugin add DIR` of a name that is already installed updates that plugin: it asks for confirmation (H-9.4), copies the new folder, records the new hash, and sends `shutdown` with reason `upgrade` to its running processes (G-35.10). `plugin add` of a built-in name fails with `plugin_exists` `[decision:g2-11]`.
+- H-10.2. `plugin add DIR` of a name that is already installed updates that plugin: it asks for confirmation (H-9.4), copies the new folder, records the new hash, and sends `shutdown` with reason `upgrade` to its running processes (G-35.10). `plugin add` of a built-in name fails with `plugin_exists` `[decision:g2-11]`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - H-10.3. `remember hook add NAME --command PATH [ARG…] --event EVENT…` writes `<data dir>/plugins/<name>/plugin.json` with one once-action named `run`. `<name>` is `NAME` after the log 007 ST-1.3 rewrite, and it must match log 007 ST-1.1. The action holds the command, the events, the filter flags, `timeout` (default `60s`, range 1s–1h) and `working_directory` (default `~`) `[decision:s-01]`. `hook add` asks for confirmation (H-9.4). After a true return, it writes `plugin.<name>.enabled` true on the user layer, the same write as `plugin add` (H-10.4). `hook add --disabled` writes nothing to `enabled`.
 - H-10.4. `plugin.<name>.enabled` is an ordinary setting with scopes `user` and `brain` (log 007 ST-5.8). `plugin add` writes `true` on the user layer after the confirmation (#596). `plugin enable NAME [--scope brain]` and `plugin disable NAME [--scope brain]` are shortcuts for `settings set plugin.NAME.enabled true|false`, with no prompt (2026-10-22, M-19 N2).
 - H-10.5. `plugin enable` also clears `disabled_reason` `crash_loop` for the current brain (H-11.8), starts the warm-up (H-11.6), and runs a pending backfill (H-13.4).
 - H-10.6. A brain whose `plugin.<name>.enabled` is true for a plugin that is not installed lists it as `missing` and warns `plugin_missing`.
 - H-10.7. `plugin show NAME` prints the manifest, version, entries, requested needs, trust hash, its settings with values, and which brains in `brains.json` enable it (R2-03).
 - H-10.8. `plugin remove NAME` sends `shutdown` with reason `removed`, deletes the install and its trust record, and keeps every `<brain>.d/plugins/<name>/`. It says so. `plugin remove NAME --delete-data` also deletes `<brain>.d/plugins/<name>/` in the brains of `brains.json`. There is no prompt (H-Q22).
-- H-10.9. Built-in plugins (hybrid search) ship disabled (#448). The app ask-once prompt (log 007 ST-11.4) or `plugin enable` turns them on.
+- H-10.9. Built-in plugins (hybrid search) ship disabled (#448). The app ask-once prompt (log 007 ST-11.4) or `plugin enable` turns them on. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 ### 11. Plugin processes
 
@@ -450,7 +450,7 @@ Outside the transaction, log 007 §10 steps 1, 3 and 4 copy the sidecar files in
 
 | Repo | Change |
 |---|---|
-| remember | Outbox, dispatcher, sweep, the brain list, `hook add`, plugin runtime and trust, the three-stage search, the v6 schema part (§17), the hybrid built-in plugin (#484), the conformance suite (log 009). |
+| remember | Outbox, dispatcher, sweep, the brain list, `hook add`, plugin runtime and trust, the three-stage search, the v6 schema part (§17), the hybrid built-in plugin (#484), the conformance suite (log 009). (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.) |
 | remember-mac | Remove the in-app URL fetch that edits the body (log 003, `URLEnrichment`, the coordinator's `store.update(body:)`). Ship the URL expansion plugin (desktop folder) and its in-app adapter for iOS. The hourly LaunchAgent, `fk-terminal`, the three `RememberEnv` callbacks (Touch ID confirm dialog, dispatch, `keychain` token), the Plugins pane, the toast, the hybrid ask-once prompt, **Empty Trash**. The app a11y items move to remember-mac log 011 as tests (2026-10-22, M-19 N9). |
 | fortkeeps-cloud | Webhooks send the H-3 event message (NQ-13). Cloud-run plugins use PP. The Cloud-built index stays on the server as part of Cloud v1 enhanced search; nothing Cloud-built is downloaded into `plugins/<name>/data/` (2026-10-22, M-13; amends #456's cache sentence). |
 
@@ -529,7 +529,7 @@ Must-pass tests (`tests/`).
 29. One plugin gets `memory.created` then `memory.updated` for one memory: the second run starts only after the first one ends.
 30. A hook `fk-terminal -- ~/bin/fk-wake coder`: editing `fk-wake` after trust gives `plugin_untrusted` and no run.
 31. A write through `remember_call` with a dispatch callback calls it once with the brain path, and runs no fork in the host process.
-32. `plugin add` of an installed name with a new folder shows only the changed needs, asks for confirmation, and restarts the running process. `plugin add` of the name `hybrid` fails with `plugin_exists`.
+32. `plugin add` of an installed name with a new folder shows only the changed needs, asks for confirmation, and restarts the running process. `plugin add` of the name `hybrid` fails with `plugin_exists`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 33. A persistent plugin that sets `REMEMBER_CAUSE_EVENT_ID` and `REMEMBER_HOOK_CHAIN` on its write extends the chain; a loop through it halts at 100.
 34. `plugin reindex` that loses its process mid-stream exits 1 with `plugin_backfill_incomplete`, and a second `reindex` resumes from the last answered batch.
 35. `remember brain list` lists a brain after its first read-write open. `remember brain prune` removes a deleted brain's entry.

@@ -17,7 +17,7 @@ A plugin author runs one entry in the foreground against an installed plugin, or
 
 ## Out of scope
 
-Hybrid in the suite.
+Hybrid in the suite. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 ## Standards
 

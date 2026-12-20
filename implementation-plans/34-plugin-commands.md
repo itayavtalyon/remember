@@ -39,7 +39,7 @@ Synopsis (this plan's commands only):
 - `remember plugin remove NAME [--delete-data]`
 - `remember plugin log NAME [--follow] [--since DURATION]`
 
-Search path: `plugin_search_dirs()` returns, in order, the daemon's plugin dir argument when set (plan 40 fills it; empty here), then `RememberEnv.plugins_dir`. Built-ins (`hybrid`) are always present.
+Search path: `plugin_search_dirs()` returns, in order, the daemon's plugin dir argument when set (plan 40 fills it; empty here), then `RememberEnv.plugins_dir`.
 
 Install: once per user into `<plugins_dir>/<name>/`. `plugin add DIR` copies the folder after a true confirm (plan 33). An installed name updates: confirm, copy, new hash, then `shutdown` reason `upgrade` (sent by plan 36 when processes exist; a no-op here). `plugin add --dev <dir>` uses the folder in place, re-hashes at each start, needs a terminal, and marks searches with `plugin_dev_mode` (C-25).
 

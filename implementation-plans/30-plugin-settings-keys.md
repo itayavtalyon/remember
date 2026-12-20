@@ -32,14 +32,14 @@ Starting code: the branch's uncommitted changes to `src/settings.c`, `src/settin
 
 - The registry type enum gains `SETTING_BOOLEAN` (the plan said `SETTING_TYPE_BOOL`; every member of `SettingType` is `SETTING_<TYPE>`). Stored values are the JSON literals `true` and `false`. `settings set plugin.x.enabled yes` fails with `invalid_value` (the existing C-01 row for a bad value).
 - On every brain open, the engine lists `<plugins_dir>/*/plugin.json`, parses each with plan 25, and registers `plugin.<name>.enabled` (type bool, scopes user and brain, default false) and one key per manifest `settings` item with the item's own type, scopes and default. A manifest that fails to parse registers nothing and is not an error here. `<plugins_dir>` is `<data dir>/plugins` (`decision:g-01`); `RememberEnv` has no `plugins_dir` field yet. A `plugin.json` over 64 KiB, one that is not a regular file, and one that cannot be read register nothing. A plugins folder that exists and cannot be read fails the command.
-- The built-in `hybrid` registers `plugin.hybrid.enabled` on every open, with no manifest.
+- The built-in `hybrid` registers `plugin.hybrid.enabled` on every open, with no manifest. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - A key of a plugin that is not installed behaves as log 007 ST-5.10 states: `setting_unknown`, with C-03's `plugin <name> isn't installed` line. (The plan cited ST-9.6, the rule that plugins read settings and never write them. It says nothing of a missing plugin. The decision wins.) A settings import skips such a row with the C-12 line.
 - `settings explain plugin.x.enabled` names the source plugin.
 
 ## Review points
 
 - The generated keys come from the parsed manifest only; no other file is read.
-- No key is generated for the reserved name `hybrid` other than `plugin.hybrid.enabled`.
+- No key is generated for the reserved name `hybrid` other than `plugin.hybrid.enabled`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 ## Definition of Done
 
@@ -49,7 +49,7 @@ Starting code: the branch's uncommitted changes to `src/settings.c`, `src/settin
 - [x] `manifest_setting_generates_key_with_its_type`.
 - [x] `invalid_manifest_registers_nothing`.
 - [x] `uninstalled_plugin_key_is_unknown_with_the_not_installed_hint` (was `uninstalled_plugin_row_follows_st_9_6`).
-- [x] `hybrid_has_only_enabled_key`.
+- [x] `hybrid_has_only_enabled_key`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - [x] `specs/SETTINGS.md` "Plugin keys" written; `decision:2026-11-11-plugin-enabled-bool` is `state:implemented`.
 - [x] The gate passes on the committed tree (see Gate above).
 
@@ -57,7 +57,7 @@ Starting code: the branch's uncommitted changes to `src/settings.c`, `src/settin
 
 Coder: Sonnet 5.5 session, 2026-11-16. Branch `claude/amazing-jang-fc3ed8`, one commit on main 37badf7. Not pushed, no PR.
 
-**What was built.** `SettingsRegistry` and the five new types in `src/settings.c` and `src/settings.h`. `src/plugin_settings.c` (new): register, unregister, hybrid, and the `plugin.json` reader. `store_set_settings_registry` and `store_settings_registry` in `src/store_sqlite.c` (the store holds a pointer it does not own). `src/remember_app.c` builds the registry after the open (`load_registry`) and frees it after `store_close`. `src/cmd_settings.c`: the type tokens, display, `_bytes` twins, the unknown-plugin line, the new error lines, and a heap-sized list and explain (the old `REGISTRY_CAP` of 64 rows would have overrun with plugin keys). `src/export_format.c` and `src/cmd_export.c`: the registry reaches the settings export row. `src/store_sqlite.c` import: a boolean row is read by its JSON member type, and `SETTING_SKIP_PLUGIN_NOT_INSTALLED`.
+**What was built.** `SettingsRegistry` and the five new types in `src/settings.c` and `src/settings.h`. `src/plugin_settings.c` (new): register, unregister, hybrid, and the `plugin.json` reader. `store_set_settings_registry` and `store_settings_registry` in `src/store_sqlite.c` (the store holds a pointer it does not own). `src/remember_app.c` builds the registry after the open (`load_registry`) and frees it after `store_close`. `src/cmd_settings.c`: the type tokens, display, `_bytes` twins, the unknown-plugin line, the new error lines, and a heap-sized list and explain (the old `REGISTRY_CAP` of 64 rows would have overrun with plugin keys). `src/export_format.c` and `src/cmd_export.c`: the registry reaches the settings export row. `src/store_sqlite.c` import: a boolean row is read by its JSON member type, and `SETTING_SKIP_PLUGIN_NOT_INSTALLED`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 **What the WIP gave.** The type list, the canonical forms, and the single registry idea. Not taken: its process-global table (`plugin_registry_generation`, `plugin_generated_at`), which the manifest parser the WIP was built on no longer has, and its rule that a quote or a backslash is refused in a string.
 

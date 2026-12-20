@@ -40,7 +40,7 @@ A filter past its budget: status `timeout`, code `plugin_filter_timeout`, input 
 
 `data.filters[]`: name, version, status (`applied`, `skipped`, `failed`, `timeout`), time, optional note. Warnings a plugin sends go only to the plugin log and `plugin status`. Warnings Remember raises enter output: `plugin_additions_capped` (C-32), `plugin_note_truncated` (C-33), `plugin_request_trimmed` (C-34). `ranked_by` is `bm25` when no filter applied. When one or more filters applied, it lists each applied `search.results` filter in chain order as `<plugin>/<entry>`, joined with ` > ` (for example `a/x > b/y`); `search.query` filters never appear in it. A filter is `applied` when it ran and answered; one that passes its input through on purpose reports status `skipped` with reason `pass_through` itself, and Remember never compares orders (X5-2 A). Human search prints no extra line when every filter applied. `--explain` prints the filter table and `ranked by` followed by the same `ranked_by` string. `REMEMBER_PROCESSES=0`: built-in C-ABI filters still run.
 
-`plugin.hybrid.enabled` true does not change order (no filter entry).
+`plugin.hybrid.enabled` true does not change order (no filter entry). (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 
 - **Warnings carry a `fix` (E3 B, `decision:2026-11-12-e3-warnings-have-fix-field`).** Every warning this plan prints has a `message` and a non-empty `fix`: `plugin_filter_cold_start`, `plugin_filter_timeout`, `plugin_filter_failed`, `plugin_additions_capped`, `plugin_note_truncated`, `plugin_request_trimmed` and `plugin_chain_capped`. The wording is copy item E3B-1, entries 3, 18 to 20, 23 to 25 and 28, in `decision:2026-11-12-copy-batch-e3b-warning-splits`: the approved sentence stays word for word and only its next step moves into `fix`; the plain line is `remember: warning: <message> <fix>`. `code`, `detail`, exit codes and `--strict` do not change. Itay approved E3B-1 as a whole on 2026-11-12, including every `fix` that is Story Weaver wording (`decision:2026-11-12-copy-batch-e3b-warning-splits`).
 
@@ -55,7 +55,7 @@ A filter past its budget: status `timeout`, code `plugin_filter_timeout`, input 
 - [ ] `cold_start_c29_and_c01` (010 test 22).
 - [ ] `chain_capped_skipped_no_time_budget_capped`.
 - [ ] `same_priority_plugin_then_entry_byte_order`.
-- [ ] `hybrid_enabled_same_order`.
+- [ ] `hybrid_enabled_same_order`. (2026-12-20: the hybrid built-in was removed from the code (Itay); this text is history.)
 - [ ] `ranked_by_lists_every_applied_filter_joined_with_gt` (two applied filters give `a/x > b/y`; one gives `a/x`; none gives `bm25`).
 - [ ] `ranked_by_omits_search_query_filters_and_skipped_filters`.
 - [ ] `pass_through_filter_is_skipped_not_applied`.
