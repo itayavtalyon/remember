@@ -1,7 +1,17 @@
 #ifndef REMEMBER_UTIL_H
 #define REMEMBER_UTIL_H
 
+#include <stdarg.h>
 #include <stddef.h>
+
+/* After the parameter list, so clang-format 18 keeps a pointer return on one line. */
+#ifndef REMEMBER_PRINTF
+#ifdef __GNUC__
+#define REMEMBER_PRINTF(fmt_at, args_at) __attribute__((format(printf, fmt_at, args_at)))
+#else
+#define REMEMBER_PRINTF(fmt_at, args_at)
+#endif
+#endif
 
 /*
  * Memory guard only, far above the 64 KiB post-trim body limit. body_trim_copy
@@ -46,6 +56,11 @@ int util_read_stdin(char **out, size_t *out_len, size_t max_len);
  * failure, or a short buffer.
  */
 int util_absolute_path(const char *path, char *buf, size_t buflen);
+
+/* printf into a new buffer the caller frees. NULL when vsnprintf or malloc fails.
+   The one shared measure-then-write helper (engine layer, so every TU can use it). */
+char *str_vfmt(const char *fmt, va_list vargs) REMEMBER_PRINTF(1, 0);
+char *str_fmt(const char *fmt, ...) REMEMBER_PRINTF(1, 2);
 
 /* ASCII decimal digits only. Rejects empty text, space, any sign, trailing junk, and ERANGE. */
 int util_parse_nonneg(const char *raw, unsigned long long *out);

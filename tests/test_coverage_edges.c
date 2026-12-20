@@ -8,10 +8,12 @@
 #include "register.h"
 #include "store.h"
 #include "test.h"
+#include "test_alloc.h"
 #include "util.h"
 
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1294,9 +1296,79 @@ TEST(harness_sqlite_reads_a_result_longer_than_the_pipe)
     free(db);
 }
 
+/* ---- util: str_fmt / str_vfmt -------------------------------------------- */
+
+TEST(str_fmt_empty_format_gives_empty_string)
+{
+    char *s = str_fmt("");
+    ASSERT_TRUE(s != NULL);
+    ASSERT_STREQ(s != NULL ? s : "x", "");
+    free(s);
+}
+
+TEST(str_fmt_formats_arguments)
+{
+    char *s = str_fmt("%s=%d", "n", 42);
+    ASSERT_TRUE(s != NULL);
+    ASSERT_STREQ(s != NULL ? s : "", "n=42");
+    free(s);
+}
+
+TEST(str_fmt_long_string_over_4_kib)
+{
+    char big[5001];
+    char *s = NULL;
+
+    memset(big, 'a', sizeof(big) - 1U);
+    big[sizeof(big) - 1U] = '\0';
+    s = str_fmt("<%s>", big);
+    ASSERT_TRUE(s != NULL);
+    ASSERT_EQ_INT(s != NULL ? (int)strlen(s) : 0, 5002);
+    ASSERT_TRUE(s != NULL && s[0] == '<' && s[5001] == '>' && s[5002] == '\0');
+    free(s);
+}
+
+TEST(str_fmt_allocation_failure_gives_null)
+{
+    char *s = NULL;
+
+    test_alloc_fail_after(0);
+    s = str_fmt("%s", "x");
+    test_alloc_fail_after(-1);
+    ASSERT_TRUE(s == NULL);
+    free(s); /* also frees s if the check above ever fails */
+}
+
+TEST(str_fmt_encoding_error_gives_null)
+{
+    /* A lone surrogate (U+D800) has no UTF-8 encoding: %ls fails to convert it.
+       __WCHAR_TYPE__ is wchar_t; spelling it so keeps -Wc++-keyword (newer clang) quiet. */
+    static const __WCHAR_TYPE__ bad[] = {(__WCHAR_TYPE__)0xD800, L'\0'};
+    const char *old = setlocale(LC_CTYPE, NULL);
+    char *saved = old != NULL ? strdup(old) : NULL;
+    char *s = NULL;
+
+    if (setlocale(LC_CTYPE, "C.UTF-8") == NULL && setlocale(LC_CTYPE, "en_US.UTF-8") == NULL) {
+        free(saved);
+        return; /* no UTF-8 locale here: nothing to check */
+    }
+    s = str_fmt("%ls", bad);
+    if (saved != NULL) {
+        (void)setlocale(LC_CTYPE, saved);
+    }
+    free(saved);
+    ASSERT_TRUE(s == NULL);
+    free(s);
+}
+
 void register_coverage_edges_tests(void)
 {
     RUN_TEST(harness_sqlite_reads_a_result_longer_than_the_pipe);
+    RUN_TEST(str_fmt_empty_format_gives_empty_string);
+    RUN_TEST(str_fmt_formats_arguments);
+    RUN_TEST(str_fmt_long_string_over_4_kib);
+    RUN_TEST(str_fmt_allocation_failure_gives_null);
+    RUN_TEST(str_fmt_encoding_error_gives_null);
     RUN_TEST(util_resolve_null_buffer_fails);
     RUN_TEST(util_resolve_zero_buflen_fails);
     RUN_TEST(util_resolve_empty_env_falls_through_to_home);

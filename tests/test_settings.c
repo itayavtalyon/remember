@@ -10617,7 +10617,7 @@ TEST(a_string_list_item_that_is_not_text_is_the_text_line)
     cmd_result_free(&got);
 }
 
-/* The error lines build their text with fmt_alloc: each one under every allocation fault. */
+/* The error lines build their text with str_fmt: each one under every allocation fault. */
 TEST(plugin_value_errors_and_the_import_skip_survive_memory_faults)
 {
     char tmpl[] = "/tmp/remember-p30m-XXXXXX";

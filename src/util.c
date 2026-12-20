@@ -4,11 +4,18 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#ifdef REMEMBER_TEST_HOOKS
+#include "test_alloc.h"
+/* Only str_vfmt's malloc joins the fault hook; this TU's other allocations stay as they were. */
+#undef malloc
+#endif
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -470,3 +477,55 @@ int util_parse_nonneg(const char *raw, unsigned long long *out)
     *out = value;
     return 0;
 }
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wallocator-wrappers"
+#endif
+/* Measure, then write. The measure pass uses a copy: a va_list can be
+   consumed only once. NULL when vsnprintf or malloc fails. */
+char *str_vfmt(const char *fmt, va_list vargs)
+{
+    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
+    va_list measure;
+    int wrote = 0;
+    char *buf = NULL;
+
+    va_copy(measure, vargs);
+    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) -- array va_list mismatch */
+    wrote = vsnprintf(NULL, 0, fmt, measure);
+    va_end(measure);
+    if (wrote < 0) {
+        return NULL;
+    }
+#ifdef REMEMBER_TEST_HOOKS
+    /* The shared fault hook, called directly: this TU's other allocations stay unhooked. */
+    buf = (char *)test_alloc_malloc((size_t)wrote + 1U);
+#else
+    buf = (char *)malloc((size_t)wrote + 1U);
+#endif
+    if (buf == NULL) {
+        return NULL;
+    }
+    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) -- array va_list mismatch */
+    if (vsnprintf(buf, (size_t)wrote + 1U, fmt, vargs) != wrote) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+char *str_fmt(const char *fmt, ...)
+{
+    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
+    va_list vargs;
+    char *buf = NULL;
+
+    va_start(vargs, fmt);
+    buf = str_vfmt(fmt, vargs);
+    va_end(vargs);
+    return buf;
+}
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
