@@ -293,7 +293,7 @@ TEST(output_memory_envelope_without_action_lists_only_the_subjects_links)
 {
     Entry e = given_entry();
     const StoreNeighbor links[] = {given_link(OTHER_ID, OTHER_ID, STORE_EDGE_RELATED),
-                             given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_RELATED)};
+                                   given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_RELATED)};
     FILE *f = given_stream();
 
     ASSERT_EQ_INT(output_memory_data(f, NULL, &e, links, 2, NOW), 0);
@@ -668,7 +668,7 @@ TEST(output_links_write_envelope_rejects_a_link_without_a_sync_id)
 TEST(output_links_write_envelope_names_both_supersedes_directions)
 {
     const StoreNeighbor links[] = {given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_SUPERSEDES),
-                             given_link(SUBJECT_ID, NEIGHBOR_ID, STORE_EDGE_SUPERSEDES)};
+                                   given_link(SUBJECT_ID, NEIGHBOR_ID, STORE_EDGE_SUPERSEDES)};
     FILE *f = given_stream();
 
     ASSERT_EQ_INT(output_links_write_data(f, "created", links, 2, NOW), 0);
