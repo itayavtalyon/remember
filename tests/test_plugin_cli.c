@@ -3340,8 +3340,127 @@ TEST(hooks_log_purge_removes_a_log_whose_every_line_is_old)
     home_end(&home);
 }
 
+/* Review of PR 92: a replace whose first rename fails used to roll back by deleting the install. */
+TEST(plugin_add_that_cannot_move_the_old_install_aside_keeps_it)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char src[256];
+    char plugins[600];
+    char manifest[700];
+    const char *add[] = {"plugin", "add", src};
+    char *out = NULL;
+    char *err = NULL;
+    struct stat st;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return; /* root renames through 0555 */
+    }
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(src, sizeof(src), "%s/src", home.root);
+    (void)snprintf(plugins, sizeof(plugins), "%s/remember/plugins", home.root);
+    (void)snprintf(manifest, sizeof(manifest), "%s/wake/plugin.json", plugins);
+    ASSERT_EQ_INT(chmod(plugins, 0555), 0);
+    ASSERT_EQ_INT(run_at(&home, false, add, 3, &out, &err), 1);
+    ASSERT_EQ_INT(chmod(plugins, 0700), 0);
+    ASSERT_EQ_INT(stat(manifest, &st), 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Review of PR 92: remove followed a symlinked plugin folder and emptied what it pointed at. */
+TEST(plugin_remove_unlinks_a_symlinked_folder_and_keeps_its_target)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char folder[600];
+    char target[600];
+    char kept[700];
+    char brain_link[700];
+    const char *rm[] = {"plugin", "remove", "wake", "--delete-data"};
+    char *out = NULL;
+    char *err = NULL;
+    struct stat st;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(target, sizeof(target), "%s/elsewhere", home.root);
+    ASSERT_EQ_INT(mkdir(target, 0700), 0);
+    (void)snprintf(kept, sizeof(kept), "%s/keep.txt", target);
+    harness_write_file(kept, "keep");
+    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/wake", home.root);
+    harness_remove_tree(folder);
+    ASSERT_EQ_INT(symlink(target, folder), 0);
+    (void)snprintf(brain_link, sizeof(brain_link), "%s.d/plugins/wake", home.db);
+    harness_remove_tree(brain_link);
+    ASSERT_EQ_INT(symlink(target, brain_link), 0);
+    ASSERT_EQ_INT(run_at(&home, false, rm, 4, &out, &err), 0);
+    ASSERT_EQ_INT(stat(kept, &st), 0);
+    ASSERT_TRUE(lstat(folder, &st) != 0);
+    ASSERT_TRUE(lstat(brain_link, &st) != 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Review of PR 92: plugin log reads <brain>.d/plugins/<name>/stderr.log; NAME is one segment. */
+TEST(plugin_log_follow_refuses_a_name_that_leaves_the_plugins_folder)
+{
+    Home home = home_begin();
+    char path[700];
+    const char *args[] = {"plugin", "log", "../x", "--follow", "--json"};
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(path, sizeof(path), "%s.d", home.db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/plugins", home.db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/x", home.db);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s.d/x/stderr.log", home.db);
+    harness_write_file(path, "LEAKED\n");
+    plugin_log_set_follow_rounds(0);
+    (void)run_at(&home, false, args, 5, &out, &err);
+    ASSERT_TRUE(strstr(out, "LEAKED") == NULL);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Review of PR 92: an index.json that exists but cannot be read left crash_loop set, exit 0. */
+TEST(plugin_enable_fails_when_index_json_cannot_be_read)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char index[700];
+    const char *on[] = {"plugin", "enable", "wake"};
+    const char *trust[] = {"plugin", "trust", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return; /* root reads through 0000 */
+    }
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(index, sizeof(index), "%s.d/plugins/wake/index.json", home.db);
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(chmod(index, 0), 0);
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, trust, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    ASSERT_EQ_INT(chmod(index, 0600), 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_add_that_cannot_move_the_old_install_aside_keeps_it);
+    RUN_TEST(plugin_remove_unlinks_a_symlinked_folder_and_keeps_its_target);
+    RUN_TEST(plugin_log_follow_refuses_a_name_that_leaves_the_plugins_folder);
+    RUN_TEST(plugin_enable_fails_when_index_json_cannot_be_read);
     RUN_TEST(plugin_search_dirs_orders_the_daemon_dir_first);
     RUN_TEST(plugin_hook_writes_enabled_user_layer);
     RUN_TEST(plugin_hook_disabled_no_row);

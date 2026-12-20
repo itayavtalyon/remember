@@ -312,6 +312,13 @@ static int remove_one(const char *path, const struct stat *st, int type, struct 
 void fileio_remove_tree(const char *path)
 {
     enum { FTW_FDS = 16 };
+    struct stat st;
+
+    /* nftw may follow a symlink given as the root; unlink it and stop. */
+    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
+        (void)unlink(path);
+        return;
+    }
 
     /* ponytail: a file that will not go is left behind as a stray sibling,
        the same state a crash leaves (D17). */

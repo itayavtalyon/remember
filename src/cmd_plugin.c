@@ -590,7 +590,9 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     if (path == NULL) {
         return -1;
     }
-    if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) == 0) {
+    if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
+        rc = err == ENOENT ? 0 : -1; /* no index.json: nothing to clear; unreadable: an error */
+    } else {
         const JsonValue *value = NULL;
 
         if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
@@ -1198,6 +1200,8 @@ static int processes_off(const char *command)
 typedef struct {
     char *dest;
     char *backup;
+    bool ours; /* dest is free for this install: it was absent or its old folder was moved aside */
+    char pad_[7];
 } Slot;
 
 static void slot_clear(Slot *slot)
@@ -1209,6 +1213,7 @@ static void slot_clear(Slot *slot)
 
 static int slot_take(Slot *slot, const char *dest)
 {
+    char *aside = NULL;
     int err = 0;
 
     memset(slot, 0, sizeof(*slot));
@@ -1217,12 +1222,21 @@ static int slot_take(Slot *slot, const char *dest)
         return -1;
     }
     if (!fileio_exists(dest)) {
+        slot->ours = true;
         return 0;
     }
-    slot->backup = fileio_sibling_name(dest, "old", &err);
-    if (slot->backup == NULL || fileio_rename(dest, slot->backup, &err) != 0) {
+    aside = fileio_sibling_name(dest, "old", &err);
+    if (aside == NULL) {
         return -1;
     }
+    /* backup is set only once the rename landed: rollback must not delete an install it never
+       moved aside. */
+    if (fileio_rename(dest, aside, &err) != 0) {
+        free(aside);
+        return -1;
+    }
+    slot->backup = aside;
+    slot->ours = true;
     return 0;
 }
 
@@ -1230,7 +1244,7 @@ static void slot_rollback(Slot *slot)
 {
     int err = 0;
 
-    if (slot->dest != NULL && fileio_exists(slot->dest)) {
+    if (slot->ours && slot->dest != NULL && fileio_exists(slot->dest)) {
         fileio_remove_tree(slot->dest);
     }
     if (slot->backup != NULL) {
