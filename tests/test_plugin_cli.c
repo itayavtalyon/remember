@@ -1083,7 +1083,7 @@ TEST(plugin_list_show_status_and_json)
     drop_run(&out, &err);
     rc = run_at(&home, false, missing, 3, &out, &err);
     ASSERT_EQ_INT(rc, 2);
-    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\"");
+    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
     drop_run(&out, &err);
     rc = run_at(&home, false, usage, 2, &out, &err);
     ASSERT_EQ_INT(rc, 1);
@@ -1894,7 +1894,7 @@ TEST(plugin_edges_for_copy_trust_and_remove)
         }
         harness_write_file(index, "not-json");
         rc = run_at(&home, false, (const char *[]){"plugin", "enable", "wake"}, 3, &out, &err);
-        ASSERT_EQ_INT(rc, 0);
+        ASSERT_EQ_INT(rc, 1); /* a corrupt index.json may still hold crash_loop */
         drop_run(&out, &err);
         out = NULL;
         err = NULL;
@@ -2369,6 +2369,15 @@ TEST(plugin_status_ack_rewrites_the_halt_file_private_and_keeps_other_rows)
     home_end(&home);
 }
 
+/* `plugin hook` never replaces (decision pr92-hook-replaces-plugin, A): drop wake first. */
+static void drop_wake(const Home *home)
+{
+    char folder[600];
+
+    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/wake", home->root);
+    harness_remove_tree(folder);
+}
+
 /* M38, M31: the hook's plugin.json is 0600 and carries the working directory. */
 TEST(plugin_hook_writes_a_private_manifest_with_its_working_directory)
 {
@@ -2394,6 +2403,7 @@ TEST(plugin_hook_writes_a_private_manifest_with_its_working_directory)
     drop_run(&out, &err);
     out = NULL;
     err = NULL;
+    drop_wake(&home);
     ASSERT_EQ_INT(run_at(&home, false, under, 9, &out, &err), 0);
     doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
     (void)snprintf(want, sizeof(want), "\"working_directory\":\"%s/sub\"", home.root);
@@ -2405,6 +2415,7 @@ TEST(plugin_hook_writes_a_private_manifest_with_its_working_directory)
     drop_run(&out, &err);
     out = NULL;
     err = NULL;
+    drop_wake(&home);
     ASSERT_EQ_INT(run_at(&home, false, absolute, 9, &out, &err), 0);
     doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
     ASSERT_TRUE(doc != NULL);
@@ -2439,6 +2450,7 @@ TEST(plugin_hook_timeout_bounds)
     drop_run(&out, &err);
     out = NULL;
     err = NULL;
+    drop_wake(&home);
     ASSERT_EQ_INT(run_at(&home, false, high, 9, &out, &err), 0);
     doc = read_rel(home.root, "/remember/plugins/wake/plugin.json");
     ASSERT_TRUE(doc != NULL);
@@ -3198,7 +3210,7 @@ TEST(plugin_hook_and_remove_refuse_bad_arguments)
     ASSERT_STR_CONTAINS(err, "--event needs a value");
     drop_run(&out, &err);
     ASSERT_EQ_INT(run_at(&home, false, unknown, 8, &out, &err), 1);
-    ASSERT_STR_CONTAINS(err, "unknown option --bogus");
+    ASSERT_STR_CONTAINS(err, "unknown option '--bogus'");
     drop_run(&out, &err);
     ASSERT_EQ_INT(run_at(&home, false, empty_cmd, 7, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "must be a string of 1 to 255 bytes");
@@ -3206,7 +3218,7 @@ TEST(plugin_hook_and_remove_refuse_bad_arguments)
     ASSERT_TRUE(run_at(&home, false, no_name, 2, &out, &err) != 0);
     drop_run(&out, &err);
     ASSERT_EQ_INT(run_at(&home, false, status_none, 3, &out, &err), 2);
-    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\"");
+    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
     drop_run(&out, &err);
     home_end(&home);
 }
@@ -3455,8 +3467,73 @@ TEST(plugin_enable_fails_when_index_json_cannot_be_read)
     home_end(&home);
 }
 
+/* Review of PR 92 (decision:open-2026-12-20-pr92-hook-replaces-plugin, A): hook never replaces. */
+TEST(plugin_hook_refuses_a_name_that_is_already_installed)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char manifest[700];
+    char *before = NULL;
+    char *after = NULL;
+    size_t len = 0;
+    const char *hook[] = {
+        "plugin", "hook", "wake", "--command", "/bin/echo", "--event", "memory.created",
+    };
+    char *out = NULL;
+    char *err = NULL;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(manifest, sizeof(manifest), "%s/remember/plugins/wake/plugin.json", home.root);
+    before = harness_read_file(manifest, &len);
+    ASSERT_TRUE(before != NULL);
+    ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "\"wake\" is already installed, so this hook didn't replace it. To "
+                             "replace it, run 'remember plugin remove wake' to uninstall it, then "
+                             "run this command again.");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, hook, 7, &out, &err), 1);
+    ASSERT_STR_CONTAINS(out, "\"fix\":\"To replace it, run 'remember plugin remove wake'");
+    after = harness_read_file(manifest, &len);
+    ASSERT_TRUE(after != NULL);
+    if (before != NULL && after != NULL) {
+        ASSERT_STREQ(before, after);
+    }
+    free(before);
+    free(after);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
+/* Review of PR 92: an index.json that is not JSON left crash_loop set and exited 0. */
+TEST(plugin_enable_fails_when_index_json_is_not_json)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char index[700];
+    const char *on[] = {"plugin", "enable", "wake"};
+    char *out = NULL;
+    char *err = NULL;
+
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    (void)snprintf(index, sizeof(index), "%s.d/plugins/wake/index.json", home.db);
+    harness_write_file(index, "{not json");
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    drop_run(&out, &err);
+    harness_write_file(index, "[1]");
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't update index.json.");
+    drop_run(&out, &err);
+    harness_write_file(index, "{\"disabled_reason\":\"other\"}");
+    ASSERT_EQ_INT(run_at(&home, false, on, 3, &out, &err), 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_hook_refuses_a_name_that_is_already_installed);
+    RUN_TEST(plugin_enable_fails_when_index_json_is_not_json);
     RUN_TEST(plugin_add_that_cannot_move_the_old_install_aside_keeps_it);
     RUN_TEST(plugin_remove_unlinks_a_symlinked_folder_and_keeps_its_target);
     RUN_TEST(plugin_log_follow_refuses_a_name_that_leaves_the_plugins_folder);

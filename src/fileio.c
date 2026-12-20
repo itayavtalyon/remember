@@ -2,7 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
+#include <fts.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -300,30 +300,28 @@ int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_e
     return 0;
 }
 
-static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
-{
-    (void)st;
-    (void)type;
-    (void)ftw;
-    (void)remove(path);
-    return 0;
-}
-
 void fileio_remove_tree(const char *path)
 {
-    enum { FTW_FDS = 16 };
-    struct stat st;
+    char *root = strdup(path); /* fts_open takes a non-const vector */
+    char *const roots[] = {root, NULL};
+    /* FTS_PHYSICAL without FTS_COMFOLLOW never follows a symlink, the root included; a symlink is
+       reported as FTS_SL and unlinked. No lstat-then-walk gap (a swap in between is not followed). */
+    FTS *walk = root != NULL ? fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, NULL) : NULL;
+    FTSENT *entry = NULL;
 
-    /* nftw may follow a symlink given as the root; unlink it and stop. */
-    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
-        (void)unlink(path);
+    if (walk == NULL) {
+        free(root);
         return;
     }
-
     /* ponytail: a file that will not go is left behind as a stray sibling,
        the same state a crash leaves (D17). */
-    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
-    (void)nftw(path, remove_one, FTW_FDS, FTW_DEPTH | FTW_PHYS);
+    while ((entry = fts_read(walk)) != NULL) {
+        if (entry->fts_info != FTS_D) { /* a folder is removed after its entries (FTS_DP) */
+            (void)remove(entry->fts_accpath);
+        }
+    }
+    (void)fts_close(walk);
+    free(root);
 }
 
 int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)

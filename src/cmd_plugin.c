@@ -595,7 +595,9 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     } else {
         const JsonValue *value = NULL;
 
-        if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
+        if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
+            rc = -1; /* corrupt: crash_loop may still be set, so say so */
+        } else {
             value = reason_member(root, only);
         }
         if (value != NULL && value->src_at + value->src_len <= len) {
@@ -1328,7 +1330,7 @@ static int parse_add(int argc, const char **argv, AddArgs *args)
         if (strcmp(argv[i], "--dev") == 0) {
             args->dev = true;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
             return REMEMBER_ERR;
         } else if (args->dir != NULL) {
             err_msg(DIAG_USAGE, "plugin add takes one directory");
@@ -1725,7 +1727,7 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
             err_fmt(DIAG_USAGE, "%s needs a value", arg);
             rc = -1;
         } else {
-            err_fmt(DIAG_USAGE, "unknown option %s", arg);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", arg);
             rc = -1;
         }
     }
@@ -1870,6 +1872,11 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
         return REMEMBER_ERR;
     }
     *dest = fileio_join(plugins, spec->name, &err);
+    if (*dest != NULL && fileio_exists(*dest)) {
+        free(text);
+        (void)diag_plugin_hook_exists(spec->name);
+        return REMEMBER_ERR;
+    }
     file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
     if (file == NULL || slot_take(slot, *dest) != 0 || mkdir_ok(*dest) != 0 ||
         write_text(file, text) != 0) {
@@ -2521,7 +2528,7 @@ static int parse_status(int argc, const char **argv, StatusArgs *args)
             }
             args->ack = argv[++i];
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "plugin status takes one name");
@@ -2578,7 +2585,7 @@ static int cmd_status(Store *store, bool json, int argc, const char **argv)
     }
     if (args.name != NULL && find_plug(items, n, args.name) == NULL) {
         plugs_free(items, n);
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", args.name);
+        (void)diag_plugin_not_found(args.name);
         return REMEMBER_NOT_FOUND;
     }
     warn_halts(store_path(store), args.name);
@@ -2613,7 +2620,7 @@ static int cmd_show(Store *store, bool json, int argc, const char **argv)
     plug = find_plug(items, n, name);
     if (plug == NULL) {
         plugs_free(items, n);
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
+        (void)diag_plugin_not_found(name);
         return REMEMBER_NOT_FOUND;
     }
     trusted = plugin_trust_check_installed_in(paths.data, paths.plugins, name, path_env());
@@ -2728,7 +2735,7 @@ static int parse_switch(int argc, const char **argv, SwitchArgs *args)
             args->layer =
                 strcmp(argv[++i], "brain") == 0 ? SETTING_LAYER_BRAIN : SETTING_LAYER_USER;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "the command takes one name");
@@ -2810,7 +2817,7 @@ static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
         return REMEMBER_ERR;
     }
     if (!name_ok(name)) {
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
+        (void)diag_plugin_not_found(name);
         return REMEMBER_NOT_FOUND;
     }
     if (data_paths(&paths) != 0) {
@@ -2818,7 +2825,7 @@ static int cmd_trust(const Store *store, bool json, int argc, const char **argv)
     }
     folder = trust_folder(&paths, name, &dev);
     if (folder == NULL) {
-        err_fmt(DIAG_NOT_FOUND, "no plugin \"%s\"", name);
+        (void)diag_plugin_not_found(name);
         return REMEMBER_NOT_FOUND;
     }
     rc = allow_installed(paths.data, folder, name, PLUGIN_TRUST_KIND_PLUGIN, dev,
@@ -2944,7 +2951,7 @@ static int parse_remove(int argc, const char **argv, RemoveArgs *args)
         if (strcmp(argv[i], "--delete-data") == 0) {
             args->wipe = true;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "plugin remove takes one name");
@@ -3360,7 +3367,7 @@ static int parse_log(int argc, const char **argv, LogOpts *opts)
             opts->use_cutoff = true;
             opts->cutoff = time(NULL) - (time_t)(since_ms / MS_PER_SEC);
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option %s", argv[i]);
+            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
             return REMEMBER_ERR;
         } else if (opts->plugin != NULL) {
             err_msg(DIAG_USAGE, "plugin log takes one name");

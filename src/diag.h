@@ -266,6 +266,17 @@ int diag_plugin_untrusted_error(const char *name);
    fix: Install it with 'remember plugin add <folder>'. */
 int diag_plugin_missing(const char *name);
 
+/* no plugin "<name>", fix: Run 'remember plugin list' to see installed plugins. (Story Weaver,
+   2026-12-20, item 11). Exit code is the caller's. */
+int diag_plugin_not_found(const char *name);
+
+/* `plugin hook` of a name that is installed, as a plugin or a hook
+   (decision:open-2026-12-20-pr92-hook-replaces-plugin, A; settled copy).
+   message: "<name>" is already installed, so this hook didn't replace it.
+   fix: To replace it, run 'remember plugin remove <name>' to uninstall it, then run this command
+   again. */
+int diag_plugin_hook_exists(const char *name);
+
 /* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */
 int diag_plugin_loop_halted(const char *name, const char *event_id);
 

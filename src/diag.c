@@ -801,6 +801,37 @@ int diag_plugin_missing(const char *name)
     return rc;
 }
 
+int diag_plugin_not_found(const char *name)
+{
+    char *message = fmt_alloc("no plugin \"%s\"", name);
+
+    if (message == NULL) {
+        return diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
+    }
+    (void)diag_error_fix(DIAG_NOT_FOUND, message,
+                         "Run 'remember plugin list' to see installed plugins.");
+    free(message);
+    return 0;
+}
+
+int diag_plugin_hook_exists(const char *name)
+{
+    char *message = fmt_alloc("\"%s\" is already installed, so this hook didn't replace it.", name);
+    char *fix = fmt_alloc("To replace it, run 'remember plugin remove %s' to uninstall it, then "
+                          "run this command again.",
+                          name);
+
+    if (message == NULL || fix == NULL) {
+        free(message);
+        free(fix);
+        return diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
+    }
+    (void)diag_error_fix(DIAG_INVALID_ARGUMENT, message, fix);
+    free(message);
+    free(fix);
+    return 0;
+}
+
 int diag_plugin_not_installed(const char *name)
 {
     char *message = fmt_alloc("\"%s\" isn't installed, so there was nothing to remove.", name);
