@@ -863,6 +863,13 @@ int diag_schema_too_new_error(StoreSchemaGap gap, const char *cli_version)
                              text.fields, text.nfields);
 }
 
+int diag_import_not_regular(void)
+{
+    return diag_error_fix(DIAG_IMPORT_PARSE,
+                          "can't read the import source: it isn't a regular file.",
+                          "Import reads a file; pass a regular file.");
+}
+
 /* cppcheck-suppress staticFunction ; public API (diag.h); used by tests and later readers */
 int diag_unknown_field(DiagUnknownField field)
 {

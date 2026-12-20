@@ -383,3 +383,7 @@ Plan 30 approved 2026-11-22 (`decision:open-2026-11-17-plan30-plugin-keys-copy`,
 Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
+
+## import_parse, source is not a regular file (pending)
+
+**C-45. PENDING, not approved.** `remember import --from-json` refuses a FIFO or a device such as /dev/zero (`decision:open-2026-12-19-pr98-nonregular-file-refusal`, Itay 2026-12-20). The CLI prints this draft; Copy approves or rewrites it. The fix sentence is the one the decision record quotes; the message sentence is a draft. Plain: `remember: can't read the import source: it isn't a regular file. Import reads a file; pass a regular file.` Code `import_parse`. JSON `message` is `can't read the import source: it isn't a regular file.`; `fix` is `Import reads a file; pass a regular file.`

@@ -266,6 +266,13 @@ typedef struct {
 } DiagUnknownField;
 
 /*
+ * An import source that is not a regular file (a FIFO, a device such as /dev/zero). Error code
+ * import_parse; the wording is pending Itay's approval (COPY-PENDING.md). Returns 0, or -1 when
+ * the error cannot be written.
+ */
+int diag_import_not_regular(void);
+
+/*
  * C-35. Warn once for this path, or once for stdin. The caller keeps reading.
  * Plain is the file line or the stdin line. JSON code is unknown_field.
  * detail is field, then where (the path, or stdin). Returns -1 when name is

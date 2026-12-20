@@ -64,12 +64,6 @@ int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_e
 void fileio_remove_tree(const char *path);
 
 /*
- * Read the whole file at path into a heap buffer (*out_bytes, *out_len).
- * No size cap (plan 23). On failure *out_bytes is NULL and *sys_errno is set.
- */
-int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno);
-
-/*
  * Read the file at path for a file that another program may have replaced
  * (standard:c): opened with O_NONBLOCK, so a FIFO cannot hang the read; only a
  * regular file; at most max_bytes. A symlink to a regular file is followed. On

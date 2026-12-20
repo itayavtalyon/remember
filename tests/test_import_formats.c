@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 /*
  * Plan 23 import formats (suite import_formats). Stage 2: memories through
@@ -1952,6 +1953,40 @@ TEST(import_json_missing_file_names_the_path)
     free(dst);
 }
 
+/* A source that is not a regular file (a FIFO, a device) is refused before any read, so an
+   endless source cannot fill memory (decision 2026-12-20). */
+static void then_import_refuses_source(const char *dst, const char *src)
+{
+    const char *args[] = {"import", "--from-json", src};
+    CmdResult r = run_remember(dst, args, 3, NULL);
+
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STREQ(r.err, "remember: can't read the import source: it isn't a regular file. "
+                        "Import reads a file; pass a regular file.\n");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
+}
+
+TEST(import_json_refuses_a_fifo)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-fifo.json");
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    then_import_refuses_source(dst, fifo);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+
+TEST(import_json_refuses_dev_zero)
+{
+    char *dst = open_empty_brain();
+
+    then_import_refuses_source(dst, "/dev/zero");
+    free(dst);
+}
+
 /* ---- Members of the wrong JSON type are bad records, not a failed import. ---- */
 
 TEST(import_json_bad_record_members_of_the_wrong_type)
@@ -2116,6 +2151,8 @@ void register_import_formats_tests(void)
     RUN_TEST(import_rejects_two_different_source_flags);
     RUN_TEST(import_rejects_a_repeated_origin);
     RUN_TEST(import_json_missing_file_names_the_path);
+    RUN_TEST(import_json_refuses_a_fifo);
+    RUN_TEST(import_json_refuses_dev_zero);
     RUN_TEST(import_json_bad_record_members_of_the_wrong_type);
     RUN_TEST(import_json_actor_with_an_id_is_kept);
     RUN_TEST(import_json_wrong_format_or_version_is_import_parse);

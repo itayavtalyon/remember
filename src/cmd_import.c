@@ -113,6 +113,10 @@ static int import_report_io(const char *path, int sys_errno)
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
+    if (sys_errno == EINVAL) { /* fileio_read_regular: not a regular file */
+        (void)diag_import_not_regular();
+        return REMEMBER_ERR;
+    }
     errno = sys_errno;
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     msg = str_fmt("can't read \"%s\": %s.", path, strerror(sys_errno));
