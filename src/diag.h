@@ -262,7 +262,8 @@ int diag_plugin_untrusted_warning(const char *name);
 int diag_plugin_untrusted_error(const char *name);
 
 /* C-19 (plan 34). message: plugin "<name>" is turned on for this brain but isn't installed.
-   fix: The brain's setting "plugin.<name>.enabled" is still there. */
+   The brain's setting "plugin.<name>.enabled" is still there.
+   fix: Install it with 'remember plugin add <folder>'. */
 int diag_plugin_missing(const char *name);
 
 /* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */

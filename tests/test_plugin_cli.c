@@ -388,8 +388,9 @@ TEST(plugin_missing_c19)
     err = NULL;
     rc = run_at(&home, false, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 0);
-    ASSERT_STR_CONTAINS(err, "plugin \"wake\" is turned on for this brain but isn't installed.");
-    ASSERT_STR_CONTAINS(err, "The brain's setting \"plugin.wake.enabled\" is still there.");
+    ASSERT_STR_CONTAINS(err, "plugin \"wake\" is turned on for this brain but isn't installed. "
+                             "The brain's setting \"plugin.wake.enabled\" is still there.");
+    ASSERT_STR_CONTAINS(err, "Install it with 'remember plugin add <folder>'.");
     ASSERT_STR_CONTAINS(out, "wake");
     ASSERT_STR_CONTAINS(out, "index off");
     ASSERT_STR_CONTAINS(out, "missing");

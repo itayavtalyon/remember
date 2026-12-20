@@ -787,17 +787,17 @@ int diag_plugin_untrusted_error(const char *name)
 
 int diag_plugin_missing(const char *name)
 {
-    char *message =
-        fmt_alloc("plugin \"%s\" is turned on for this brain but isn't installed.", name);
-    char *fix = fmt_alloc("The brain's setting \"plugin.%s.enabled\" is still there.", name);
+    char *message = fmt_alloc("plugin \"%s\" is turned on for this brain but isn't installed. The "
+                              "brain's setting \"plugin.%s.enabled\" is still there.",
+                              name, name);
+    const char *fix = "Install it with 'remember plugin add <folder>'.";
     int rc = -1;
 
-    if (message != NULL && fix != NULL) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(DIAG_WARN_PLUGIN_MISSING,
                                        (DiagSplit){.message = message, .fix = fix}, NULL, 0U);
     }
     free(message);
-    free(fix);
     return rc;
 }
 

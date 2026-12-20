@@ -182,7 +182,7 @@ Sync apply, Cloud, migration, and import. Warning, no fix: `remember: warning: s
 
 ## C-19
 
-`plugin_missing`. `remember: warning: plugin "<name>" is turned on for this brain but isn't installed. The brain's setting "plugin.<name>.enabled" is still there.` Plan 25.
+`plugin_missing`. `remember: warning: plugin "<name>" is turned on for this brain but isn't installed. The brain's setting "plugin.<name>.enabled" is still there. Install it with 'remember plugin add <folder>'.` Plan 25. Fix line decided by Itay 2026-12-16 (A): `Install it with 'remember plugin add <folder>'.`
 
 ## C-20
 
