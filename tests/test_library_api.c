@@ -783,10 +783,14 @@ static char *replace_all(const char *text, const char *from, const char *to)
     }
     w = out;
     while ((at = strstr(text, from)) != NULL) {
-        w += snprintf(w, cap - (size_t)(w - out), "%.*s%s", (int)(at - text), text, to);
+        /* cap holds every replacement: each match consumes at least one input byte. */
+        memcpy(w, text, (size_t)(at - text));
+        w += at - text;
+        memcpy(w, to, strlen(to));
+        w += strlen(to);
         text = at + strlen(from);
     }
-    (void)snprintf(w, cap - (size_t)(w - out), "%s", text);
+    memcpy(w, text, strlen(text) + 1U);
     return out;
 }
 
@@ -2897,13 +2901,26 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
     }
     given_fixture(&f);
     h = given_handle(&f);
-    at = (size_t)snprintf(request, cap,
-                          "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\","
-                          "\"data\":{");
-    for (i = 0; i < MEMBERS; i++) {
-        at += (size_t)snprintf(request + at, cap - at, "%s\"m%d\":1", i > 0 ? "," : "", i);
+    {
+        static const char head[] =
+            "{\"format\":\"remember-message\",\"version\":1,\"type\":\"tag.list\",\"data\":{";
+        static const char tail[] = "}}";
+        char member[32];
+
+        memcpy(request, head, sizeof(head) - 1U);
+        at = sizeof(head) - 1U;
+        for (i = 0; i < MEMBERS; i++) {
+            /* member is at most 12 bytes ("," + "\"m" + 5 digits + "\":1"); cap leaves 16 per
+               member plus 256 slack, so the copy never passes the end. */
+            size_t len =
+                (size_t)snprintf(member, sizeof(member), "%s\"m%d\":1", i > 0 ? "," : "", i);
+
+            ASSERT_TRUE(at + len + sizeof(tail) <= cap);
+            memcpy(request + at, member, len);
+            at += len;
+        }
+        memcpy(request + at, tail, sizeof(tail));
     }
-    (void)snprintf(request + at, cap - at, "}}");
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
     reply = call(h, request);
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
