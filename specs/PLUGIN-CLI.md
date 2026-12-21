@@ -51,7 +51,7 @@ Items marked **OPEN** have no approved sentence, or the remember decision that w
 
 Log 010 H-16.5, `decision:s-09`, `decision:g2-03`.
 
-0 ok, including a warning. 1 usage or error (an unknown option prints P34-19). 2 not found (a name that is not installed prints P34-18). 3 wrong bin (no command here returns it). 4 a warning under `--strict`. 5 no terminal for a confirm (`plugin_approval_required` or `hook_approval_required`).
+0 ok, including a warning. 1 usage or error (an unknown option prints P34-19, with no fix in the plain line). 2 not found (`plugin show`, `status` and `trust` of a name that is not installed print P34-18; `plugin enable` and `disable` print `setting_unknown` with exit 2). 3 wrong bin (no command here returns it). 4 a warning under `--strict`. 5 no terminal for a confirm (`plugin_approval_required` or `hook_approval_required`).
 
 ## Open
 
