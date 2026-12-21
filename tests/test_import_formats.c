@@ -1974,16 +1974,11 @@ static void then_import_refuses(const char *dst, const char *const flag_and_src[
     then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
 }
 
-static void then_import_refuses_source(const char *dst, const char *src)
-{
-    then_import_refuses(dst, (const char *const[]){"--from-json", src});
-}
-
 TEST(import_json_refuses_dev_zero)
 {
     char *dst = open_empty_brain();
 
-    then_import_refuses_source(dst, "/dev/zero");
+    then_import_refuses(dst, (const char *const[]){"--from-json", "/dev/zero"});
     free(dst);
 }
 
@@ -2023,7 +2018,7 @@ TEST(import_json_refuses_a_folder)
 {
     char *dst = open_empty_brain();
 
-    then_import_refuses_source(dst, "/");
+    then_import_refuses(dst, (const char *const[]){"--from-json", "/"});
     free(dst);
 }
 
