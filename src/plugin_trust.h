@@ -2,7 +2,7 @@
 #define REMEMBER_PLUGIN_TRUST_H
 
 #include "plugin_manifest.h"
-#include "remember_env.h"
+#include "remember.h"
 
 #include <stdbool.h>
 #include <stddef.h>
