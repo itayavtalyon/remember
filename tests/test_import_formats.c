@@ -1961,9 +1961,9 @@ TEST(import_json_missing_file_names_the_path)
 
 /* A source that is neither a regular file nor a pipe (a device, a folder) is refused before any
    read, so an endless source cannot fill memory (decision 2026-12-20). */
-static void then_import_refuses(const char *dst, const char *flag, const char *src)
+static void then_import_refuses(const char *dst, const char *const flag_and_src[2])
 {
-    const char *args[] = {"import", flag, src};
+    const char *args[] = {"import", flag_and_src[0], flag_and_src[1]};
     CmdResult r = run_remember(dst, args, 3, NULL);
 
     ASSERT_EQ_INT(r.exit_code, 1);
@@ -1976,7 +1976,7 @@ static void then_import_refuses(const char *dst, const char *flag, const char *s
 
 static void then_import_refuses_source(const char *dst, const char *src)
 {
-    then_import_refuses(dst, "--from-json", src);
+    then_import_refuses(dst, (const char *const[]){"--from-json", src});
 }
 
 TEST(import_json_refuses_dev_zero)
@@ -2011,9 +2011,9 @@ TEST(import_db_refuses_a_fifo_a_device_and_a_folder)
     char *fifo = harness_side_path(dst, "-dbfifo.db");
 
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
-    then_import_refuses(dst, "--from-db", fifo);
-    then_import_refuses(dst, "--from-db", "/dev/zero");
-    then_import_refuses(dst, "--from-db", "/");
+    then_import_refuses(dst, (const char *const[]){"--from-db", fifo});
+    then_import_refuses(dst, (const char *const[]){"--from-db", "/dev/zero"});
+    then_import_refuses(dst, (const char *const[]){"--from-db", "/"});
     (void)remove(fifo);
     free(fifo);
     free(dst);
@@ -2030,8 +2030,15 @@ TEST(import_json_refuses_a_folder)
 /* The writer end of a FIFO that sends doc in two writes with a pause between, after the
    reader has had time to open and block. The parent holds a write end open first (O_RDWR), so
    the reader never sees an early end of file. */
-static pid_t start_slow_writer(const char *fifo, const char *doc)
+typedef struct {
+    const char *fifo;
+    const char *doc;
+} SlowWriter;
+
+static pid_t start_slow_writer(const SlowWriter *w)
 {
+    const char *fifo = w->fifo;
+    const char *doc = w->doc;
     enum { PAUSE_NS = 300000000 };
     int fd = open(fifo, O_RDWR | O_CLOEXEC);
     size_t half = strlen(doc) / 2U;
@@ -2066,10 +2073,12 @@ TEST(import_json_reads_a_fifo_fed_by_a_slow_writer)
     /* NOLINTNEXTLINE(android-cloexec-fopen) */
     f = fopen(src, "rb");
     ASSERT_TRUE(f != NULL);
-    ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
-    (void)fclose(f);
+    if (f != NULL) {
+        ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
+        (void)fclose(f);
+    }
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
-    writer = start_slow_writer(fifo, doc);
+    writer = start_slow_writer(&(SlowWriter){fifo, doc});
     r = fixed_import(dst, args, 3);
     (void)waitpid(writer, NULL, 0);
     ASSERT_EQ_INT(r.exit_code, 0);
