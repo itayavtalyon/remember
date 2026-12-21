@@ -7,7 +7,7 @@
 
 /* The plugin search path (plan 34). Writes the non-empty directories into out, in order:
    the daemon's plugin dir when it is set (plan 40; NULL here), then plugins_dir.
-   The built-in plugin is not a directory. Returns how many were written. */
+   Returns how many were written. */
 size_t plugin_search_dirs(const char *daemon_dir, const char *plugins_dir, const char **out,
                           size_t cap);
 
