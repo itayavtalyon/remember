@@ -1,4 +1,5 @@
 #include "cmd_plugin.h"
+#include "diag.h"
 #include "events.h"
 #include "failing_stream.h"
 #include "harness.h"
@@ -3530,8 +3531,27 @@ TEST(plugin_enable_fails_when_index_json_is_not_json)
     home_end(&home);
 }
 
+/* Both refusals fall back to the out of memory error when a message cannot be built. The first
+   error of a run is the one kept, so each call is the first error of its own run. */
+TEST(plugin_not_found_and_hook_exists_report_out_of_memory)
+{
+    Home home = home_begin();
+    int i = 0;
+
+    for (i = 0; i < 2; i++) {
+        test_alloc_fail_after(i);
+        ASSERT_EQ_INT(diag_plugin_hook_exists("wake"), 0);
+        test_alloc_fail_after(-1);
+    }
+    test_alloc_fail_after(0);
+    ASSERT_EQ_INT(diag_plugin_not_found("wake"), 0);
+    test_alloc_fail_after(-1);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_not_found_and_hook_exists_report_out_of_memory);
     RUN_TEST(plugin_hook_refuses_a_name_that_is_already_installed);
     RUN_TEST(plugin_enable_fails_when_index_json_is_not_json);
     RUN_TEST(plugin_add_that_cannot_move_the_old_install_aside_keeps_it);
