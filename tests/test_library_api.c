@@ -786,7 +786,7 @@ static char *replace_all(const char *text, const char *from, const char *to)
         /* cap holds every replacement: each match consumes at least one input byte. */
         memcpy(w, text, (size_t)(at - text));
         w += at - text;
-        memcpy(w, to, strlen(to));
+        memcpy(w, to, strlen(to) + 1U);
         w += strlen(to);
         text = at + strlen(from);
     }
