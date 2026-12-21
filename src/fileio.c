@@ -356,7 +356,9 @@ bool fileio_is_not_regular(const char *path)
     if (fd < 0) {
         return false;
     }
-    refused = fstat(fd, &st) != 0 || !S_ISREG(st.st_mode);
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        refused = true;
+    }
     (void)close(fd);
     return refused;
 }
