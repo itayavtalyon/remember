@@ -1851,6 +1851,28 @@ static int write_text(const char *path, const char *text)
     return replace_file(path, write_blob, &blob);
 }
 
+/* Whether the name is installed. 0: installed (a copied folder in *folder, or a trust record
+   only, as a dev install has). 1: neither. -1: out of memory (a message was printed). */
+static int installed_how(const Paths *paths, const char *name, char **folder)
+{
+    int err = 0;
+    PluginTrustStatus have = PLUGIN_TRUST_OK;
+
+    *folder = fileio_join(paths->plugins, name, &err);
+    if (*folder != NULL && fileio_is_dir(*folder)) {
+        return 0;
+    }
+    free(*folder);
+    *folder = NULL;
+    /* No copied folder. A trust record (including a dev install) still counts as installed. */
+    have = plugin_trust_check_installed_in(paths->data, paths->plugins, name, path_env());
+    if (have == PLUGIN_TRUST_OOM) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return -1;
+    }
+    return have == PLUGIN_TRUST_UNTRUSTED ? 1 : 0;
+}
+
 /* Writes the hook's plugin.json into its slot and reads it back as a checked manifest. 0, or the
    exit code; the caller rolls the slot back. */
 static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, char **dest,
@@ -1872,11 +1894,6 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
         return REMEMBER_ERR;
     }
     *dest = fileio_join(plugins, spec->name, &err);
-    if (*dest != NULL && fileio_exists(*dest)) {
-        free(text);
-        (void)diag_plugin_hook_exists(spec->name);
-        return REMEMBER_ERR;
-    }
     file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
     if (file == NULL || slot_take(slot, *dest) != 0 || mkdir_ok(*dest) != 0 ||
         write_text(file, text) != 0) {
@@ -1917,6 +1934,7 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
     PluginManifest *man = NULL;
     Slot slot;
     bool write_enabled = true;
+    int how = 0;
     int rc = 0;
 
     memset(&slot, 0, sizeof(slot));
@@ -1930,6 +1948,16 @@ static int cmd_hook(Store *store, bool json, int argc, const char **argv)
         return processes_off(spec.args[0]);
     }
     if (data_paths(&paths) != 0) {
+        return REMEMBER_ERR;
+    }
+    how = installed_how(&paths, spec.name, &dest);
+    free(dest);
+    dest = NULL;
+    if (how < 0) {
+        return REMEMBER_ERR;
+    }
+    if (how == 0) {
+        (void)diag_plugin_hook_exists(spec.name);
         return REMEMBER_ERR;
     }
     rc = hook_stage(&spec, paths.plugins, &slot, &dest, &man);
@@ -2965,28 +2993,6 @@ static int parse_remove(int argc, const char **argv, RemoveArgs *args)
         return REMEMBER_ERR;
     }
     return 0;
-}
-
-/* Whether the name is installed. 0: installed (a copied folder in *folder, or a trust record
-   only, as a dev install has). 1: neither. -1: out of memory (a message was printed). */
-static int installed_how(const Paths *paths, const char *name, char **folder)
-{
-    int err = 0;
-    PluginTrustStatus have = PLUGIN_TRUST_OK;
-
-    *folder = fileio_join(paths->plugins, name, &err);
-    if (*folder != NULL && fileio_is_dir(*folder)) {
-        return 0;
-    }
-    free(*folder);
-    *folder = NULL;
-    /* No copied folder. A trust record (including a dev install) still counts as installed. */
-    have = plugin_trust_check_installed_in(paths->data, paths->plugins, name, path_env());
-    if (have == PLUGIN_TRUST_OOM) {
-        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return -1;
-    }
-    return have == PLUGIN_TRUST_UNTRUSTED ? 1 : 0;
 }
 
 static int cmd_remove(Store *store, bool json, int argc, const char **argv)

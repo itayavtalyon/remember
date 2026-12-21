@@ -2370,13 +2370,15 @@ TEST(plugin_status_ack_rewrites_the_halt_file_private_and_keeps_other_rows)
     home_end(&home);
 }
 
-/* `plugin hook` never replaces (decision pr92-hook-replaces-plugin, A): drop wake first. */
-static void drop_wake(const Home *home)
+/* `plugin hook` never replaces (decision pr92-hook-replaces-plugin, A): remove wake first. */
+static void drop_wake(Home *home)
 {
-    char folder[600];
+    const char *rm[] = {"plugin", "remove", "wake"};
+    char *out = NULL;
+    char *err = NULL;
 
-    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/wake", home->root);
-    harness_remove_tree(folder);
+    ASSERT_EQ_INT(run_at(home, false, rm, 3, &out, &err), 0);
+    drop_run(&out, &err);
 }
 
 /* M38, M31: the hook's plugin.json is 0600 and carries the working directory. */
@@ -3502,6 +3504,35 @@ TEST(plugin_hook_refuses_a_name_that_is_already_installed)
     free(before);
     free(after);
     drop_run(&out, &err);
+    /* A dev plugin has no folder, only a trust record: the hook must not replace that either. */
+    {
+        char devdir[256];
+        char trust[700];
+        const char *add_dev[] = {"plugin", "add", "--dev", devdir};
+        const char *rm[] = {"plugin", "remove", "wake"};
+        const char *wake_hook[] = {"plugin", "hook", "wake", "--command", "/bin/echo", "--event", "memory.created"};
+
+        ASSERT_EQ_INT(run_at(&home, false, rm, 3, &out, &err), 0);
+        drop_run(&out, &err);
+        (void)snprintf(devdir, sizeof(devdir), "%s/devsrc", home.root);
+        write_plugin(devdir, WAKE_DOC);
+        allow_yes();
+        ASSERT_EQ_INT(run_at(&home, false, add_dev, 4, &out, &err), 0);
+        drop_run(&out, &err);
+        (void)snprintf(trust, sizeof(trust), "%s/remember/trust.json", home.root);
+        before = harness_read_file(trust, &len);
+        ASSERT_TRUE(before != NULL);
+        ASSERT_EQ_INT(run_at(&home, false, wake_hook, 7, &out, &err), 1);
+        ASSERT_STR_CONTAINS(err, "\"wake\" is already installed");
+        after = harness_read_file(trust, &len);
+        ASSERT_TRUE(after != NULL);
+        if (before != NULL && after != NULL) {
+            ASSERT_STREQ(before, after);
+        }
+        free(before);
+        free(after);
+        drop_run(&out, &err);
+    }
     home_end(&home);
 }
 
