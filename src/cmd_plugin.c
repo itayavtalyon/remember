@@ -1321,6 +1321,12 @@ typedef struct {
     char pad_[7];
 } AddArgs;
 
+/* The one usage line every plugin option parser prints for an option it does not know. */
+static void unknown_option(const char *arg)
+{
+    err_fmt(DIAG_USAGE, "unknown option '%s'", arg);
+}
+
 static int parse_add(int argc, const char **argv, AddArgs *args)
 {
     int i = 0;
@@ -1330,7 +1336,7 @@ static int parse_add(int argc, const char **argv, AddArgs *args)
         if (strcmp(argv[i], "--dev") == 0) {
             args->dev = true;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
+            unknown_option(argv[i]);
             return REMEMBER_ERR;
         } else if (args->dir != NULL) {
             err_msg(DIAG_USAGE, "plugin add takes one directory");
@@ -1727,7 +1733,7 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
             err_fmt(DIAG_USAGE, "%s needs a value", arg);
             rc = -1;
         } else {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", arg);
+            unknown_option(arg);
             rc = -1;
         }
     }
@@ -2556,7 +2562,7 @@ static int parse_status(int argc, const char **argv, StatusArgs *args)
             }
             args->ack = argv[++i];
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
+            unknown_option(argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "plugin status takes one name");
@@ -2763,7 +2769,7 @@ static int parse_switch(int argc, const char **argv, SwitchArgs *args)
             args->layer =
                 strcmp(argv[++i], "brain") == 0 ? SETTING_LAYER_BRAIN : SETTING_LAYER_USER;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
+            unknown_option(argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "the command takes one name");
@@ -2979,7 +2985,7 @@ static int parse_remove(int argc, const char **argv, RemoveArgs *args)
         if (strcmp(argv[i], "--delete-data") == 0) {
             args->wipe = true;
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
+            unknown_option(argv[i]);
             return REMEMBER_ERR;
         } else if (args->name != NULL) {
             err_msg(DIAG_USAGE, "plugin remove takes one name");
@@ -3373,7 +3379,7 @@ static int parse_log(int argc, const char **argv, LogOpts *opts)
             opts->use_cutoff = true;
             opts->cutoff = time(NULL) - (time_t)(since_ms / MS_PER_SEC);
         } else if (argv[i][0] == '-') {
-            err_fmt(DIAG_USAGE, "unknown option '%s'", argv[i]);
+            unknown_option(argv[i]);
             return REMEMBER_ERR;
         } else if (opts->plugin != NULL) {
             err_msg(DIAG_USAGE, "plugin log takes one name");

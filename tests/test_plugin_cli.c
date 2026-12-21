@@ -1,4 +1,5 @@
 #include "cmd_plugin.h"
+#include "appio.h"
 #include "diag.h"
 #include "events.h"
 #include "failing_stream.h"
@@ -3562,26 +3563,78 @@ TEST(plugin_enable_fails_when_index_json_is_not_json)
     home_end(&home);
 }
 
-/* Both refusals fall back to the out of memory error when a message cannot be built. The first
-   error of a run is the one kept, so each call is the first error of its own run. */
+/* Runs one refusal with the allocation number fail_at failing, and returns what it printed. */
+static char *refusal_output(bool hook, int fail_at)
+{
+    char *buf = NULL;
+    size_t len = 0U;
+    FILE *err = open_memstream(&buf, &len);
+
+    if (err == NULL) {
+        return NULL;
+    }
+    diag_json_end();
+    app_set_streams((AppStreams){.out = NULL, .err = err});
+    test_alloc_fail_after(fail_at);
+    (void)(hook ? diag_plugin_hook_exists("wake") : diag_plugin_not_found("wake"));
+    test_alloc_fail_after(-1);
+    app_set_streams((AppStreams){.out = NULL, .err = NULL});
+    (void)fclose(err);
+    return buf;
+}
+
+/* Both refusals fall back to the out of memory error when a message cannot be built, and that
+   error is printed, not dropped. */
 TEST(plugin_not_found_and_hook_exists_report_out_of_memory)
 {
     Home home = home_begin();
     int i = 0;
+    char *text = NULL;
 
     for (i = 0; i < 2; i++) {
-        test_alloc_fail_after(i);
-        ASSERT_EQ_INT(diag_plugin_hook_exists("wake"), 0);
-        test_alloc_fail_after(-1);
+        text = refusal_output(true, i);
+        ASSERT_TRUE(text != NULL);
+        ASSERT_STR_CONTAINS(text, "remember: out of memory");
+        free(text);
     }
-    test_alloc_fail_after(0);
-    ASSERT_EQ_INT(diag_plugin_not_found("wake"), 0);
-    test_alloc_fail_after(-1);
+    text = refusal_output(false, 0);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_STR_CONTAINS(text, "remember: out of memory");
+    free(text);
+    text = refusal_output(true, -1);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_STR_CONTAINS(text, "\"wake\" is already installed");
+    free(text);
+    home_end(&home);
+}
+
+/* F5 of round 4: every plugin command that reads options prints the same quoted line. */
+TEST(plugin_commands_quote_an_unknown_option)
+{
+    Home home = home_begin();
+    const char *add[] = {"plugin", "add", "--bogus"};
+    const char *rm[] = {"plugin", "remove", "wake", "--bogus"};
+    const char *log[] = {"plugin", "log", "wake", "--bogus"};
+    const char *on[] = {"plugin", "enable", "wake", "--bogus"};
+    const char *status[] = {"plugin", "status", "wake", "--bogus"};
+    const char **cmds[] = {add, rm, log, on, status};
+    const int sizes[] = {3, 4, 4, 4, 4};
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        char *out = NULL;
+        char *err = NULL;
+
+        ASSERT_EQ_INT(run_at(&home, false, cmds[i], sizes[i], &out, &err), 1);
+        ASSERT_STR_CONTAINS(err, "unknown option '--bogus'");
+        drop_run(&out, &err);
+    }
     home_end(&home);
 }
 
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_commands_quote_an_unknown_option);
     RUN_TEST(plugin_not_found_and_hook_exists_report_out_of_memory);
     RUN_TEST(plugin_hook_refuses_a_name_that_is_already_installed);
     RUN_TEST(plugin_enable_fails_when_index_json_is_not_json);
