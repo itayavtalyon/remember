@@ -2888,7 +2888,6 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
     RememberHandle *h = NULL;
     size_t cap = ((size_t)MEMBERS * 16U) + 256U;
     char *request = (char *)malloc(cap);
-    size_t at = 0;
     struct timespec t0;
     struct timespec t1;
     char *reply = NULL;
@@ -2906,6 +2905,7 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
         static const char tail[] = "}}";
         char member[32];
         int i = 0;
+        size_t at = 0;
 
         memcpy(request, head, sizeof(head) - 1U);
         at = sizeof(head) - 1U;
