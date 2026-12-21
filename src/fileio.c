@@ -304,9 +304,13 @@ void fileio_remove_tree(const char *path)
 {
     char *root = strdup(path); /* fts_open takes a non-const vector */
     char *const roots[] = {root, NULL};
-    /* FTS_PHYSICAL without FTS_COMFOLLOW never follows a symlink, the root included; a symlink is
-       reported as FTS_SL and unlinked. No lstat-then-walk gap (a swap in between is not followed). */
-    FTS *walk = root != NULL ? fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, NULL) : NULL;
+    /* FTS_PHYSICAL without FTS_COMFOLLOW: a symlink is never followed, the root included; it is
+       reported as FTS_SL and unlinked. Without FTS_NOCHDIR, fts enters each folder by file
+       descriptor and checks its device and inode, so a folder swapped for a link after it was
+       listed ends the walk (FTS_ERR) instead of being followed. A swap of the root between the
+       open and the first lstat is not detected; the CLI is single-threaded and the folder is the
+       user's own. */
+    FTS *walk = root != NULL ? fts_open(roots, FTS_PHYSICAL, NULL) : NULL;
     FTSENT *entry = NULL;
 
     if (walk == NULL) {
