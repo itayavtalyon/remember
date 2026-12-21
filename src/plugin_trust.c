@@ -6,6 +6,7 @@
 #include "output.h"
 #include "plugin_manifest.h"
 #include "plugin_settings.h"
+#include "remember.h"
 
 #include <dirent.h>
 #include <errno.h>

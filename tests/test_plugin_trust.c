@@ -9,6 +9,7 @@
 #include "plugin_settings.h"
 #include "plugin_trust.h"
 #include "register.h"
+#include "remember.h"
 #include "remember_env.h"
 #include "test.h"
 #include "test_alloc.h"
@@ -102,7 +103,7 @@ static void path_of(char *out, size_t cap, const char *dir, const char *rel)
 
 static PluginsPath plugins_of(const char *data)
 {
-    PluginsPath out;
+    PluginsPath out = {{0}};
 
     path_of(out.p, sizeof(out.p), data, "plugins");
     return out;

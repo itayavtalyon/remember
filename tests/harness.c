@@ -1,6 +1,7 @@
 #include "harness.h"
 
 #include "plugin_trust.h"
+#include "remember.h"
 #include "test.h"
 
 #include <dirent.h>
