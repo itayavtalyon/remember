@@ -401,8 +401,9 @@ static int fifo_wait(int fd)
 
 enum { READ_AGAIN = -2 };
 
-/* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0 bytes
-   before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is as read. */
+/* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0
+   bytes before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is
+   as read. */
 static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
 {
     bool none_yet = got < 0 && errno == EAGAIN;
