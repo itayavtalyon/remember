@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
+#include <sys/ioctl.h> /* IWYU pragma: keep (FIONREAD) */
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>

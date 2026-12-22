@@ -344,7 +344,6 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     char **names = NULL;
     size_t n = 0;
     size_t cap = 0;
-    size_t len = 0;
 
     *out = NULL;
     *nout = 0;
@@ -359,7 +358,6 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
         if (e == NULL) {
             break;
         }
-        len = strlen(e->d_name);
         if (e->d_name[0] == '.') {
             continue; /* ".", "..", and every dot file (.DS_Store) */
         }
@@ -376,7 +374,7 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
             names = grown;
             cap = next;
         }
-        names[n] = import_dup_bytes(e->d_name, len);
+        names[n] = import_dup_bytes(e->d_name, strlen(e->d_name));
         if (names[n] == NULL) {
             names_free(names, n);
             (void)closedir(d);
