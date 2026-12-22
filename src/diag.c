@@ -187,6 +187,7 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_SWEEP_FAILED] = "sweep_failed",
     [DIAG_WARN_BRAINS_JSON_UNREADABLE] = "brains_json_unreadable",
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "plugin_untrusted",
+    [DIAG_WARN_IMPORT_ENTRY_SKIPPED] = "import_entry_skipped",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -206,6 +207,7 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_SWEEP_FAILED] = "warning: ",
     [DIAG_WARN_BRAINS_JSON_UNREADABLE] = "warning: ",
     [DIAG_WARN_PLUGIN_UNTRUSTED] = "warning: ",
+    [DIAG_WARN_IMPORT_ENTRY_SKIPPED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
@@ -780,6 +782,26 @@ int diag_sweep_failed(const char *path)
             DIAG_WARN_SWEEP_FAILED,
             (DiagSplit){.message = message, .fix = "It will run again after your next command."},
             NULL, 0U);
+    }
+    free(message);
+    return rc;
+}
+
+/* Draft wording (COPY-PENDING.md, plan 23a): the entry and why it was left out. */
+int diag_import_entry_skipped(DiagEntrySkipped entry)
+{
+    static const char k_message[] = "\"%s\" was skipped (%s).";
+    const DiagDetailField detail[] = {
+        {.name = "entry", .value = entry.name},
+        {.name = "reason", .value = entry.reason},
+    };
+    char *message = str_fmt(k_message, entry.name, entry.reason);
+    int rc = -1;
+
+    if (message != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_IMPORT_ENTRY_SKIPPED,
+                                       (DiagSplit){.message = message, .fix = NULL}, detail,
+                                       sizeof detail / sizeof detail[0]);
     }
     free(message);
     return rc;

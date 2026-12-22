@@ -383,3 +383,11 @@ Plan 30 approved 2026-11-22 (`decision:open-2026-11-17-plan30-plugin-keys-copy`,
 Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
+
+## Plan 23a drafts (PENDING, Story Weaver)
+
+Printed, not approved. Settled 2026-12-20 (Story Weaver, `decision:open-2026-12-15-plan-23a`) and not pending: the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
+
+| Status | Code | Draft text | Where |
+|---|---|---|---|
+| PENDING | `import_entry_skipped` (warning) | Plain `remember: warning: "<entry>" was skipped (<reason>).` JSON `message` `"<entry>" was skipped (<reason>).`, no `fix`, `detail` `{entry, reason}`. `<entry>` is the path inside the import folder; `<reason>` is `symlink`, `directory`, `device` or `other` (a socket), printed as the bare code. | `diag_import_entry_skipped` in `src/diag.c`; `--from-md` (`decision:2026-12-22-markdown-import-any-readable-entry`). Question: `decision:open-2026-12-22-pr96-skipped-entry-wording`. |

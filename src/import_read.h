@@ -68,12 +68,20 @@ typedef struct {
     char pad_[IMPORT_TAIL_PAD];
 } ImportLink;
 
+/* A folder entry the Markdown reader did not read (warning import_entry_skipped). */
+typedef struct {
+    char *name;         /* the entry's path inside the folder (heap) */
+    const char *reason; /* symlink, device, directory or other (static) */
+} ImportSkipped;
+
 typedef struct {
     char *brain_id; /* lowercase, or NULL when absent */
     ImportMemory *entries;
     size_t nentries;
     ImportLink *links;
     size_t nlinks;
+    ImportSkipped *skipped; /* Markdown: the entries left out, in folder order */
+    size_t nskipped;
     char *settings_doc; /* nested remember-settings-export JSON, or NULL */
     size_t settings_len;
     char *unknown_field; /* first unknown member name (heap), or NULL */

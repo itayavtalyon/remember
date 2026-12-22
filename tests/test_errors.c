@@ -266,7 +266,7 @@ static const char *const k_warning_codes[] = {
     "setting_invalid",        "flag_meaning_changed",     "unknown_field",
     "setting_import_skipped", "schema_too_new_read_only", "brain_id_cloned",
     "brain_missing",          "plugin_unsupported",       "sweep_failed",
-    "brains_json_unreadable", "plugin_untrusted",
+    "brains_json_unreadable", "plugin_untrusted",         "import_entry_skipped",
 };
 
 TEST(warning_catalog_round_trips_every_code)

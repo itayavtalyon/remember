@@ -117,7 +117,7 @@ CSV accepts a file with or without the BOM, and with CRLF or LF. Export always w
 
 `conflicts.origin` is the basename of the `--from-*` path. For `--from-md` it is the folder name. `--origin LABEL` overrides it. Maximum 64 bytes. Longer is exit 1 `usage` and `origin is too long (max 64 bytes)`. `conflicts --json` includes `origin` after `created_at`.
 
-`--from-md`: when `memories/`, `expired/`, or `deleted/` exists, import only `*.md` directly inside those three directories. Otherwise import only `*.md` directly in the directory. No recursion. Ignore `README.txt` and every other file.
+`--from-md`: when `memories/`, `expired/`, or `deleted/` exists as a real folder (a symlink to one counts as missing), import the entries directly inside those three folders. Otherwise import the entries directly in the folder, except `settings.json`. An entry is read when it can be read as text, whatever its name or extension (`decision:2026-12-22-markdown-import-any-readable-entry`); dot files are left out. A symlink, a folder, a device or a socket is skipped with a warning `import_entry_skipped`. No recursion. Beside bin folders, ignore `README.txt` and every other file. [Amended by plan 23a.]
 
 Import of a `remember-export` into an empty brain writes the file's `brain_id`, unless `brains.json` lists an existing brain with that id. Plan 25 owns `brains.json`. Until plan 25, there is no list, so an empty-brain import writes the file's `brain_id`. Import into a brain that already has rows keeps the target `brain_id` (JE-3.11).
 

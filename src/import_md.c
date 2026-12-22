@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "test_alloc.h" /* IWYU pragma: keep */
 
@@ -20,7 +21,7 @@
  * front matter (D32) and a body. The front matter lines are `<field>: <JSON>`.
  */
 
-enum { MD_FIRST_CAP = 32, MD_NAME_MIN = 4, MD_BINS = 3 };
+enum { MD_FIRST_CAP = 32, MD_BINS = 3 };
 
 /* The three bin folders export writes, in the order import reads them. */
 static const char *const k_bin_dirs[MD_BINS] = {"memories", "expired", "deleted"};
@@ -334,12 +335,8 @@ static void names_free(char **names, size_t n)
     free((void *)names);
 }
 
-static bool ends_with_md(const char *name, size_t len)
-{
-    return (bool)(len >= (size_t)MD_NAME_MIN && strcmp(name + len - 3U, ".md") == 0);
-}
-
-/* The *.md names directly inside dir (heap, sorted). -1 with *sys_errno on failure. */
+/* The names directly inside dir, but not dot files (heap, sorted). -1 with *sys_errno on
+   failure. */
 static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno)
 {
     DIR *d = opendir(dir);
@@ -359,8 +356,8 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     while ((e = readdir(d)) != NULL) {
         size_t len = strlen(e->d_name);
 
-        if (!ends_with_md(e->d_name, len)) {
-            continue;
+        if (e->d_name[0] == '.') {
+            continue; /* ".", "..", and every dot file (.DS_Store) */
         }
         if (n == cap) {
             size_t next = (cap == 0U) ? (size_t)MD_FIRST_CAP : cap * 2U;
@@ -393,9 +390,95 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     return 0;
 }
 
-/* Every *.md directly in <dir>/<sub> (sub NULL: dir itself). 1 fine, 0 not an export (a NUL),
-   -1 with *sys_errno. Only regular files count: a folder, a FIFO, a symlink named x.md is not
-   read. */
+const char *import_entry_skip_reason(mode_t mode)
+{
+    if (S_ISREG(mode) || S_ISFIFO(mode)) {
+        return NULL;
+    }
+    if (S_ISLNK(mode)) {
+        return "symlink";
+    }
+    if (S_ISDIR(mode)) {
+        return "directory";
+    }
+    if (S_ISCHR(mode) || S_ISBLK(mode)) {
+        return "device";
+    }
+    return "other";
+}
+
+/* A folder entry: where it is on disk, and its path inside the folder (what a message shows). */
+typedef struct {
+    const char *path;
+    const char *rel;
+} EntryRef;
+
+/* Note that the entry was left out. false out of memory. */
+static bool skipped_add(ImportDoc *doc, const EntryRef *entry, const char *reason)
+{
+    ImportSkipped *grown =
+        (ImportSkipped *)realloc((void *)doc->skipped, (doc->nskipped + 1U) * sizeof(*grown));
+
+    if (grown == NULL) {
+        return false;
+    }
+    doc->skipped = grown;
+    grown[doc->nskipped].name = import_dup_bytes(entry->rel, strlen(entry->rel));
+    if (grown[doc->nskipped].name == NULL) {
+        return false;
+    }
+    grown[doc->nskipped].reason = reason;
+    doc->nskipped++;
+    return true;
+}
+
+/* One entry's text into doc. 1 fine, 0 not an export (a NUL), -1 with *sys_errno. */
+static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
+{
+    char *bytes = NULL;
+    size_t len = 0;
+    int rc = 1;
+
+    if (fileio_read_entry(entry->path, &bytes, &len, sys_errno) != 0) {
+        return -1;
+    }
+    if (memchr(bytes, '\0', len) != NULL) {
+        rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
+    } else {
+        rc = file_read(doc, cap, bytes, len, entry->rel);
+        if (rc < 0) {
+            *sys_errno = ENOMEM;
+        }
+    }
+    free(bytes);
+    return rc;
+}
+
+/* One entry of a folder: read, or noted as skipped. A symlink is never followed. 1 fine, 0 not
+   an export, -1 with *sys_errno. */
+static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
+{
+    struct stat st;
+    const char *reason = NULL;
+
+    if (lstat(entry->path, &st) != 0) {
+        *sys_errno = errno;
+        return -1;
+    }
+    reason = import_entry_skip_reason(st.st_mode);
+    if (reason == NULL) {
+        return entry_read(doc, cap, entry, sys_errno);
+    }
+    if (!skipped_add(doc, entry, reason)) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    return 1;
+}
+
+/* Every readable entry directly in <dir>/<sub> (sub NULL: dir itself, without its
+   settings.json). 1 fine, 0 not an export (a NUL), -1 with *sys_errno. No recursion. A symlink,
+   folder, device or socket is noted and skipped; a FIFO is read as a stream. */
 static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char *sub,
                        int *sys_errno)
 {
@@ -418,26 +501,13 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
         char *path = fileio_join(where, names[i], sys_errno);
         char *rel = (sub != NULL) ? fileio_join(sub, names[i], sys_errno)
                                   : import_dup_bytes(names[i], strlen(names[i]));
-        char *bytes = NULL;
-        size_t len = 0;
 
         if (path == NULL || rel == NULL) {
             *sys_errno = ENOMEM;
             rc = -1;
-        } else if (fileio_is_plain_file(path)) {
-            /* The descriptor is checked too: a FIFO put there after lstat is EINVAL, not a hang. */
-            if (fileio_read_regular(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
-                rc = -1;
-            } else if (memchr(bytes, '\0', len) != NULL) {
-                rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
-            } else {
-                rc = file_read(doc, cap, bytes, len, rel);
-                if (rc < 0) {
-                    *sys_errno = ENOMEM;
-                }
-            }
+        } else if (sub != NULL || strcmp(names[i], "settings.json") != 0) {
+            rc = entry_take(doc, cap, &(EntryRef){.path = path, .rel = rel}, sys_errno);
         }
-        free(bytes);
         free(path);
         free(rel);
     }
@@ -461,7 +531,7 @@ static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
             *sys_errno = ENOMEM;
             return -1;
         }
-        if (fileio_is_dir(sub)) {
+        if (fileio_is_real_dir(sub)) { /* a symlinked bin folder counts as missing (R5 B) */
             any = true;
             rc = folder_read(doc, &cap, dir, k_bin_dirs[b], sys_errno);
         }

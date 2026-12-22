@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 /*
  * What the three file readers share (plan 23, plan 23a). Private to the readers:
@@ -42,6 +43,11 @@ typedef struct {
  * and is the caller's to refuse.
  */
 bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLinkSource *src);
+
+/* Why a folder entry of this file type is not read: "symlink", "directory", "device" (a
+   character or block device) or "other" (a socket); NULL for a regular file or a FIFO, which
+   are read. */
+const char *import_entry_skip_reason(mode_t mode);
 
 /* Whole-file failure: "<base>" isn't a remember export. Returns 0. */
 int import_not_export(ImportDoc *doc, const char *base);

@@ -86,6 +86,7 @@ typedef enum {
     DIAG_WARN_SWEEP_FAILED,             /* plan 32: the expiry sweep after a command failed */
     DIAG_WARN_BRAINS_JSON_UNREADABLE,   /* plan 26: an open could not read brains.json */
     DIAG_WARN_PLUGIN_UNTRUSTED,         /* C-17, plan 33: the code changed, so it did not run */
+    DIAG_WARN_IMPORT_ENTRY_SKIPPED,     /* plan 23a: a folder entry that is not read as text */
     DIAG_WARN_COUNT
 } DiagWarning;
 
@@ -258,6 +259,16 @@ int diag_plugin_untrusted_error(const char *name);
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it
    (decision:open-2026-11-18-plan32-sweep-failed-copy). path is the brain's path. */
 int diag_sweep_failed(const char *path);
+
+/* An import folder entry that was not read (plan 23a, decision:2026-12-22-markdown-import-any-
+   readable-entry). name is the entry's path inside the folder; reason is symlink, device,
+   directory or other. The wording is a draft until Story Weaver words it (COPY-PENDING.md). */
+typedef struct {
+    const char *name;
+    const char *reason;
+} DiagEntrySkipped;
+
+int diag_import_entry_skipped(DiagEntrySkipped entry);
 
 /* path NULL is stdin. name is the unknown field. */
 typedef struct {

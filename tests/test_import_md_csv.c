@@ -2,15 +2,24 @@
 #include "fixture_roundtrip.h"
 #include "harness.h"
 #include "import_read.h"
+#include "import_reader.h"
 #include "register.h"
 #include "test.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0 /* macOS: no such flag */
+#endif
 
 #include "test_alloc.h" /* last: it wraps malloc for the sweeps below */
 
@@ -745,7 +754,7 @@ static void drop_dir(char *dir)
     free(dir);
 }
 
-TEST(import_md_reads_the_three_bin_folders_and_nothing_else)
+TEST(import_md_reads_the_three_bin_folders_and_nothing_beside_them)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-md");
@@ -754,14 +763,14 @@ TEST(import_md_reads_the_three_bin_folders_and_nothing_else)
     put(dir, "memories/a.md", MD_A);
     put(dir, "expired/b.md", FM(ID_B, "[]") "Beta\n");
     put(dir, "deleted/c.md", FM(FIXTURE_ID("0000000000c3"), "[]") "Gamma\n");
-    put(dir, "memories/README.txt", "ignored");
-    put(dir, "memories/sub/d.md", FM(FIXTURE_ID("0000000000d4"), "[]") "Deep\n");
     put(dir, "e.md", FM(FIXTURE_ID("0000000000e5"), "[]") "Root file beside bin folders\n");
+    put(dir, "README.txt", "not a memory");
     put(dir, "manifest.json", "{}");
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":3,");
     ASSERT_STR_CONTAINS(r.out, "\"skipped\":0,");
+    ASSERT_TRUE(strstr(r.out, "import_entry_skipped") == NULL);
     then_query(dst, "SELECT group_concat(body, '~') FROM (SELECT body FROM entries ORDER BY id);",
                "Alpha~Beta~Gamma");
     cmd_result_free(&r);
@@ -769,7 +778,26 @@ TEST(import_md_reads_the_three_bin_folders_and_nothing_else)
     free(dst);
 }
 
-TEST(import_md_without_bin_folders_reads_md_files_in_the_folder)
+/* decision:2026-12-22-markdown-import-any-readable-entry: no check of the name or extension. */
+TEST(import_md_reads_any_entry_that_can_be_read_as_text)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-any");
+    CmdResult r;
+
+    put(dir, "memories/notes.txt", "A note\n");
+    put(dir, "memories/noext", FM(ID_B, "[]") "No extension\n");
+    put(dir, "memories/README.txt", "A readme in a bin folder is a memory");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":3,");
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "3");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_without_bin_folders_reads_every_entry_in_the_folder_but_settings_json)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-flat");
@@ -777,10 +805,32 @@ TEST(import_md_without_bin_folders_reads_md_files_in_the_folder)
 
     put(dir, "a.md", MD_A);
     put(dir, "b.txt", FM(ID_B, "[]") "Not markdown\n");
-    put(dir, "sub/c.md", FM(FIXTURE_ID("0000000000c3"), "[]") "Deep\n");
+    put(dir, "settings.json",
+        SETTINGS_DOC(SETTING_ROW("remember.search.max_results", "9", "null")));
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,");
+    then_query(dst, "SELECT group_concat(body, '~') FROM (SELECT body FROM entries ORDER BY id);",
+               "Alpha~Not markdown");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* Dot files (.DS_Store) are left out without a word. */
+TEST(import_md_skips_dot_files_silently)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-dot");
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    put(dir, ".md", "---\nid: \"" ID_B "\"\n---\nshort name\n");
+    put(dir, ".DS_Store", "bud1");
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
-    then_query(dst, "SELECT body FROM entries;", "Alpha");
+    ASSERT_STR_CONTAINS(r.out, "\"errors\":[],\"settings\"");
+    ASSERT_TRUE(strstr(r.out, "import_entry_skipped") == NULL);
     cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
@@ -1111,7 +1161,22 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
     free(dst);
 }
 
-TEST(import_md_reads_only_plain_files_named_md)
+/* A warning import_entry_skipped for one entry, in the JSON envelope. */
+static void then_skipped(const CmdResult *r, const char *entry, const char *reason)
+{
+    char want[WANT_BUF];
+
+    (void)snprintf(
+        want, sizeof want,
+        "{\"code\":\"import_entry_skipped\",\"message\":\"\\\"%s\\\" was skipped (%s).\","
+        "\"detail\":{\"entry\":\"%s\",\"reason\":\"%s\"}}",
+        entry, reason, entry, reason);
+    ASSERT_STR_CONTAINS(r->out, want);
+}
+
+/* decision:2026-12-22-markdown-import-any-readable-entry: a symlink (never followed) and a
+   folder are skipped, one warning each, and the import still succeeds. */
+TEST(import_md_skips_symlinks_and_folders_with_one_warning_each)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-plain");
@@ -1121,15 +1186,220 @@ TEST(import_md_reads_only_plain_files_named_md)
     put(dir, "a.md", MD_A);
     (void)snprintf(path, sizeof path, "%s/folder.md", dir);
     ASSERT_EQ_INT(mkdir(path, DIR_MODE), 0);
-    (void)snprintf(path, sizeof path, "%s/fifo.md", dir);
-    ASSERT_EQ_INT(mkfifo(path, 0600), 0);
     (void)snprintf(path, sizeof path, "%s/link.md", dir);
     ASSERT_EQ_INT(symlink("a.md", path), 0);
-    put(dir, ".md", "---\nid: \"" ID_B "\"\n---\nshort name is not x.md\n");
+    (void)snprintf(path, sizeof path, "%s/dangling", dir);
+    ASSERT_EQ_INT(symlink("nowhere", path), 0);
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
     ASSERT_STR_CONTAINS(r.out, "\"skipped\":0,");
+    then_skipped(&r, "dangling", "symlink");
+    then_skipped(&r, "folder.md", "directory");
+    then_skipped(&r, "link.md", "symlink");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_a_skipped_entry_is_a_warning_in_the_plain_output_too)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-plainwarn");
+    char path[PATH_BUF];
+    const char *args[] = {"import", "--from-md", dir};
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/link", dir);
+    ASSERT_EQ_INT(symlink("a.md", path), 0);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.err, "remember: warning: \"link\" was skipped (symlink).");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A socket is no text, and no symlink, folder or device: reason other. */
+TEST(import_md_skips_a_socket_as_other)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-sock");
+    char path[PATH_BUF];
+    struct sockaddr_un addr;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CmdResult r;
+
+    if (fd < 0) {
+        ASSERT_TRUE(fd >= 0);
+        return;
+    }
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/s", dir);
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    ASSERT_TRUE(strlen(path) < sizeof addr.sun_path);
+    (void)snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+    ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_skipped(&r, "s", "other");
+    cmd_result_free(&r);
+    (void)close(fd);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A device file cannot be made without root, so the classifier is checked on its own. */
+TEST(import_entry_skip_reason_names_each_kind_of_entry)
+{
+    ASSERT_TRUE(import_entry_skip_reason(S_IFREG) == NULL);
+    ASSERT_TRUE(import_entry_skip_reason(S_IFIFO) == NULL);
+    ASSERT_STREQ(import_entry_skip_reason(S_IFLNK), "symlink");
+    ASSERT_STREQ(import_entry_skip_reason(S_IFDIR), "directory");
+    ASSERT_STREQ(import_entry_skip_reason(S_IFCHR), "device");
+    ASSERT_STREQ(import_entry_skip_reason(S_IFBLK), "device");
+    ASSERT_STREQ(import_entry_skip_reason(S_IFSOCK), "other");
+}
+
+/* R2 A: an entry name that is not UTF-8 is printed as U+FFFD, so --json stays valid. */
+TEST(import_md_a_skipped_entry_with_a_bad_name_keeps_the_json_valid)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-badname");
+    char path[PATH_BUF];
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/x\xff", dir);
+    if (mkdir(path, DIR_MODE) != 0) {
+        ASSERT_EQ_INT(errno, EILSEQ); /* macOS refuses a name that is not UTF-8 */
+        drop_dir(dir);
+        free(dst);
+        return;
+    }
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    then_skipped(&r, "x\xef\xbf\xbd", "directory");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A symlinked bin folder counts as missing (R5 B): nothing outside the export folder is read. */
+TEST(import_md_a_symlinked_bin_folder_is_treated_as_missing)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-linkbin");
+    char *outside = given_dir(dst, "-outside");
+    char path[PATH_BUF];
+    CmdResult r;
+
+    put(outside, "secret.md", FM(ID_B, "[]") "Outside the export folder\n");
+    put(dir, "expired/a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/memories", dir);
+    ASSERT_EQ_INT(symlink(outside, path), 0);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    ASSERT_TRUE(strstr(r.out, "import_entry_skipped") == NULL);
+    then_query(dst, "SELECT body FROM entries;", "Alpha");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    drop_dir(outside);
+    free(dst);
+}
+
+/* With no real bin folder, the symlink is an entry of the folder like any other. */
+TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-linkonly");
+    char *outside = given_dir(dst, "-outside2");
+    char path[PATH_BUF];
+    CmdResult r;
+
+    put(outside, "secret.md", FM(ID_B, "[]") "Outside the export folder\n");
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/deleted", dir);
+    ASSERT_EQ_INT(symlink(outside, path), 0);
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    then_skipped(&r, "deleted", "symlink");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    drop_dir(outside);
+    free(dst);
+}
+
+enum { WRITER_PAUSE_US = 300000, WRITER_ALARM_S = 20 };
+
+/* A writer that holds the FIFO open from the start (a reader that opens a FIFO nobody has open
+   for writing sees the end of the file at once). The child sends the first part, pauses, sends
+   the second, then closes; the parent lets go of its own copy at once, so the child's is the
+   only one left and the reader sees the end of the file when the child closes it. */
+static pid_t fifo_writer(const char *path, const char *const parts[2])
+{
+    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC); /* never blocks: its own reader */
+    pid_t pid = -1;
+
+    ASSERT_TRUE(fd >= 0);
+    pid = fork();
+    if (pid == 0) {
+        (void)alarm(WRITER_ALARM_S);
+        (void)write(fd, parts[0], strlen(parts[0]));
+        (void)usleep(WRITER_PAUSE_US);
+        (void)write(fd, parts[1], strlen(parts[1]));
+        (void)close(fd);
+        _exit(0);
+    }
+    (void)close(fd);
+    return pid;
+}
+
+/* FIFOs are read as a stream (decision:open-2026-11-25-remember-unix-pipes): the reader waits
+   for a writer that is slow, and takes everything until it closes. */
+TEST(import_md_reads_a_fifo_entry_as_a_stream)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-fifo");
+    char path[PATH_BUF];
+    const char *const parts[2] = {FM(ID_B, "[]") "From ", "a pipe\n"};
+    pid_t writer = 0;
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/piped", dir);
+    ASSERT_EQ_INT(mkfifo(path, 0600), 0);
+    writer = fifo_writer(path, parts);
+    r = import_md(dst, dir);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    ASSERT_TRUE(strstr(r.out, "import_entry_skipped") == NULL);
+    then_query(dst, "SELECT body FROM entries WHERE id = '" ID_B "';", "From a pipe");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A FIFO nobody writes to reads as empty: a bad record, not a hang. */
+TEST(import_md_a_fifo_with_no_writer_is_an_empty_file)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-fifo0");
+    char path[PATH_BUF];
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/quiet", dir);
+    ASSERT_EQ_INT(mkfifo(path, 0600), 0);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,\"updated\":0,\"unchanged\":0,");
+    ASSERT_STR_CONTAINS(
+        r.out, "\"errors\":[{\"file\":\"quiet\",\"line\":1,\"message\":\"body is empty\"}]");
     cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
@@ -1406,6 +1676,7 @@ TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
 
     put(dir, "a.md", MD_A);
     put(dir, "b.md", "no front matter\n");
+    put(dir, "sub/x", "a folder is skipped, and noted");
     sweep_reader(import_read_md, dir, 2U);
     drop_dir(dir);
     free(dst);
@@ -1441,8 +1712,10 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_bad_setting_value_is_skipped_and_the_rest_writes);
     RUN_TEST(import_csv_settings_file_that_cannot_be_read_names_the_path);
     RUN_TEST(import_csv_round_trip_keeps_memories_links_and_the_settings_tombstone);
-    RUN_TEST(import_md_reads_the_three_bin_folders_and_nothing_else);
-    RUN_TEST(import_md_without_bin_folders_reads_md_files_in_the_folder);
+    RUN_TEST(import_md_reads_the_three_bin_folders_and_nothing_beside_them);
+    RUN_TEST(import_md_reads_any_entry_that_can_be_read_as_text);
+    RUN_TEST(import_md_skips_dot_files_silently);
+    RUN_TEST(import_md_without_bin_folders_reads_every_entry_in_the_folder_but_settings_json);
     RUN_TEST(import_md_reads_front_matter_fields);
     RUN_TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body);
     RUN_TEST(import_md_bad_front_matter_names_its_line);
@@ -1458,7 +1731,15 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_bad_setting_value_is_skipped_and_the_rest_writes);
     RUN_TEST(import_md_settings_json_that_cannot_be_read_names_the_path);
     RUN_TEST(import_md_a_source_that_is_not_a_folder_names_the_path);
-    RUN_TEST(import_md_reads_only_plain_files_named_md);
+    RUN_TEST(import_md_skips_symlinks_and_folders_with_one_warning_each);
+    RUN_TEST(import_md_a_skipped_entry_is_a_warning_in_the_plain_output_too);
+    RUN_TEST(import_md_skips_a_socket_as_other);
+    RUN_TEST(import_entry_skip_reason_names_each_kind_of_entry);
+    RUN_TEST(import_md_a_skipped_entry_with_a_bad_name_keeps_the_json_valid);
+    RUN_TEST(import_md_a_symlinked_bin_folder_is_treated_as_missing);
+    RUN_TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry);
+    RUN_TEST(import_md_reads_a_fifo_entry_as_a_stream);
+    RUN_TEST(import_md_a_fifo_with_no_writer_is_an_empty_file);
     RUN_TEST(import_md_nul_byte_in_any_file_is_import_parse);
     RUN_TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse);
     RUN_TEST(import_md_origin_is_the_folder_name);

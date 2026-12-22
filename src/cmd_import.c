@@ -222,6 +222,10 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
     if (doc.unknown_field != NULL) {
         (void)diag_unknown_field((DiagUnknownField){.path = path, .name = doc.unknown_field});
     }
+    for (size_t i = 0; i < doc.nskipped; i++) {
+        (void)diag_import_entry_skipped(
+            (DiagEntrySkipped){.name = doc.skipped[i].name, .reason = doc.skipped[i].reason});
+    }
     if (doc.settings_doc != NULL) {
         SettingImportReport rep;
         char err[STORE_SQLITE_MSG_LEN];

@@ -196,6 +196,10 @@ void import_doc_free(ImportDoc *doc)
         link_free(&doc->links[i]);
     }
     free(doc->links);
+    for (i = 0; i < doc->nskipped; i++) {
+        free(doc->skipped[i].name);
+    }
+    free(doc->skipped);
     free(doc->settings_doc);
     free(doc->unknown_field);
     free(doc->parse_message);

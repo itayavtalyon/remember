@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,14 +174,14 @@ bool fileio_is_dir(const char *path)
     return S_ISDIR(st.st_mode) != 0;
 }
 
-bool fileio_is_plain_file(const char *path)
+bool fileio_is_real_dir(const char *path)
 {
     struct stat st;
 
     if (lstat(path, &st) != 0) {
         return false;
     }
-    return S_ISREG(st.st_mode) != 0;
+    return S_ISDIR(st.st_mode) != 0;
 }
 
 int fileio_write_new(const char *path, FileWriteFn fn, const void *ctx, int *sys_errno)
@@ -401,39 +403,53 @@ static char *grow_read_buffer(char *buf, size_t next)
     return FAULT("read") ? NULL : (char *)realloc(buf, next);
 }
 
-/* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
-   user and not writable by group or others. Else the errno to fail with. */
-static int refused_errno(int fd, bool owner_only)
+enum { READ_POLICY_PAD = 6 };
+
+/* What read_regular accepts. */
+typedef struct {
+    size_t max_bytes;
+    bool owner_only; /* owned by the effective user, not writable by group or others */
+    bool pipes;      /* a FIFO too: no symlink followed, and a slow writer is waited for */
+    char pad_[READ_POLICY_PAD]; /* explicit tail padding (kept -Wpadded-clean) */
+} ReadPolicy;
+
+/* 0 when the file at fd may be read: a regular file (a FIFO too, when pipes) and, when
+   owner_only, owned by the effective user and not writable by group or others. Else the errno
+   to fail with. */
+static int refused_errno(int fd, const ReadPolicy *policy)
 {
     struct stat st;
     unsigned others_write = (unsigned)S_IWGRP | (unsigned)S_IWOTH;
 
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st) != 0) {
         return EINVAL;
     }
-    if (owner_only && (st.st_uid != geteuid() || ((unsigned)st.st_mode & others_write) != 0U)) {
+    if (!S_ISREG(st.st_mode) && !(policy->pipes && S_ISFIFO(st.st_mode))) {
+        return EINVAL;
+    }
+    if (policy->owner_only &&
+        (st.st_uid != geteuid() || ((unsigned)st.st_mode & others_write) != 0U)) {
         return EPERM;
     }
     return 0;
 }
 
-static int read_regular(const char *path, size_t max_bytes, bool owner_only, char **out_bytes,
-                        size_t *out_len, int *sys_errno)
+/* A read that found no data yet on a FIFO: wait until the writer sends or closes. */
+static bool wait_for_pipe(int fd)
+{
+    struct pollfd pfd = {.fd = fd, .events = POLLIN, .revents = 0};
+
+    return poll(&pfd, 1, -1) >= 0;
+}
+
+/* Reads fd to its end: *out_buf holds the bytes and a NUL, *out_n their count. 0, or -1 with errno
+   set and nothing allocated. */
+static int read_fd_to_end(int fd, const ReadPolicy *policy, char **out_buf, size_t *out_n)
 {
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
-    *out_bytes = NULL;
-    *out_len = 0;
-    if (fd < 0) {
-        goto fail;
-    }
-    errno = refused_errno(fd, owner_only);
-    if (errno != 0) {
-        goto fail;
-    }
     for (;;) {
         ssize_t got = 0;
 
@@ -442,51 +458,81 @@ static int read_regular(const char *path, size_t max_bytes, bool owner_only, cha
             char *grown = grow_read_buffer(buf, next);
 
             if (grown == NULL) {
-                goto fail; /* realloc sets ENOMEM */
+                free(buf);
+                return -1; /* realloc sets ENOMEM */
             }
             buf = grown;
             cap = next;
         }
         got = read(fd, buf + n, cap - n - 1U);
+        if (got < 0 && errno == EAGAIN && policy->pipes && wait_for_pipe(fd)) {
+            continue;
+        }
         if (got < 0) {
-            goto fail;
+            free(buf);
+            return -1;
         }
         if (got == 0) {
             break;
         }
         n += (size_t)got;
-        if (n > max_bytes) {
+        if (n > policy->max_bytes) {
             errno = EFBIG;
-            goto fail;
+            free(buf);
+            return -1;
         }
     }
-    (void)close(fd);
     buf[n] = '\0';
-    *out_bytes = buf;
-    *out_len = n;
+    *out_buf = buf;
+    *out_n = n;
     return 0;
+}
 
-fail:
-    /* errno holds the failure; the analyzer cannot see that every goto set it. */
+static int read_regular(const char *path, const ReadPolicy *policy, char **out_bytes,
+                        size_t *out_len, int *sys_errno)
+{
+    int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (policy->pipes ? O_NOFOLLOW : 0);
+    int fd = open(path, flags);
+
+    *out_bytes = NULL;
+    *out_len = 0;
+    if (fd >= 0) {
+        errno = refused_errno(fd, policy);
+        if (errno == 0 && read_fd_to_end(fd, policy, out_bytes, out_len) == 0) {
+            (void)close(fd);
+            return 0;
+        }
+    }
+    /* errno holds the failure; the analyzer cannot see that every path set it. */
     // NOLINTNEXTLINE(clang-analyzer-unix.Errno)
     *sys_errno = (errno != 0) ? errno : EIO;
     if (fd >= 0) {
         (void)close(fd);
     }
-    free(buf);
     return -1;
 }
 
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, false, out_bytes, out_len, sys_errno);
+    const ReadPolicy policy = {.max_bytes = max_bytes, .owner_only = false, .pipes = false};
+
+    return read_regular(path, &policy, out_bytes, out_len, sys_errno);
 }
 
 int fileio_read_private(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, true, out_bytes, out_len, sys_errno);
+    const ReadPolicy policy = {.max_bytes = max_bytes, .owner_only = true, .pipes = false};
+
+    return read_regular(path, &policy, out_bytes, out_len, sys_errno);
+}
+
+int fileio_read_entry(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)
+{
+    const ReadPolicy policy = {.max_bytes = SIZE_MAX, .owner_only = false, .pipes = true};
+
+    return read_regular(path, &policy, out_bytes, out_len, sys_errno);
 }
 
 int fileio_mkdir_parents(char *file_path, int *sys_errno)
