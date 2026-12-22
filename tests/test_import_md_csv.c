@@ -585,15 +585,22 @@ TEST(import_csv_reads_no_other_settings_file_name)
 TEST(import_csv_settings_file_that_is_no_settings_document_fails_the_import)
 {
     char *dst = given_brain();
+    char *settings = harness_side_path(dst, "-s.settings.json");
+    char want[PATH_BUF];
     CmdResult r;
 
     write_beside(dst, "-s.settings.json", "{}");
     r = import_one_csv(dst);
+    (void)snprintf(want, sizeof want, "\"message\":\"\\\"%s\\\" isn't a remember settings file.\"",
+                   settings);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"code\":\"import_parse\"");
+    ASSERT_STR_CONTAINS(r.out, want);
+    ASSERT_STR_CONTAINS(r.out, "\"fix\":\"Fix the settings file, then try again.\"");
     cmd_result_free(&r);
     then_empty_brain(dst);
     then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    free(settings);
     free(dst);
 }
 
@@ -1003,13 +1010,18 @@ TEST(import_md_settings_json_that_is_no_settings_document_fails_the_import)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-badset");
+    char want[PATH_BUF];
     CmdResult r;
 
     put(dir, "memories/a.md", MD_A);
     put(dir, "settings.json", "[]");
     r = import_md(dst, dir);
+    (void)snprintf(want, sizeof want,
+                   "\"message\":\"\\\"%s/settings.json\\\" isn't a remember settings file.\"", dir);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"code\":\"import_parse\"");
+    ASSERT_STR_CONTAINS(r.out, want);
+    ASSERT_STR_CONTAINS(r.out, "\"fix\":\"Fix the settings file, then try again.\"");
     cmd_result_free(&r);
     then_empty_brain(dst);
     drop_dir(dir);

@@ -126,6 +126,27 @@ static int import_report_io(const char *path, int sys_errno)
     return REMEMBER_ERR;
 }
 
+/* The settings are not a settings document. A Markdown or CSV import names the settings file
+   it read (Story Weaver, 2026-12-20, item 1); a JSON file names its "settings" member. */
+static int import_report_settings_document(const ImportDoc *doc)
+{
+    char *msg = NULL;
+
+    if (doc->settings_path == NULL) {
+        (void)diag_error_fix(DIAG_IMPORT_PARSE, "\"settings\" isn't a settings document.",
+                             "Fix the settings object, then try again.");
+        return REMEMBER_ERR;
+    }
+    msg = str_fmt("\"%s\" isn't a remember settings file.", doc->settings_path);
+    if (msg == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    (void)diag_error_fix(DIAG_IMPORT_PARSE, msg, "Fix the settings file, then try again.");
+    free(msg);
+    return REMEMBER_ERR;
+}
+
 /* The parsed import flags: one --from-* path, and the --origin label or NULL. */
 typedef struct {
     const char *from_db;
@@ -205,6 +226,7 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
         SettingImportReport rep;
         char err[STORE_SQLITE_MSG_LEN];
         SettingStatus sst = SETTING_OK;
+        int rc = 0;
 
         memset(&rep, 0, sizeof(rep));
         err[0] = '\0';
@@ -213,10 +235,9 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
                                    true, &rep, err, sizeof(err));
         if (sst == SETTING_ERR_DOCUMENT) {
             store_setting_import_free(&rep);
+            rc = import_report_settings_document(&doc);
             import_doc_free(&doc);
-            (void)diag_error_fix(DIAG_IMPORT_PARSE, "\"settings\" isn't a settings document.",
-                                 "Fix the settings object, then try again.");
-            return REMEMBER_ERR;
+            return rc;
         }
         if (sst != SETTING_OK) {
             store_setting_import_free(&rep);

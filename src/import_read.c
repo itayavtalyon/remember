@@ -201,6 +201,7 @@ void import_doc_free(ImportDoc *doc)
     free(doc->parse_message);
     free(doc->parse_fix);
     free(doc->io_path);
+    free(doc->settings_path);
     memset(doc, 0, sizeof(*doc));
 }
 
@@ -853,6 +854,12 @@ int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno)
         if (doc->io_path == NULL) {
             *sys_errno = ENOMEM;
         }
+        return -1;
+    }
+    doc->settings_path = dup_cstr(path);
+    if (doc->settings_path == NULL) {
+        free(bytes);
+        *sys_errno = ENOMEM;
         return -1;
     }
     doc->settings_doc = bytes;

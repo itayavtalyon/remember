@@ -81,6 +81,7 @@ typedef struct {
     char *parse_message;
     char *parse_fix;   /* optional heap fix; NULL → catalog */
     char *io_path;     /* heap: the file a failed read could not read, when not the source itself */
+    char *settings_path; /* heap: the sidecar settings file, or NULL */
     long long version; /* document version when known */
     bool version_too_new;
     char pad_[IMPORT_TAIL_PAD];
