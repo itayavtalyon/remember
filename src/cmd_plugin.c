@@ -1242,6 +1242,24 @@ static int slot_take(Slot *slot, const char *dest)
     return 0;
 }
 
+/* Takes a path that must not exist, with one exclusive mkdir: 0 made (rollback deletes it), 1
+   something is there already (a folder, a file, a link; nothing is touched), -1 failed. */
+static int slot_create(Slot *slot, const char *dest)
+{
+    int err = 0;
+
+    memset(slot, 0, sizeof(*slot));
+    slot->dest = dup_text(dest);
+    if (slot->dest == NULL) {
+        return -1;
+    }
+    if (fileio_mkdir(dest, &err) != 0) {
+        return err == EEXIST ? 1 : -1;
+    }
+    slot->ours = true;
+    return 0;
+}
+
 static void slot_rollback(Slot *slot)
 {
     int err = 0;
@@ -1889,7 +1907,7 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
     char *text = hook_text(spec);
     char *file = NULL;
     char *bytes = NULL;
-    struct stat have;
+    int made = 0;
     int err = 0;
     int rc = 0;
 
@@ -1903,15 +1921,15 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
         return REMEMBER_ERR;
     }
     *dest = fileio_join(plugins, spec->name, &err);
-    /* lstat, so a dangling symlink counts: whatever is at the path is not ours to move aside. */
-    if (*dest != NULL && lstat(*dest, &have) == 0) {
+    file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
+    made = file != NULL ? slot_create(slot, *dest) : -1;
+    if (made > 0) { /* something is already at the path: not ours to touch */
         free(text);
+        free(file);
         (void)diag_plugin_hook_exists(spec->name);
         return REMEMBER_ERR;
     }
-    file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
-    if (file == NULL || slot_take(slot, *dest) != 0 || mkdir_ok(*dest) != 0 ||
-        write_text(file, text) != 0) {
+    if (made != 0 || write_text(file, text) != 0) {
         free(text);
         free(file);
         err_msg(DIAG_IO_ERROR, "can't write plugin.json.");
