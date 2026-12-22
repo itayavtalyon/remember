@@ -390,6 +390,7 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     return 0;
 }
 
+/* cppcheck-suppress staticFunction ; public API (import_reader.h); used by tests */
 const char *import_entry_skip_reason(mode_t mode)
 {
     if (S_ISREG(mode) || S_ISFIFO(mode)) {

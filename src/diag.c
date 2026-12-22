@@ -806,7 +806,7 @@ int diag_import_entry_skipped(DiagEntrySkipped entry)
         {.name = "entry", .value = entry.name},
         {.name = "reason", .value = entry.reason},
     };
-    size_t row = sizeof k_entry_skipped / sizeof k_entry_skipped[0] - 1U;
+    size_t row = (sizeof k_entry_skipped / sizeof k_entry_skipped[0]) - 1U;
     char *message = NULL;
     int rc = -1;
     size_t i = 0;
