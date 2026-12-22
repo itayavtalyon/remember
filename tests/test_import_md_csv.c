@@ -1166,10 +1166,12 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
 static void then_skipped(const CmdResult *r, const char *entry, const char *reason)
 {
     char want[WANT_BUF];
-    const char *because = strcmp(reason, "symlink") == 0
-                              ? "a symlink, and remember doesn't follow symlinks"
-                          : strcmp(reason, "directory") == 0 ? "a folder"
-                                                             : "a socket";
+    const char *because = "a socket";
+    if (strcmp(reason, "symlink") == 0) {
+        because = "a symlink, and remember doesn't follow symlinks";
+    } else if (strcmp(reason, "directory") == 0) {
+        because = "a folder";
+    }
 
     (void)snprintf(want, sizeof want,
                    "{\"code\":\"import_entry_skipped\",\"message\":\"\\\"%s\\\" was skipped "
