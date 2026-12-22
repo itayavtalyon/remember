@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3820,8 +3821,90 @@ TEST(fileio_remove_tree_leaves_what_it_cannot_remove)
     home_end(&home);
 }
 
+static int g_moved_calls;
+static char g_moved_from[700];
+static char g_moved_to[700];
+
+static void move_the_parent_away(int dirfd, const char *name)
+{
+    (void)dirfd;
+    g_moved_calls++;
+    if (strcmp(name, "c") == 0) {
+        ASSERT_EQ_INT(rename(g_moved_from, g_moved_to), 0);
+    }
+}
+
+/* Round 5: when the folder above is not the one the walk came from, the walk stops. */
+TEST(fileio_remove_tree_stops_when_the_folder_above_is_another_folder)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[800];
+    struct stat st;
+
+    (void)snprintf(root, sizeof(root), "%s/moving", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/a", root);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/a/b", root);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/a/b/c", root);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    (void)snprintf(g_moved_from, sizeof(g_moved_from), "%s/a/b", root);
+    (void)snprintf(g_moved_to, sizeof(g_moved_to), "%s/b2", root);
+    g_moved_calls = 0;
+    fileio_test_walk_hook(move_the_parent_away);
+    fileio_remove_tree(root);
+    fileio_test_walk_hook(NULL);
+    ASSERT_EQ_INT(g_moved_calls >= 3, 1);
+    ASSERT_EQ_INT(lstat(root, &st), 0); /* stopped, left behind */
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
+/* Round 5: a walk that cannot open a folder for listing leaves it. */
+TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[700];
+    struct rlimit saved;
+    struct rlimit low;
+    int held[256];
+    int n = 0;
+    struct stat st;
+
+    (void)snprintf(root, sizeof(root), "%s/nofds", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/f", root);
+    harness_write_file(path, "x");
+    ASSERT_EQ_INT(getrlimit(RLIMIT_NOFILE, &saved), 0);
+    low = saved;
+    low.rlim_cur = 128;
+    ASSERT_EQ_INT(setrlimit(RLIMIT_NOFILE, &low), 0);
+    while (n < 256 && (held[n] = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) {
+        n++;
+    }
+    ASSERT_TRUE(n > 0 && n < 256);
+    if (n > 0 && n < 256) {
+        ASSERT_EQ_INT(close(held[--n]), 0); /* exactly one descriptor free: the root takes it */
+        fileio_remove_tree(root);
+    }
+    while (n > 0) {
+        (void)close(held[--n]);
+    }
+    ASSERT_EQ_INT(setrlimit(RLIMIT_NOFILE, &saved), 0);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(fileio_remove_tree_stops_when_the_folder_above_is_another_folder);
+    RUN_TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list);
     RUN_TEST(fileio_remove_tree_removes_a_tree_3700_bytes_deep);
     RUN_TEST(fileio_remove_tree_does_not_enter_a_folder_swapped_for_a_link);
     RUN_TEST(fileio_remove_tree_leaves_what_it_cannot_remove);
