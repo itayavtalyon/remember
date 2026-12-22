@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -347,6 +348,13 @@ static int grow_buffer(char **buf, size_t *cap)
     return 0;
 }
 
+static bool fd_is_fifo(int fd)
+{
+    struct stat st;
+
+    return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
+}
+
 /* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
    user and not writable by group or others. Else the errno to fail with. */
 static int refused_errno(int fd, bool owner_only, bool allow_pipe)
@@ -363,18 +371,51 @@ static int refused_errno(int fd, bool owner_only, bool allow_pipe)
     return 0;
 }
 
-/* Open for reading. A path that is a FIFO is opened blocking, so a named FIFO waits for its writer
-   and a writer that came and went before us is not lost (a reopen would wait for a new one). Any
-   other path is opened O_NONBLOCK so a device cannot hang the open. The caller checks the type of
-   the descriptor next. */
-static int open_for_read(const char *path, bool allow_pipe)
-{
-    struct stat st;
+/* A FIFO was opened O_NONBLOCK, so a read of 0 bytes is the end only when a writer has been and
+   gone. Wait until there is data or the writer has gone. 1: read again. 0: end of input. -1: error.
+   Linux reports POLLHUP once a writer has come and gone, and not before one came, so a named FIFO
+   with no writer yet waits. macOS never reports POLLHUP on a FIFO: a read of 0 after data is the
+   end, but a writer that connects and sends nothing is not seen, and the wait does not end. */
+enum { FIFO_POLL_MS = 100 };
 
-    if (allow_pipe && stat(path, &st) == 0 && S_ISFIFO(st.st_mode)) {
-        return open(path, O_RDONLY | O_CLOEXEC);
+static int fifo_wait(int fd)
+{
+    struct pollfd watch = {.fd = fd, .events = POLLIN, .revents = 0};
+    int ready = 0;
+
+    /* A bounded wait, not forever: on macOS a wake-up can be missed, and the caller reads again. */
+    while ((ready = poll(&watch, 1, FIFO_POLL_MS)) < 0) {
+        if (errno != EINTR) {
+            return -1;
+        }
     }
-    return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (ready == 0) {
+        return 1;
+    }
+    if (((unsigned)watch.revents & (unsigned)POLLIN) == 0U &&
+        ((unsigned)watch.revents & (unsigned)POLLHUP) != 0U) {
+        return 0;
+    }
+    return 1;
+}
+
+enum { READ_AGAIN = -2 };
+
+/* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0 bytes
+   before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is as read. */
+static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
+{
+    bool none_yet = got < 0 && errno == EAGAIN;
+    int waited = 0;
+
+    if (!fifo || !(none_yet || (got == 0 && first))) {
+        return got;
+    }
+    waited = fifo_wait(fd);
+    if (waited < 0) {
+        return -1;
+    }
+    return (waited > 0) ? READ_AGAIN : 0;
 }
 
 bool fileio_is_not_regular(const char *path)
@@ -404,7 +445,8 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
-    int fd = open_for_read(path, rule.allow_pipe);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    bool fifo = false;
 
     *out_bytes = NULL;
     *out_len = 0;
@@ -415,6 +457,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     if (errno != 0) {
         goto fail;
     }
+    fifo = fd_is_fifo(fd);
     for (;;) {
         ssize_t got = 0;
 
@@ -422,6 +465,10 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
             goto fail; /* errno is set */
         }
         got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
+        got = settle_fifo_read(fd, fifo, n == 0U, got);
+        if (got == READ_AGAIN) {
+            continue;
+        }
         if (got < 0) {
             goto fail;
         }

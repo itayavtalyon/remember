@@ -2183,6 +2183,37 @@ TEST(import_json_reads_from_a_writer_already_waiting_in_open)
     free(dst);
 }
 
+#ifdef __linux__
+/* A writer that connects and sends nothing: Linux reports the hang-up, so the import ends with an
+   error and does not wait. (macOS does not report it; its wait for such a writer does not end.) */
+TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-emptyfifo.json");
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = fork();
+    if (writer == 0) {
+        int fd = open(fifo, O_WRONLY | O_CLOEXEC);
+
+        (void)close(fd);
+        _exit(0);
+    }
+    (void)alarm(20);
+    r = fixed_import(dst, args, 3);
+    (void)alarm(0);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_TRUE(r.exit_code != 0);
+    cmd_result_free(&r);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+#endif
+
 /* ---- Members of the wrong JSON type are bad records, not a failed import. ---- */
 
 TEST(import_json_bad_record_members_of_the_wrong_type)
@@ -2350,6 +2381,9 @@ void register_import_formats_tests(void)
     RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
     RUN_TEST(import_json_waits_for_a_writer_that_connects_late);
     RUN_TEST(import_json_reads_from_a_writer_already_waiting_in_open);
+#ifdef __linux__
+    RUN_TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux);
+#endif
     RUN_TEST(import_json_refuses_a_folder);
     RUN_TEST(import_db_refuses_a_fifo_a_device_and_a_folder);
     RUN_TEST(read_regular_still_refuses_a_fifo);
