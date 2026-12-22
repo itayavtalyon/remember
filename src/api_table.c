@@ -1,7 +1,6 @@
 #include "api_table.h"
 
 #include "cli.h"
-#include "commands_common.h"
 #include "jsonread.h"
 #include "store.h"
 #include "util.h"
