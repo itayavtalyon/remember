@@ -1858,7 +1858,8 @@ static int write_text(const char *path, const char *text)
 }
 
 /* Whether the name is installed. 0: installed (a copied folder in *folder, or a trust record
-   only, as a dev install has). 1: neither. -1: out of memory (a message was printed). */
+   only, as a dev install has). 1: neither. -1: out of memory or an unusable trust.json (a message
+   was printed). */
 static int installed_how(const Paths *paths, const char *name, char **folder)
 {
     int err = 0;
@@ -1872,9 +1873,10 @@ static int installed_how(const Paths *paths, const char *name, char **folder)
     *folder = NULL;
     /* No copied folder. A trust record (including a dev install) still counts as installed. */
     have = plugin_trust_check_installed_in(paths->data, paths->plugins, name, path_env());
-    if (have == PLUGIN_TRUST_OOM) {
-        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return -1;
+    if (have == PLUGIN_TRUST_UNREADABLE || have == PLUGIN_TRUST_IO || have == PLUGIN_TRUST_BUSY ||
+        have == PLUGIN_TRUST_OOM) {
+        (void)trust_failed(have, PLUGIN_TRUST_KIND_PLUGIN, name, "remember plugin");
+        return -1; /* trust.json could not be read: not "installed", and not "not installed" */
     }
     return have == PLUGIN_TRUST_UNTRUSTED ? 1 : 0;
 }
@@ -1887,6 +1889,7 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
     char *text = hook_text(spec);
     char *file = NULL;
     char *bytes = NULL;
+    struct stat have;
     int err = 0;
     int rc = 0;
 
@@ -1900,6 +1903,12 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
         return REMEMBER_ERR;
     }
     *dest = fileio_join(plugins, spec->name, &err);
+    /* lstat, so a dangling symlink counts: whatever is at the path is not ours to move aside. */
+    if (*dest != NULL && lstat(*dest, &have) == 0) {
+        free(text);
+        (void)diag_plugin_hook_exists(spec->name);
+        return REMEMBER_ERR;
+    }
     file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
     if (file == NULL || slot_take(slot, *dest) != 0 || mkdir_ok(*dest) != 0 ||
         write_text(file, text) != 0) {

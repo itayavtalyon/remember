@@ -3632,8 +3632,87 @@ TEST(plugin_commands_quote_an_unknown_option)
     home_end(&home);
 }
 
+/* Round 5: a stray file, a dangling symlink or a symlink to a file at plugins/<name> is not a
+   plugin, but hook must not move it aside and delete it. */
+TEST(plugin_hook_refuses_a_stray_entry_at_the_plugin_path)
+{
+    Home home = home_begin();
+    char plugins[600];
+    char path[700];
+    char target[700];
+    char *kept = NULL;
+    size_t len = 0;
+    size_t i = 0;
+    const char *names[] = {"qux", "dangle", "tolink"};
+    const char *hook[3][7] = {
+        {"plugin", "hook", "qux", "--command", "/bin/echo", "--event", "memory.created"},
+        {"plugin", "hook", "dangle", "--command", "/bin/echo", "--event", "memory.created"},
+        {"plugin", "hook", "tolink", "--command", "/bin/echo", "--event", "memory.created"},
+    };
+    struct stat st;
+
+    (void)snprintf(plugins, sizeof(plugins), "%s/remember/plugins", home.root);
+    (void)snprintf(path, sizeof(path), "%s/remember", home.root);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    ASSERT_EQ_INT(mkdir(plugins, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s/qux", plugins);
+    harness_write_file(path, "precious");
+    (void)snprintf(path, sizeof(path), "%s/dangle", plugins);
+    ASSERT_EQ_INT(symlink("/nonexistent/precious", path), 0);
+    (void)snprintf(target, sizeof(target), "%s/elsewhere.txt", home.root);
+    harness_write_file(target, "precious");
+    (void)snprintf(path, sizeof(path), "%s/tolink", plugins);
+    ASSERT_EQ_INT(symlink(target, path), 0);
+    allow_yes();
+    for (i = 0; i < 3; i++) {
+        char *out = NULL;
+        char *err = NULL;
+
+        ASSERT_EQ_INT(run_at(&home, false, hook[i], 7, &out, &err), 1);
+        ASSERT_STR_CONTAINS(err, "is already installed");
+        drop_run(&out, &err);
+        (void)snprintf(path, sizeof(path), "%s/%s", plugins, names[i]);
+        ASSERT_EQ_INT(lstat(path, &st), 0);
+    }
+    (void)snprintf(path, sizeof(path), "%s/qux", plugins);
+    kept = harness_read_file(path, &len);
+    ASSERT_TRUE(kept != NULL);
+    if (kept != NULL) {
+        ASSERT_STREQ(kept, "precious");
+    }
+    free(kept);
+    (void)snprintf(path, sizeof(path), "%s/dangle", plugins);
+    ASSERT_EQ_INT(readlink(path, target, sizeof(target)) > 0, 1);
+    home_end(&home);
+}
+
+/* Round 5: a trust.json that cannot be read is that error, not "already installed". */
+TEST(plugin_hook_reports_an_unreadable_trust_json)
+{
+    Home home = home_begin();
+    char path[700];
+    const char *hook[] = {
+        "plugin", "hook", "fresh", "--command", "/bin/echo", "--event", "memory.created",
+    };
+    char *out = NULL;
+    char *err = NULL;
+
+    (void)snprintf(path, sizeof(path), "%s/remember", home.root);
+    ASSERT_EQ_INT(mkdir(path, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(path, sizeof(path), "%s/remember/trust.json", home.root);
+    harness_write_file(path, "{not json");
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't read trust.json.");
+    ASSERT_TRUE(strstr(err, "already installed") == NULL);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_hook_refuses_a_stray_entry_at_the_plugin_path);
+    RUN_TEST(plugin_hook_reports_an_unreadable_trust_json);
     RUN_TEST(plugin_commands_quote_an_unknown_option);
     RUN_TEST(plugin_not_found_and_hook_exists_report_out_of_memory);
     RUN_TEST(plugin_hook_refuses_a_name_that_is_already_installed);
