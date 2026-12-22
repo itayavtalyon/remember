@@ -1165,12 +1165,16 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
 static void then_skipped(const CmdResult *r, const char *entry, const char *reason)
 {
     char want[WANT_BUF];
+    const char *because = strcmp(reason, "symlink") == 0
+                              ? "a symlink, and remember doesn't follow symlinks"
+                          : strcmp(reason, "directory") == 0 ? "a folder"
+                                                             : "a socket";
 
-    (void)snprintf(
-        want, sizeof want,
-        "{\"code\":\"import_entry_skipped\",\"message\":\"\\\"%s\\\" was skipped (%s).\","
-        "\"detail\":{\"entry\":\"%s\",\"reason\":\"%s\"}}",
-        entry, reason, entry, reason);
+    (void)snprintf(want, sizeof want,
+                   "{\"code\":\"import_entry_skipped\",\"message\":\"\\\"%s\\\" was skipped "
+                   "because it is %s.\","
+                   "\"detail\":{\"entry\":\"%s\",\"reason\":\"%s\"}}",
+                   entry, because, entry, reason);
     ASSERT_STR_CONTAINS(r->out, want);
 }
 
@@ -1215,7 +1219,9 @@ TEST(import_md_a_skipped_entry_is_a_warning_in_the_plain_output_too)
     ASSERT_EQ_INT(symlink("a.md", path), 0);
     r = fixed_run(dst, args, sizeof args / sizeof args[0]);
     ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STR_CONTAINS(r.err, "remember: warning: \"link\" was skipped (symlink).");
+    ASSERT_STR_CONTAINS(
+        r.err, "remember: warning: \"link\" was skipped because it is a symlink, and remember "
+               "doesn't follow symlinks.");
     cmd_result_free(&r);
     drop_dir(dir);
     free(dst);

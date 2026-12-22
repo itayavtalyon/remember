@@ -384,10 +384,10 @@ Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
 
-## Plan 23a drafts (PENDING, Story Weaver)
+## Plan 23a (approved)
 
-Printed, not approved. Settled 2026-12-20 (Story Weaver, `decision:open-2026-12-15-plan-23a`) and not pending: the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
+Settled by Story Weaver, 2026-12-20 (`decision:open-2026-12-15-plan-23a`): the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
 
-| Status | Code | Draft text | Where |
+| Status | Code | Text | Where |
 |---|---|---|---|
-| PENDING | `import_entry_skipped` (warning) | Plain `remember: warning: "<entry>" was skipped (<reason>).` JSON `message` `"<entry>" was skipped (<reason>).`, no `fix`, `detail` `{entry, reason}`. `<entry>` is the path inside the import folder; `<reason>` is `symlink`, `directory`, `device` or `other` (a socket), printed as the bare code. | `diag_import_entry_skipped` in `src/diag.c`; `--from-md` (`decision:2026-12-22-markdown-import-any-readable-entry`). Question: `decision:open-2026-12-22-pr96-skipped-entry-wording`. |
+| APPROVED (Story Weaver, 2026-12-22, `decision:2026-12-22-pr96-skipped-entry-wording`) | `import_entry_skipped` (warning) | `"<entry>" was skipped because it is <what>.` with `<what>` per reason: `symlink` is `a symlink, and remember doesn't follow symlinks`; `directory` is `a folder`; `device` is `a device file`; `other` is `a socket`. Plain adds `remember: warning: `. No fix. JSON `detail` `{entry, reason}` keeps the bare reason code. | `diag_import_entry_skipped` in `src/diag.c`; `--from-md`. |

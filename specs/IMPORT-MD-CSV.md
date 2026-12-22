@@ -37,7 +37,7 @@ Keys and tags are stored normalized, a NUL is refused, and the `id` is lowercase
 - A NUL in any file, or a `\u0000` escape in a front-matter value, is `import_parse` for the whole import.
 - `conflicts.origin` is the folder's name (trailing slashes ignored), or `--origin`.
 
-**Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. A settings file that is no settings document reads as for CSV. The wording of `import_entry_skipped` is a draft until Story Weaver words it (COPY-PENDING.md). Still to come with the unified reader (`plan:remember:unified-read`): a single Markdown file as the source, a file that is not UTF-8 text skipped, and `-` for stdin.
+**Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. A settings file that is no settings document reads as for CSV. The wording of `import_entry_skipped` is approved (COPY-PENDING.md). Still to come with the unified reader (`plan:remember:unified-read`): a single Markdown file as the source, a file that is not UTF-8 text skipped, and `-` for stdin.
 
 ## `--from-db`
 

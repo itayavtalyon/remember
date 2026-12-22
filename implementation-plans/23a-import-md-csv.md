@@ -47,7 +47,7 @@ Itay answered the plan's open questions (`decision:open-2026-12-15-plan-23a`, 20
 - R2 A: the JSON writer writes a byte that is not UTF-8 as U+FFFD, so `--json` stays valid.
 - R5 B: a bin folder that is a symlink counts as missing.
 - R6 A: the export crash with no links was fixed with PR #95 (`write_own_links` guards `NULL + 0`); no separate PR.
-- Item 9, changed on 2026-12-22 (`decision:2026-12-22-markdown-import-any-readable-entry`): any entry that can be read as text is a memory. Symlinks (never followed), folders, devices and sockets are skipped with the warning `import_entry_skipped`, `detail` `{entry, reason}`. A FIFO is read as a stream. Dot files are left out (`decision:2026-12-22-unified-read-rules`). The warning's wording is a draft (COPY-PENDING.md).
+- Item 9, changed on 2026-12-22 (`decision:2026-12-22-markdown-import-any-readable-entry`): any entry that can be read as text is a memory. Symlinks (never followed), folders, devices and sockets are skipped with the warning `import_entry_skipped`, `detail` `{entry, reason}`. A FIFO is read as a stream. Dot files are left out (`decision:2026-12-22-unified-read-rules`). The warning's wording is approved (Story Weaver, `decision:2026-12-22-pr96-skipped-entry-wording`).
 - Item 17: README line 96 has Story Weaver's copy.
 - Items 2-4, 6-13 and 15 stay as built. Item 11 (a repeated member inside `created_by` or `version_vector`) is not built.
 

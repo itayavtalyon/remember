@@ -787,17 +787,36 @@ int diag_sweep_failed(const char *path)
     return rc;
 }
 
-/* Draft wording (COPY-PENDING.md, plan 23a): the entry and why it was left out. */
+/* The reason codes and their words (Story Weaver, decision:2026-12-22-pr96-skipped-entry-wording).
+   A reason that is not listed reads as the last row, a socket. */
+static const struct {
+    const char *reason;
+    const char *because;
+} k_entry_skipped[] = {
+    {"symlink", "a symlink, and remember doesn't follow symlinks"},
+    {"directory", "a folder"},
+    {"device", "a device file"},
+    {"other", "a socket"},
+};
+
 int diag_import_entry_skipped(DiagEntrySkipped entry)
 {
-    static const char k_message[] = "\"%s\" was skipped (%s).";
+    static const char k_message[] = "\"%s\" was skipped because it is %s.";
     const DiagDetailField detail[] = {
         {.name = "entry", .value = entry.name},
         {.name = "reason", .value = entry.reason},
     };
-    char *message = str_fmt(k_message, entry.name, entry.reason);
+    size_t row = sizeof k_entry_skipped / sizeof k_entry_skipped[0] - 1U;
+    char *message = NULL;
     int rc = -1;
+    size_t i = 0;
 
+    for (i = 0; i < row; i++) {
+        if (strcmp(entry.reason, k_entry_skipped[i].reason) == 0) {
+            row = i;
+        }
+    }
+    message = str_fmt(k_message, entry.name, k_entry_skipped[row].because);
     if (message != NULL) {
         rc = diag_warning_split_detail(DIAG_WARN_IMPORT_ENTRY_SKIPPED,
                                        (DiagSplit){.message = message, .fix = NULL}, detail,

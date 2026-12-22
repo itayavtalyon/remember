@@ -262,7 +262,7 @@ int diag_sweep_failed(const char *path);
 
 /* An import folder entry that was not read (plan 23a, decision:2026-12-22-markdown-import-any-
    readable-entry). name is the entry's path inside the folder; reason is symlink, device,
-   directory or other. The wording is a draft until Story Weaver words it (COPY-PENDING.md). */
+   directory or other. The wording is approved (COPY-PENDING.md). */
 typedef struct {
     const char *name;
     const char *reason;
