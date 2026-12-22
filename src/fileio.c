@@ -370,12 +370,11 @@ static int refused_errno(int fd, bool owner_only, bool allow_pipe)
 static int open_for_read(const char *path, bool allow_pipe)
 {
     struct stat st;
-    int flags = O_RDONLY | O_CLOEXEC;
 
     if (allow_pipe && stat(path, &st) == 0 && S_ISFIFO(st.st_mode)) {
-        return open(path, flags);
+        return open(path, O_RDONLY | O_CLOEXEC);
     }
-    return open(path, flags | O_NONBLOCK);
+    return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
 bool fileio_is_not_regular(const char *path)

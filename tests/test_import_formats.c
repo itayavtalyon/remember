@@ -2143,7 +2143,6 @@ TEST(import_json_reads_from_a_writer_already_waiting_in_open)
     FILE *f = NULL;
     pid_t writer = 0;
     CmdResult r;
-    const char *args[] = {"import", "--from-json", fifo};
 
     ASSERT_EQ_INT(write_one_memory_json(src), 0);
     /* NOLINTNEXTLINE(android-cloexec-fopen) */
@@ -2166,6 +2165,7 @@ TEST(import_json_reads_from_a_writer_already_waiting_in_open)
     {
         enum { SETTLE_NS = 300000000, HANG_S = 20 };
         const struct timespec settle = {.tv_nsec = SETTLE_NS};
+        const char *args[] = {"import", "--from-json", fifo};
 
         (void)nanosleep(&settle, NULL); /* let the child block in open() first */
         (void)alarm(HANG_S);
