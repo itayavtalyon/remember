@@ -1363,6 +1363,7 @@ static void wait_until_read(int fd)
 {
     int unread = 1;
 
+    // NOLINTNEXTLINE(misc-include-cleaner) FIONREAD comes from <sys/ioctl.h> on macOS and Linux
     while (ioctl(fd, FIONREAD, &unread) == 0 && unread > 0) {
         nap(WRITER_POLL_NS);
     }
