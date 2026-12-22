@@ -328,6 +328,25 @@ static char *grow_read_buffer(char *buf, size_t next)
     return FAULT("read") ? NULL : (char *)realloc(buf, next);
 }
 
+/* Double the buffer (first call: READ_FIRST_CAP). -1 with errno on overflow or no memory. */
+static int grow_buffer(char **buf, size_t *cap)
+{
+    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP : (*cap * 2U);
+    char *grown = NULL;
+
+    if (*cap > SIZE_MAX / 2U) {
+        errno = ENOMEM;
+        return -1;
+    }
+    grown = grow_read_buffer(*buf, next);
+    if (grown == NULL) {
+        return -1; /* realloc sets ENOMEM */
+    }
+    *buf = grown;
+    *cap = next;
+    return 0;
+}
+
 /* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
    user and not writable by group or others. Else the errno to fail with. */
 static int refused_errno(int fd, bool owner_only, bool allow_pipe)
@@ -412,23 +431,9 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     for (;;) {
         ssize_t got = 0;
 
-        if (n + 1U >= cap) {
-            size_t next = (cap == 0U) ? (size_t)READ_FIRST_CAP : (cap * 2U);
-            char *grown = NULL;
-
-            if (cap > SIZE_MAX / 2U) {
-                errno = ENOMEM;
-                goto fail;
-            }
-            grown = grow_read_buffer(buf, next);
-
-            if (grown == NULL) {
-                goto fail; /* realloc sets ENOMEM */
-            }
-            buf = grown;
-            cap = next;
+        if (n + 1U >= cap && grow_buffer(&buf, &cap) != 0) {
+            goto fail; /* errno is set */
         }
-        /* macOS read(2) fails with EINVAL above INT_MAX bytes, so ask for less. */
         got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
         if (got < 0) {
             goto fail;
