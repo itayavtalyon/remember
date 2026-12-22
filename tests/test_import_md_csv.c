@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef SOCK_CLOEXEC
@@ -1339,7 +1340,7 @@ TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry)
     free(dst);
 }
 
-enum { WRITER_PAUSE_US = 300000, WRITER_ALARM_S = 20 };
+enum { WRITER_PAUSE_NS = 300000000L, WRITER_ALARM_S = 20 };
 
 /* A writer that holds the FIFO open from the start (a reader that opens a FIFO nobody has open
    for writing sees the end of the file at once). The child sends the first part, pauses, sends
@@ -1355,7 +1356,7 @@ static pid_t fifo_writer(const char *path, const char *const parts[2])
     if (pid == 0) {
         (void)alarm(WRITER_ALARM_S);
         (void)write(fd, parts[0], strlen(parts[0]));
-        (void)usleep(WRITER_PAUSE_US);
+        (void)nanosleep(&(struct timespec){0, WRITER_PAUSE_NS}, NULL);
         (void)write(fd, parts[1], strlen(parts[1]));
         (void)close(fd);
         _exit(0);
