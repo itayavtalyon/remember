@@ -144,6 +144,9 @@ static const char *validate_body(ImportMemory *m)
     if (bst == NORM_ERR_TOO_LONG) {
         return "body is too long";
     }
+    if (bst == NORM_ERR_INVALID_UTF8) {
+        return "invalid UTF-8 in body"; /* add's sentence (R1 B) */
+    }
     if (bst != NORM_OK) {
         return "body is missing";
     }
