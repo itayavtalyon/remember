@@ -90,19 +90,19 @@ void brain_note_busy_error(void)
 
 void brain_note_no_data_dir(const char *why)
 {
-    emit_error(DIAG_CANNOT_OPEN, fmt_alloc("can't find the data folder: %s.", why),
+    emit_error(DIAG_CANNOT_OPEN, str_fmt("can't find the data folder: %s.", why),
                "Fix that, then run the command again.");
 }
 
 void brain_note_unreadable_error(const char *file)
 {
-    emit_error(DIAG_CANNOT_OPEN, fmt_alloc("can't read brains.json (%s).", file),
+    emit_error(DIAG_CANNOT_OPEN, str_fmt("can't read brains.json (%s).", file),
                "Check that the file can be read, then run the command again.");
 }
 
 void brain_note_update_error(const char *file)
 {
-    emit_error(DIAG_IO_ERROR, fmt_alloc("can't update brains.json (%s).", file),
+    emit_error(DIAG_IO_ERROR, str_fmt("can't update brains.json (%s).", file),
                "Check that its folder can be written to, then run the command again.");
 }
 
@@ -148,10 +148,10 @@ int brain_note_open(Store *store, bool warn_unreadable)
         DiagCode cause = code_for_store_class(still.why.error_class);
 
         emit_error_path(cause,
-                        fmt_alloc("can't tell whether %s is a copy of this brain or the same brain "
-                                  "moved.",
-                                  still.path),
-                        fmt_alloc("Run the command again once %s can be read.", still.path));
+                        str_fmt("can't tell whether %s is a copy of this brain or the same brain "
+                                "moved.",
+                                still.path),
+                        str_fmt("Run the command again once %s can be read.", still.path));
         return -1;
     }
     if (code == BRAIN_LIST_UNREADABLE) {
@@ -195,9 +195,9 @@ int brain_note_id_is_taken(const Store *store, const char *brain_id)
             if (taken < 0) {
                 emit_error_path(
                     code_for_store_class(why.error_class),
-                    fmt_alloc("can't check whether %s still holds this file's brain.",
-                              list.rows[i].path),
-                    fmt_alloc("Try again once %s is free and can be read.", list.rows[i].path));
+                    str_fmt("can't check whether %s still holds this file's brain.",
+                            list.rows[i].path),
+                    str_fmt("Try again once %s is free and can be read.", list.rows[i].path));
             }
         }
     }
