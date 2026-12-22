@@ -87,10 +87,14 @@ typedef struct {
     char *unknown_field; /* first unknown member name (heap), or NULL */
     /* Whole-file failure (import_parse). parse_message is heap when set. */
     char *parse_message;
-    char *parse_fix;   /* optional heap fix; NULL → catalog */
-    char *io_path;     /* heap: the file a failed read could not read, when not the source itself */
-    char *settings_path; /* heap: the sidecar settings file, or NULL */
-    long long version; /* document version when known */
+    /* Optional heap fix; NULL means the catalog fix. */
+    char *parse_fix;
+    /* Heap: the file a failed read could not read, when not the source itself. */
+    char *io_path;
+    /* Heap: the sidecar settings file, or NULL. */
+    char *settings_path;
+    /* Document version when known. */
+    long long version;
     bool version_too_new;
     char pad_[IMPORT_TAIL_PAD];
 } ImportDoc;

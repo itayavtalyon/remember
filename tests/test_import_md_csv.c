@@ -169,8 +169,9 @@ static void then_empty_brain(const char *dst)
 TEST(import_csv_an_identical_row_takes_the_pairwise_max_of_the_vectors)
 {
     char *dst = given_brain();
-    CmdResult r = import_csv(dst, "-vv1.csv",
-                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("same"), "", Q("{\"\"" DEV_X "\"\":1}"), ""));
+    static const char csv[] =
+        CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("same"), "", Q("{\"\"" DEV_X "\"\":1}"), "");
+    CmdResult r = import_csv(dst, "-vv1.csv", csv);
 
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
     cmd_result_free(&r);
@@ -405,7 +406,7 @@ TEST(import_csv_bad_cells_are_bad_records)
     then_csv_row_bad(ROW(Q("nope"), "", Q("b"), "", "", ""), "id is not a UUID");
     then_csv_row_bad(ROW(Q(ID_A), "", "", "", "", ""), "body is missing");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("   "), "", "", ""), "body is empty");
-    then_csv_row_bad(ROW(Q(ID_A), "", Q("a\xff" "b"), "", "", ""), "invalid UTF-8 in body");
+    then_csv_row_bad(ROW(Q(ID_A), "", Q("a\377b"), "", "", ""), "invalid UTF-8 in body");
     then_csv_row_bad(ROW(Q(ID_A), Q("a\001b"), Q("b"), "", "", ""), "invalid key or tag");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("[\"   \"]"), "", ""), "invalid key or tag");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("not json"), "", ""), "invalid key or tag");

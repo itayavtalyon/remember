@@ -230,7 +230,6 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
         SettingImportReport rep;
         char err[STORE_SQLITE_MSG_LEN];
         SettingStatus sst = SETTING_OK;
-        int rc = 0;
 
         memset(&rep, 0, sizeof(rep));
         err[0] = '\0';
@@ -239,9 +238,9 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
                                    true, &rep, err, sizeof(err));
         if (sst == SETTING_ERR_DOCUMENT) {
             store_setting_import_free(&rep);
-            rc = import_report_settings_document(&doc);
+            (void)import_report_settings_document(&doc);
             import_doc_free(&doc);
-            return rc;
+            return REMEMBER_ERR;
         }
         if (sst != SETTING_OK) {
             store_setting_import_free(&rep);

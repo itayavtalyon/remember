@@ -866,10 +866,11 @@ TEST(utf8_seq_len_measures_a_well_formed_sequence_and_refuses_the_rest)
     ASSERT_EQ_INT(utf8_seq_len("\xc3\xa9", 2U), 2);
     ASSERT_EQ_INT(utf8_seq_len("\xe2\x82\xac", 3U), 3);
     ASSERT_EQ_INT(utf8_seq_len("\xf0\x9f\x98\x80", 4U), 4);
-    ASSERT_EQ_INT(utf8_seq_len("\xff", 1U), 0);      /* not a lead byte */
-    ASSERT_EQ_INT(utf8_seq_len("\x80", 1U), 0);      /* a continuation byte alone */
-    ASSERT_EQ_INT(utf8_seq_len("\xc3\xa9", 1U), 0);  /* cut short by len */
-    ASSERT_EQ_INT(utf8_seq_len("\xc3(", 2U), 0);     /* bad continuation */
+    /* Not a lead byte; a continuation byte alone; cut short by len; bad continuation. */
+    ASSERT_EQ_INT(utf8_seq_len("\xff", 1U), 0);
+    ASSERT_EQ_INT(utf8_seq_len("\x80", 1U), 0);
+    ASSERT_EQ_INT(utf8_seq_len("\xc3\xa9", 1U), 0);
+    ASSERT_EQ_INT(utf8_seq_len("\xc3(", 2U), 0);
     ASSERT_EQ_INT(utf8_seq_len("\xe0\x80\x80", 3U), 0); /* overlong */
     ASSERT_EQ_INT(utf8_seq_len("\xed\xa0\x80", 3U), 0); /* surrogate */
 }
