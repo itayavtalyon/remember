@@ -1243,7 +1243,8 @@ static int slot_take(Slot *slot, const char *dest)
 }
 
 /* Takes a path that must not exist, with one exclusive mkdir: 0 made (rollback deletes it), 1
-   something is there already (a folder, a file, a link; nothing is touched), -1 failed. */
+   something is there already (a folder, a file, a link; nothing is touched), 2 the folder above
+   does not let this user create it, -1 failed. */
 static int slot_create(Slot *slot, const char *dest)
 {
     int err = 0;
@@ -1254,7 +1255,10 @@ static int slot_create(Slot *slot, const char *dest)
         return -1;
     }
     if (fileio_mkdir(dest, &err) != 0) {
-        return err == EEXIST ? 1 : -1;
+        if (err == EEXIST) {
+            return 1;
+        }
+        return err == EACCES || err == EPERM ? 2 : -1;
     }
     slot->ours = true;
     return 0;
@@ -1930,10 +1934,17 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
     *dest = fileio_join(plugins, spec->name, &err);
     file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
     made = file != NULL ? slot_create(slot, *dest) : -1;
-    if (made > 0) { /* something is already at the path: not ours to touch */
+    if (made == 1) { /* something is already at the path: not ours to touch */
         free(text);
         free(file);
         (void)diag_plugin_hook_exists(spec->name);
+        return REMEMBER_ERR;
+    }
+    if (made == 2) {
+        free(text);
+        free(file);
+        (void)diag_error_fix(DIAG_CANNOT_OPEN, "can't create the plugin's folder.",
+                             "Check that the folder exists and that you can read and write it.");
         return REMEMBER_ERR;
     }
     if (made != 0 || write_text(file, text) != 0) {

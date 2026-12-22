@@ -3868,6 +3868,15 @@ TEST(plugin_hook_names_the_unknown_option_and_the_stray_word)
     ASSERT_STR_CONTAINS(err, "plugin hook takes one name");
     ASSERT_TRUE(strstr(err, "unknown option") == NULL);
     drop_run(&out, &err);
+    /* Story Weaver, 2026-12-22: both carry the one usage fix, in --json only. */
+    ASSERT_EQ_INT(run_at(&home, true, first, 5, &out, &err), 1);
+    ASSERT_STR_CONTAINS(out, "\"message\":\"unknown option '--bogus'\",\"fix\":\"Run 'remember plugin "
+                             "--help' to see how to use it.\"");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, true, stray, 6, &out, &err), 1);
+    ASSERT_STR_CONTAINS(out, "\"message\":\"plugin hook takes one name\",\"fix\":\"Run 'remember "
+                             "plugin --help' to see how to use it.\"");
+    drop_run(&out, &err);
     home_end(&home);
 }
 
@@ -4031,8 +4040,156 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
     home_end(&home);
 }
 
+/* Round 7: a folder that can be read but not searched (0400, 0600) cannot be listed again: it
+   stays, with its parents, and the siblings go. */
+TEST(fileio_remove_tree_goes_on_past_a_folder_it_can_read_but_not_search)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[900];
+    const char *modes[] = {"m/r4", "m/r6"};
+    struct stat st;
+    size_t i = 0;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return;
+    }
+    (void)snprintf(root, sizeof(root), "%s/readonly", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    make_dir(root, "a");
+    make_file(root, "a/f");
+    make_file(root, "top");
+    make_dir(root, "z");
+    make_file(root, "z/f");
+    make_dir(root, "m");
+    make_dir(root, "m/e");
+    make_dir(root, "m/r4");
+    make_file(root, "m/r4/f");
+    make_dir(root, "m/r6");
+    make_file(root, "m/r6/f");
+    (void)snprintf(path, sizeof(path), "%s/m/r4", root);
+    ASSERT_EQ_INT(chmod(path, 0400), 0);
+    (void)snprintf(path, sizeof(path), "%s/m/r6", root);
+    ASSERT_EQ_INT(chmod(path, 0600), 0);
+    fileio_remove_tree(root);
+    (void)snprintf(path, sizeof(path), "%s/a", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/z", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/top", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/m/e", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    for (i = 0; i < 2; i++) {
+        (void)snprintf(path, sizeof(path), "%s/%s", root, modes[i]);
+        ASSERT_EQ_INT(lstat(path, &st), 0);
+        ASSERT_EQ_INT(chmod(path, 0700), 0);
+    }
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
+/* Round 7: hundreds of folders that stay do not make the walk quadratic in a way that shows. */
+TEST(fileio_remove_tree_with_400_stuck_folders_takes_under_a_second)
+{
+    Home home = home_begin();
+    char root[600];
+    char rel[64];
+    char path[900];
+    struct timespec t0;
+    struct timespec t1;
+    struct stat st;
+    int i = 0;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return;
+    }
+    (void)snprintf(root, sizeof(root), "%s/many", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    for (i = 0; i < 400; i++) {
+        (void)snprintf(rel, sizeof(rel), "d%03d", i);
+        make_dir(root, rel);
+        (void)snprintf(rel, sizeof(rel), "d%03d/f", i);
+        make_file(root, rel);
+        (void)snprintf(path, sizeof(path), "%s/d%03d", root, i);
+        ASSERT_EQ_INT(chmod(path, 0), 0);
+    }
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    fileio_remove_tree(root);
+    ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    ASSERT_TRUE(t1.tv_sec - t0.tv_sec < 1 || (t1.tv_sec - t0.tv_sec == 1 && t1.tv_nsec < t0.tv_nsec));
+    for (i = 0; i < 400; i++) {
+        (void)snprintf(path, sizeof(path), "%s/d%03d", root, i);
+        ASSERT_EQ_INT(chmod(path, 0700), 0);
+    }
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
+/* Round 7: a hook that is refused after its folder was made removes that folder, so the next
+   hook of the name is not "already installed". */
+TEST(plugin_hook_that_is_denied_leaves_no_folder_behind)
+{
+    Home home = home_begin();
+    char folder[600];
+    const char *hook[] = {
+        "plugin", "hook", "again", "--command", "/bin/echo", "--event", "memory.created",
+    };
+    char *out = NULL;
+    char *err = NULL;
+    struct stat st;
+
+    allow_no();
+    ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
+    drop_run(&out, &err);
+    (void)snprintf(folder, sizeof(folder), "%s/remember/plugins/again", home.root);
+    ASSERT_TRUE(lstat(folder, &st) != 0);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 0);
+    ASSERT_TRUE(strstr(err, "already installed") == NULL);
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(lstat(folder, &st), 0);
+    home_end(&home);
+}
+
+/* Round 7 (R6-4): a plugins folder the user cannot write to is a permission error, not the disk. */
+TEST(plugin_hook_in_a_plugins_folder_it_cannot_write_names_the_permission)
+{
+    Home home = home_begin();
+    char plugins[600];
+    const char *hook[] = {
+        "plugin", "hook", "denied", "--command", "/bin/echo", "--event", "memory.created",
+    };
+    char *out = NULL;
+    char *err = NULL;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return;
+    }
+    (void)snprintf(plugins, sizeof(plugins), "%s/remember", home.root);
+    ASSERT_EQ_INT(mkdir(plugins, 0700) == 0 || errno == EEXIST, 1);
+    (void)snprintf(plugins, sizeof(plugins), "%s/remember/plugins", home.root);
+    ASSERT_EQ_INT(mkdir(plugins, 0500), 0);
+    allow_yes();
+    ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "can't create the plugin's folder.");
+    ASSERT_TRUE(strstr(err, "can't write plugin.json.") == NULL);
+    ASSERT_EQ_INT(chmod(plugins, 0700), 0);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(fileio_remove_tree_goes_on_past_a_folder_it_can_read_but_not_search);
+    RUN_TEST(fileio_remove_tree_with_400_stuck_folders_takes_under_a_second);
+    RUN_TEST(plugin_hook_that_is_denied_leaves_no_folder_behind);
+    RUN_TEST(plugin_hook_in_a_plugins_folder_it_cannot_write_names_the_permission);
     RUN_TEST(plugin_hook_names_the_unknown_option_and_the_stray_word);
     RUN_TEST(fileio_remove_tree_does_not_climb_into_the_folder_the_walked_folder_moved_to);
     RUN_TEST(fileio_remove_tree_does_not_enter_a_foreign_folder_put_under_the_listed_name);

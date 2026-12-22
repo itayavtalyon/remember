@@ -356,30 +356,53 @@ static bool walk_push(WalkStack *stack, WalkFrame frame)
     return true;
 }
 
-/* Remembers that the folder name of frame stays; takes name. */
+static int walk_name_cmp(const void *key, const void *item)
+{
+    return strcmp((const char *)key, *(const char *const *)item);
+}
+
+/* The index in frame->skip where name is, or where it would go to keep the list sorted. */
+static size_t walk_skip_at(const WalkFrame *frame, const char *name)
+{
+    size_t lo = 0U;
+    size_t hi = frame->nskip;
+
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2U;
+
+        if (strcmp(frame->skip[mid], name) < 0) {
+            lo = mid + 1U;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* Remembers that the folder name of frame stays; takes name. The list is kept sorted, so a name
+   is found in O(log n). */
 static bool walk_skip(WalkFrame *frame, char *name)
 {
     char **grown = (char **)realloc((void *)frame->skip, (frame->nskip + 1U) * sizeof(*grown));
+    size_t at = 0U;
 
     if (grown == NULL) {
         free(name);
         return false;
     }
     frame->skip = grown;
-    frame->skip[frame->nskip++] = name;
+    at = walk_skip_at(frame, name);
+    memmove((void *)(frame->skip + at + 1U), (const void *)(frame->skip + at),
+            (frame->nskip - at) * sizeof(*frame->skip));
+    frame->skip[at] = name;
+    frame->nskip++;
     return true;
 }
 
 static bool walk_skipped(const WalkFrame *frame, const char *name)
 {
-    size_t i = 0U;
-
-    for (i = 0U; i < frame->nskip; i++) {
-        if (strcmp(frame->skip[i], name) == 0) {
-            return true;
-        }
-    }
-    return false;
+    return frame->nskip > 0U && bsearch(name, (const void *)frame->skip, frame->nskip,
+                                        sizeof(*frame->skip), walk_name_cmp) != NULL;
 }
 
 static void walk_frame_free(WalkFrame *frame)
@@ -409,13 +432,11 @@ static char *walk_pass(int cur, const WalkFrame *frame, struct stat *found, size
         struct stat st;
 
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0 ||
+            walk_skipped(frame, entry->d_name) ||
             fstatat(cur, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
             continue;
         }
         if (S_ISDIR(st.st_mode)) {
-            if (walk_skipped(frame, entry->d_name)) {
-                continue;
-            }
             name = strdup(entry->d_name);
             *found = st;
         } else if (unlinkat(cur, entry->d_name, 0) == 0) {
@@ -428,7 +449,7 @@ static char *walk_pass(int cur, const WalkFrame *frame, struct stat *found, size
 
 /* Enters the folder name of cur: the descriptor of the child, or -1. The child must be the folder
    that was listed (device and inode), and is opened with O_NOFOLLOW, so a folder swapped for a
-   link after the listing is not entered. A link in its place is unlinked. */
+   link after the listing is not entered, and it must be searchable (see below). */
 static int walk_enter(int cur, const char *name, const struct stat *listed)
 {
     int child = -1;
@@ -442,7 +463,15 @@ static int walk_enter(int cur, const char *name, const struct stat *listed)
     child = walk_open_dir(cur, name);
     if (child >= 0 && fstat(child, &now) == 0 && now.st_dev == listed->st_dev &&
         now.st_ino == listed->st_ino) {
-        return child;
+        /* A folder that can be read but not searched (mode 0400, 0600) opens, yet it can be neither
+           listed again nor left through "..": probe it now, so it stays like any other folder
+           that cannot be entered. */
+        int probe = walk_open_dir(child, ".");
+
+        if (probe >= 0) {
+            walk_close(probe);
+            return child;
+        }
     }
     walk_close(child);
     return -1;
