@@ -2215,6 +2215,30 @@ TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
 }
 #endif
 
+/* An anonymous pipe whose writer is gone and sent nothing, reached as /dev/fd/N (what a shell's
+   <(cmd) is). On macOS that open is a blocking dup, and the read must end at once and not spin.
+   An alarm bounds a hang. */
+TEST(import_json_an_empty_anonymous_pipe_ends_with_an_error)
+{
+    char *dst = open_empty_brain();
+    char path[64] = {0};
+    int ends[2] = {-1, -1};
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", path};
+    enum { HANG_S = 20 };
+
+    ASSERT_EQ_INT(pipe(ends), 0);
+    (void)close(ends[1]);
+    (void)snprintf(path, sizeof path, "/dev/fd/%d", ends[0]);
+    (void)alarm(HANG_S);
+    r = fixed_import(dst, args, 3);
+    (void)alarm(0);
+    (void)close(ends[0]);
+    ASSERT_TRUE(r.exit_code != 0);
+    cmd_result_free(&r);
+    free(dst);
+}
+
 /* ---- Members of the wrong JSON type are bad records, not a failed import. ---- */
 
 TEST(import_json_bad_record_members_of_the_wrong_type)
@@ -2382,6 +2406,7 @@ void register_import_formats_tests(void)
     RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
     RUN_TEST(import_json_waits_for_a_writer_that_connects_late);
     RUN_TEST(import_json_reads_from_a_writer_already_waiting_in_open);
+    RUN_TEST(import_json_an_empty_anonymous_pipe_ends_with_an_error);
 #ifdef __linux__
     RUN_TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux);
 #endif

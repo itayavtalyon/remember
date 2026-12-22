@@ -332,14 +332,12 @@ static char *grow_read_buffer(char *buf, size_t next)
 /* Double the buffer (first call: READ_FIRST_CAP). -1 with errno on overflow or no memory. */
 static int grow_buffer(char **buf, size_t *cap)
 {
-    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP : (*cap * 2U);
-    char *grown = NULL;
+    /* Past SIZE_MAX / 2 the doubling would wrap, so ask for SIZE_MAX: realloc fails with ENOMEM. */
+    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP
+                  : (*cap > SIZE_MAX / 2U) ? SIZE_MAX
+                                           : (*cap * 2U);
+    char *grown = grow_read_buffer(*buf, next);
 
-    if (*cap > SIZE_MAX / 2U) {
-        errno = ENOMEM;
-        return -1;
-    }
-    grown = grow_read_buffer(*buf, next);
     if (grown == NULL) {
         return -1; /* realloc sets ENOMEM */
     }
@@ -348,11 +346,15 @@ static int grow_buffer(char **buf, size_t *cap)
     return 0;
 }
 
-static bool fd_is_fifo(int fd)
+/* True for a FIFO that this process holds non-blocking, so its reads need the poll wait. A pipe
+   reached as /dev/fd/N (a macOS dup) is blocking: its reads wait by themselves and 0 is the end. */
+static bool fd_needs_poll(int fd)
 {
     struct stat st;
+    int flags = fcntl(fd, F_GETFL);
 
-    return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
+    return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) && flags >= 0 &&
+           ((unsigned)flags & (unsigned)O_NONBLOCK) != 0U;
 }
 
 /* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
@@ -384,13 +386,9 @@ static int fifo_wait(int fd)
     int ready = 0;
 
     /* A bounded wait, not forever: on macOS a wake-up can be missed, and the caller reads again. */
-    while ((ready = poll(&watch, 1, FIFO_POLL_MS)) < 0) {
-        if (errno != EINTR) {
-            return -1;
-        }
-    }
-    if (ready == 0) {
-        return 1;
+    ready = poll(&watch, 1, FIFO_POLL_MS);
+    if (ready <= 0) {
+        return (ready < 0 && errno != EINTR) ? -1 : 1; /* a timeout or a signal: read again */
     }
     if (((unsigned)watch.revents & (unsigned)POLLIN) == 0U &&
         ((unsigned)watch.revents & (unsigned)POLLHUP) != 0U) {
@@ -458,7 +456,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     if (errno != 0) {
         goto fail;
     }
-    fifo = fd_is_fifo(fd);
+    fifo = fd_needs_poll(fd);
     for (;;) {
         ssize_t got = 0;
 
