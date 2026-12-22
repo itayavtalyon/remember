@@ -329,6 +329,14 @@ static int walk_open_dir(int at, const char *name)
     return openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
 
+/* Closes fd when it is one (an open that failed is -1). */
+static void walk_close(int fd)
+{
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+}
+
 static bool walk_push(WalkStack *stack, WalkLevel level)
 {
     if (stack->n == stack->cap) {
@@ -355,9 +363,7 @@ static char *walk_pass(int cur, struct stat *found, size_t *removed)
     char *name = NULL;
 
     if (dir == NULL) {
-        if (again >= 0) {
-            (void)close(again);
-        }
+        walk_close(again);
         return NULL;
     }
     while (name == NULL && (entry = readdir(dir)) != NULL) {
@@ -396,9 +402,7 @@ static int walk_enter(int cur, const char *name, const struct stat *listed)
         now.st_ino == listed->st_ino) {
         return child;
     }
-    if (child >= 0) {
-        (void)close(child);
-    }
+    walk_close(child);
     return -1;
 }
 
@@ -412,9 +416,7 @@ static int walk_leave(int cur, const WalkLevel *level)
         (unsigned long long)now.st_ino == level->parent_ino) {
         return up;
     }
-    if (up >= 0) {
-        (void)close(up);
-    }
+    walk_close(up);
     return -1;
 }
 
@@ -442,9 +444,7 @@ static bool walk_tree(int root)
                 cur = child;
                 continue; /* the stack owns name now */
             }
-            if (child >= 0) {
-                (void)close(child);
-            }
+            walk_close(child);
             /* not enterable: a link put there since the listing goes, a folder that will not open
                stays, and so does the rest */
             ok = unlinkat(cur, name, 0) == 0;
