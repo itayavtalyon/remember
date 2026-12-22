@@ -10572,6 +10572,21 @@ static StoreStatus import_doc_keyless_union(sqlite3 *db, const ImportMemory *m, 
     return st;
 }
 
+/* The local row stays as it is and takes the pairwise max of the two vectors, so a later local
+   edit is not concurrent with what the file already knew (R3 B, all formats). */
+static StoreStatus import_doc_keep_local(sqlite3 *dst, const Entry *local, const char *incoming_vv,
+                                         StoreError *serr)
+{
+    char maxed[VV_OUT_MAX];
+    StoreStatus st =
+        vv_pairwise_max(dst, local->version_vector, incoming_vv, maxed, sizeof(maxed), serr);
+
+    if (st != STORE_OK) {
+        return st;
+    }
+    return write_version_vector(dst, local->id, maxed, serr);
+}
+
 /* File-import present merge: keep file created_by, stamp updated_by import. */
 static StoreStatus import_doc_merge_present(sqlite3 *dst, const char *device_id,
                                             const ImportMemory *m, const char *created_by,
@@ -10623,15 +10638,9 @@ static StoreStatus import_doc_merge_present(sqlite3 *dst, const char *device_id,
         return STORE_OK;
     }
     /* Local dominates. (Identical E7.2 fields never get here: import_doc_one counts them
-       unchanged first.) */
+       unchanged first, with the same vector merge.) */
     if (cmp < 0) {
-        char maxed[VV_OUT_MAX];
-
-        st = vv_pairwise_max(dst, local->version_vector, incoming_vv, maxed, sizeof(maxed), serr);
-        if (st != STORE_OK) {
-            return st;
-        }
-        st = write_version_vector(dst, local->id, maxed, serr);
+        st = import_doc_keep_local(dst, local, incoming_vv, serr);
         if (st != STORE_OK) {
             return st;
         }
@@ -10677,8 +10686,14 @@ static StoreStatus import_doc_one(Store *dst, const ImportMemory *m, const char 
         return st;
     }
     if (e72_identical(&local, m)) {
-        counts->unchanged++;
+        st = import_doc_keep_local(dst->db, &local,
+                                   (m->version_vector != NULL) ? m->version_vector : k_empty_vv,
+                                   &dst->last);
         store_entry_free(&local);
+        if (st != STORE_OK) {
+            return st;
+        }
+        counts->unchanged++;
         return STORE_OK;
     }
     body_hash_hex(m->body, strlen(m->body), hash);

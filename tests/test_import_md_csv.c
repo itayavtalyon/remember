@@ -153,6 +153,26 @@ static void then_empty_brain(const char *dst)
     then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
 }
 
+#define DEV_X FIXTURE_ID("0000000000d1")
+
+/* R3 B: a row equal on the E7.2 fields is unchanged, and its vector is the pairwise max. */
+TEST(import_csv_an_identical_row_takes_the_pairwise_max_of_the_vectors)
+{
+    char *dst = given_brain();
+    CmdResult r = import_csv(dst, "-vv1.csv",
+                             CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("same"), "", Q("{\"\"" DEV_X "\"\":1}"), ""));
+
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    cmd_result_free(&r);
+    r = import_csv(dst, "-vv2.csv",
+                   CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("same"), "", Q("{\"\"" DEV_X "\"\":2}"), ""));
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":0,\"updated\":0,\"unchanged\":1,");
+    then_query(dst, "SELECT version_vector FROM entries;", "{\"" DEV_X "\":2}");
+    cmd_result_free(&r);
+    free(dst);
+}
+
 TEST(import_csv_accepts_bom_with_crlf_and_plain_lf)
 {
     char *a = given_brain();
@@ -1394,6 +1414,7 @@ TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
 void register_import_md_csv_tests(void)
 {
     RUN_TEST(import_csv_inserts_a_row);
+    RUN_TEST(import_csv_an_identical_row_takes_the_pairwise_max_of_the_vectors);
     RUN_TEST(import_csv_accepts_bom_with_crlf_and_plain_lf);
     RUN_TEST(import_csv_header_with_sync_id_is_import_parse);
     RUN_TEST(import_csv_header_must_be_exact);

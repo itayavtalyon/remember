@@ -1019,6 +1019,15 @@ TEST(cli_import_identical_content_with_a_newer_vector_is_unchanged)
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":0,\"updated\":0,\"unchanged\":1,");
     cmd_result_free(&r);
+    {
+        char want[VV_BUF];
+        char *got = harness_sqlite_query_line(local, "SELECT version_vector FROM entries;");
+
+        /* R3 B: the row keeps its content and takes the pairwise max of the vectors. */
+        (void)snprintf(want, sizeof(want), "{\"%s\":2}", dev);
+        ASSERT_STREQ(got, want);
+        free(got);
+    }
     free(dev);
     harness_remove_tree(dir);
 }

@@ -2020,7 +2020,7 @@ TEST(import_json_older_export_leaves_the_memory_unchanged)
 }
 
 /* Concurrent vectors with identical E7.2 fields (expires_at too) are unchanged, not a
-   conflict, and the local vector stays. */
+   conflict, and the local row takes the pairwise max of the vectors (R3 B). */
 TEST(import_json_concurrent_identical_memory_is_unchanged)
 {
     char *dst = open_empty_brain();
@@ -2036,7 +2036,7 @@ TEST(import_json_concurrent_identical_memory_is_unchanged)
     ASSERT_STR_CONTAINS(r.out, "\"unchanged\":1");
     ASSERT_STR_CONTAINS(r.out, "\"conflicts\":{\"count\":0");
     cmd_result_free(&r);
-    then_query(dst, "SELECT version_vector FROM entries;", "{\"" D1 "\":1}");
+    then_query(dst, "SELECT version_vector FROM entries;", "{\"" D1 "\":1,\"" D2 "\":1}");
     free(dst);
 }
 
