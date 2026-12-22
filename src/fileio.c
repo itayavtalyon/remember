@@ -363,31 +363,19 @@ static int refused_errno(int fd, bool owner_only, bool allow_pipe)
     return 0;
 }
 
-/* A FIFO was opened O_NONBLOCK so the open could not hang, and such a read ends at once when no
-   writer is connected yet. Reopen it blocking, so a named FIFO waits for its writer and a pipe
-   ends when its writer closes. Not a FIFO: fd stays. The reopen must be the same file. */
-static int fifo_to_blocking(const char *path, int *fd)
+/* Open for reading. A path that is a FIFO is opened blocking, so a named FIFO waits for its writer
+   and a writer that came and went before us is not lost (a reopen would wait for a new one). Any
+   other path is opened O_NONBLOCK so a device cannot hang the open. The caller checks the type of
+   the descriptor next. */
+static int open_for_read(const char *path, bool allow_pipe)
 {
-    struct stat before;
-    struct stat after;
-    int again = -1;
+    struct stat st;
+    int flags = O_RDONLY | O_CLOEXEC;
 
-    if (fstat(*fd, &before) != 0 || !S_ISFIFO(before.st_mode)) {
-        return 0;
+    if (allow_pipe && stat(path, &st) == 0 && S_ISFIFO(st.st_mode)) {
+        return open(path, flags);
     }
-    again = open(path, O_RDONLY | O_CLOEXEC);
-    if (again < 0) {
-        return -1;
-    }
-    if (fstat(again, &after) != 0 || before.st_dev != after.st_dev ||
-        before.st_ino != after.st_ino) {
-        (void)close(again);
-        errno = EINVAL;
-        return -1;
-    }
-    (void)close(*fd);
-    *fd = again;
-    return 0;
+    return open(path, flags | O_NONBLOCK);
 }
 
 bool fileio_is_not_regular(const char *path)
@@ -417,7 +405,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open_for_read(path, rule.allow_pipe);
 
     *out_bytes = NULL;
     *out_len = 0;
@@ -425,7 +413,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
         goto fail;
     }
     errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);
-    if (errno != 0 || fifo_to_blocking(path, &fd) != 0) {
+    if (errno != 0) {
         goto fail;
     }
     for (;;) {
