@@ -3618,8 +3618,11 @@ TEST(plugin_commands_quote_an_unknown_option)
     const char *log[] = {"plugin", "log", "wake", "--bogus"};
     const char *on[] = {"plugin", "enable", "wake", "--bogus"};
     const char *status[] = {"plugin", "status", "wake", "--bogus"};
-    const char **cmds[] = {add, rm, log, on, status};
-    const int sizes[] = {3, 4, 4, 4, 4};
+    const char *show[] = {"plugin", "show", "wake", "--bogus"};
+    const char *trust[] = {"plugin", "trust", "wake", "--bogus"};
+    const char *show_bare[] = {"plugin", "show", "--bogus"};
+    const char **cmds[] = {add, rm, log, on, status, show, trust, show_bare};
+    const int sizes[] = {3, 4, 4, 4, 4, 4, 4, 3};
     size_t i = 0;
 
     for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {

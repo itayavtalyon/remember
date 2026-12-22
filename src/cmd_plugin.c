@@ -2450,7 +2450,15 @@ static const Plug *find_plug(const Plug *items, size_t n, const char *name)
 
 static int require_name(int argc, const char **argv, const char **name)
 {
-    if (argc != 1 || argv[0][0] == '-') {
+    int i = 0;
+
+    for (i = 0; i < argc; i++) {
+        if (argv[i][0] == '-') {
+            unknown_option(argv[i]);
+            return -1;
+        }
+    }
+    if (argc != 1) {
         err_msg(DIAG_USAGE, "the command needs a plugin name");
         return -1;
     }
