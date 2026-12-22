@@ -3,7 +3,6 @@
 #include "api_table.h"
 #include "appio.h"
 #include "cli.h"
-#include "commands_common.h"
 #include "diag.h"
 #include "events.h"
 #include "exit_codes.h"
@@ -60,8 +59,8 @@ enum {
     DEFAULT_BUSY_TIMEOUT_MS = 2000, /* X1-14 A */
     MAX_BUSY_TIMEOUT_MS = 60000,    /* the CLI's --busy-timeout range */
     KNOWN_FLAGS = REMEMBER_FLAG_NO_CREATE,
-    KNOWN_CAPS = REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS |
-        REMEMBER_CAP_DAEMON
+    KNOWN_CAPS =
+        REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS | REMEMBER_CAP_DAEMON
 };
 
 static bool is_absolute(const char *path)
