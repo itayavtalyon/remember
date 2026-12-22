@@ -302,14 +302,17 @@ int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_e
 
 /* ---- remove tree ----------------------------------------------------------------------------- */
 
+/* One folder of the walk. The root has no name and no parent. */
 typedef struct {
-    char *name; /* the folder entered, in its parent */
+    char *name; /* this folder in its parent */
     unsigned long long parent_dev;
     unsigned long long parent_ino;
-} WalkLevel;
+    char **skip; /* folders in this one that could not be removed: listed again, not entered again */
+    size_t nskip;
+} WalkFrame;
 
 typedef struct {
-    WalkLevel *levels; /* heap, so the depth of a tree is not a depth of the C stack */
+    WalkFrame *frames; /* heap, so the depth of a tree is not a depth of the C stack */
     size_t n;
     size_t cap;
 } WalkStack;
@@ -337,25 +340,60 @@ static void walk_close(int fd)
     }
 }
 
-static bool walk_push(WalkStack *stack, WalkLevel level)
+static bool walk_push(WalkStack *stack, WalkFrame frame)
 {
     if (stack->n == stack->cap) {
         size_t cap = stack->cap == 0U ? 16U : stack->cap * 2U;
-        WalkLevel *grown = (WalkLevel *)realloc((void *)stack->levels, cap * sizeof(*grown));
+        WalkFrame *grown = (WalkFrame *)realloc((void *)stack->frames, cap * sizeof(*grown));
 
         if (grown == NULL) {
             return false;
         }
-        stack->levels = grown;
+        stack->frames = grown;
         stack->cap = cap;
     }
-    stack->levels[stack->n++] = level;
+    stack->frames[stack->n++] = frame;
     return true;
 }
 
+/* Remembers that the folder name of frame stays; takes name. */
+static bool walk_skip(WalkFrame *frame, char *name)
+{
+    char **grown = (char **)realloc((void *)frame->skip, (frame->nskip + 1U) * sizeof(*grown));
+
+    if (grown == NULL) {
+        free(name);
+        return false;
+    }
+    frame->skip = grown;
+    frame->skip[frame->nskip++] = name;
+    return true;
+}
+
+static bool walk_skipped(const WalkFrame *frame, const char *name)
+{
+    size_t i = 0U;
+
+    for (i = 0U; i < frame->nskip; i++) {
+        if (strcmp(frame->skip[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void walk_frame_free(WalkFrame *frame)
+{
+    while (frame->nskip > 0U) {
+        free(frame->skip[--frame->nskip]);
+    }
+    free((void *)frame->skip);
+    free(frame->name);
+}
+
 /* One pass over the folder cur: files and links are unlinked. Returns the name (heap) of the first
-   folder found, with its stat, or NULL when there is none. *removed counts what was unlinked. */
-static char *walk_pass(int cur, struct stat *found, size_t *removed)
+   folder found that is not in frame->skip, with its stat, or NULL when there is none. *removed counts what was unlinked. */
+static char *walk_pass(int cur, const WalkFrame *frame, struct stat *found, size_t *removed)
 {
     int again = walk_open_dir(cur, ".");
     DIR *dir = again >= 0 ? fdopendir(again) : NULL;
@@ -374,6 +412,9 @@ static char *walk_pass(int cur, struct stat *found, size_t *removed)
             continue;
         }
         if (S_ISDIR(st.st_mode)) {
+            if (walk_skipped(frame, entry->d_name)) {
+                continue;
+            }
             name = strdup(entry->d_name);
             *found = st;
         } else if (unlinkat(cur, entry->d_name, 0) == 0) {
@@ -407,7 +448,7 @@ static int walk_enter(int cur, const char *name, const struct stat *listed)
 }
 
 /* The folder above cur, checked to be the one cur was entered from. */
-static int walk_leave(int cur, const WalkLevel *level)
+static int walk_leave(int cur, const WalkFrame *level)
 {
     int up = walk_open_dir(cur, "..");
     struct stat now;
@@ -420,24 +461,25 @@ static int walk_leave(int cur, const WalkLevel *level)
     return -1;
 }
 
-/* Empties the folder root (a descriptor, consumed) and everything under it. Returns false when the
-   walk stopped with something left behind. */
-static bool walk_tree(int root)
+/* Empties the folder root (a descriptor, consumed) and everything under it. An entry that will not
+   go is left, and the walk goes on with the rest. */
+static void walk_tree(int root)
 {
     WalkStack stack = {NULL, 0U, 0U};
     int cur = root;
-    bool ok = true;
+    bool go = walk_push(&stack, (WalkFrame){NULL, 0U, 0U, NULL, 0U});
 
-    while (ok) {
+    while (go) {
         size_t removed = 0U;
         struct stat found;
-        char *name = walk_pass(cur, &found, &removed);
+        char *name = walk_pass(cur, &stack.frames[stack.n - 1U], &found, &removed);
 
         if (name != NULL) {
             struct stat here;
             int child = walk_enter(cur, name, &found);
             bool pushed = child >= 0 && fstat(cur, &here) == 0 &&
-                          walk_push(&stack, (WalkLevel){name, (unsigned long long)here.st_dev, (unsigned long long)here.st_ino});
+                          walk_push(&stack, (WalkFrame){name, (unsigned long long)here.st_dev,
+                                                        (unsigned long long)here.st_ino, NULL, 0U});
 
             if (pushed) {
                 (void)close(cur);
@@ -445,56 +487,62 @@ static bool walk_tree(int root)
                 continue; /* the stack owns name now */
             }
             walk_close(child);
-            /* not enterable: a link put there since the listing goes, a folder that will not open
-               stays, and so does the rest */
-            ok = unlinkat(cur, name, 0) == 0;
-            free(name);
+            /* not enterable: a link put there since the listing goes, an empty folder that cannot
+               be opened goes, anything else stays and is not listed again */
+            if (unlinkat(cur, name, 0) != 0 && unlinkat(cur, name, AT_REMOVEDIR) != 0) {
+                go = walk_skip(&stack.frames[stack.n - 1U], name);
+            } else {
+                free(name);
+            }
         } else if (removed > 0U) {
             continue; /* the pass changed the folder: list it again */
-        } else if (stack.n == 0U) {
-            break;
+        } else if (stack.n == 1U) {
+            go = false;
         } else {
-            WalkLevel *top = &stack.levels[stack.n - 1U];
+            WalkFrame *top = &stack.frames[stack.n - 1U];
             int up = walk_leave(cur, top);
 
-            ok = up >= 0;
-            if (ok) {
+            go = up >= 0; /* not the folder it came from: nothing above is touched */
+            if (go) {
                 (void)close(cur);
                 cur = up;
-                ok = unlinkat(cur, top->name, AT_REMOVEDIR) == 0;
-                free(top->name);
+                if (unlinkat(cur, top->name, AT_REMOVEDIR) != 0) {
+                    char *left = top->name;
+
+                    top->name = NULL;
+                    go = walk_skip(&stack.frames[stack.n - 2U], left);
+                }
+                walk_frame_free(top);
                 stack.n--;
             }
         }
     }
     (void)close(cur);
     while (stack.n > 0U) {
-        free(stack.levels[--stack.n].name);
+        walk_frame_free(&stack.frames[--stack.n]);
     }
-    free((void *)stack.levels);
-    return ok;
+    free((void *)stack.frames);
 }
 
 void fileio_remove_tree(const char *path)
 {
     /* Guaranteed: a symlink is never followed, the root included (it is unlinked), and every folder
        below is entered by descriptor with O_NOFOLLOW and checked to be the folder that was listed
-       (device and inode), so a folder swapped for a link during the walk is not entered. Not
-       guaranteed: the path of the root is resolved once, by open, and the root itself is removed
-       by rmdir(path) at the end, so a swap of the root's own path in between is not detected
-       (rmdir does not follow a link). A file that will not go is left behind as a stray sibling,
-       the same state a crash leaves (D17). */
+       (device and inode), so a folder swapped for a link during the walk is not entered; climbing
+       out of a folder checks the folder above is the one it was entered from, or the walk stops.
+       An entry that cannot be removed is left (and its parents with it) and the walk goes on with
+       the rest. Not guaranteed: the path of the root is resolved once, by open, and the root itself
+       is removed by rmdir(path) at the end, so a swap of the root's own path in between is not
+       detected (rmdir does not follow a link). A file that will not go is left behind as a stray
+       sibling, the same state a crash leaves (D17). */
     int root = walk_open_dir(AT_FDCWD, path);
 
     if (root < 0) {
-        if (errno != ENOENT) {
-            (void)unlink(path); /* a link, or a file */
-        }
+        (void)unlink(path); /* a link, or a file; nothing when there is nothing */
         return;
     }
-    if (walk_tree(root)) {
-        (void)rmdir(path);
-    }
+    walk_tree(root);
+    (void)rmdir(path);
 }
 
 int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)

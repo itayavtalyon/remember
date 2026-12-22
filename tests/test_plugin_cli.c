@@ -3824,42 +3824,152 @@ TEST(fileio_remove_tree_leaves_what_it_cannot_remove)
 static int g_moved_calls;
 static char g_moved_from[700];
 static char g_moved_to[700];
+static char g_moved_name[16];
 
-static void move_the_parent_away(int dirfd, const char *name)
+/* On the first call for g_moved_name, moves g_moved_from to g_moved_to. */
+static void move_once(int dirfd, const char *name)
 {
     (void)dirfd;
-    g_moved_calls++;
-    if (strcmp(name, "c") == 0) {
+    if (strcmp(name, g_moved_name) == 0 && g_moved_calls++ == 0) {
         ASSERT_EQ_INT(rename(g_moved_from, g_moved_to), 0);
     }
 }
 
-/* Round 5: when the folder above is not the one the walk came from, the walk stops. */
-TEST(fileio_remove_tree_stops_when_the_folder_above_is_another_folder)
+static void make_file(const char *dir, const char *rel)
+{
+    char path[900];
+
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, rel);
+    harness_write_file(path, "keep");
+}
+
+static void make_dir(const char *dir, const char *rel)
+{
+    char path[900];
+
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, rel);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+}
+
+/* Round 6: the walked folder d moves, under the same name, into a folder that holds other files.
+   Climbing out of d must notice the folder above is not the one it came from. Without the check
+   the walk climbs into outside/inner and deletes keep_1 and deeper/keep_2. */
+TEST(fileio_remove_tree_does_not_climb_into_the_folder_the_walked_folder_moved_to)
 {
     Home home = home_begin();
     char root[600];
-    char path[800];
+    char outside[600];
+    char path[900];
     struct stat st;
 
     (void)snprintf(root, sizeof(root), "%s/moving", home.root);
+    (void)snprintf(outside, sizeof(outside), "%s/outside", home.root);
     ASSERT_EQ_INT(mkdir(root, 0700), 0);
-    (void)snprintf(path, sizeof(path), "%s/a", root);
-    ASSERT_EQ_INT(mkdir(path, 0700), 0);
-    (void)snprintf(path, sizeof(path), "%s/a/b", root);
-    ASSERT_EQ_INT(mkdir(path, 0700), 0);
-    (void)snprintf(path, sizeof(path), "%s/a/b/c", root);
-    ASSERT_EQ_INT(mkdir(path, 0700), 0);
-    (void)snprintf(g_moved_from, sizeof(g_moved_from), "%s/a/b", root);
-    (void)snprintf(g_moved_to, sizeof(g_moved_to), "%s/b2", root);
+    ASSERT_EQ_INT(mkdir(outside, 0700), 0);
+    make_dir(root, "x");
+    make_dir(root, "x/d");
+    make_dir(root, "x/d/c");
+    make_dir(outside, "inner");
+    make_dir(outside, "inner/deeper");
+    make_file(outside, "inner/keep_1");
+    make_file(outside, "inner/deeper/keep_2");
+    (void)snprintf(g_moved_from, sizeof(g_moved_from), "%s/x/d", root);
+    (void)snprintf(g_moved_to, sizeof(g_moved_to), "%s/inner/d", outside);
+    (void)snprintf(g_moved_name, sizeof(g_moved_name), "c");
     g_moved_calls = 0;
-    fileio_test_walk_hook(move_the_parent_away);
+    fileio_test_walk_hook(move_once);
     fileio_remove_tree(root);
     fileio_test_walk_hook(NULL);
-    ASSERT_EQ_INT(g_moved_calls >= 3, 1);
-    ASSERT_EQ_INT(lstat(root, &st), 0); /* stopped, left behind */
+    ASSERT_EQ_INT(g_moved_calls, 1);
+    (void)snprintf(path, sizeof(path), "%s/inner/keep_1", outside);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    (void)snprintf(path, sizeof(path), "%s/inner/deeper/keep_2", outside);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    home_end(&home);
+}
+
+static char g_foreign_from[700];
+
+/* On the first call for g_moved_name: the listed folder is set aside and a foreign one takes its
+   name. */
+static void put_foreign_in_its_place(int dirfd, const char *name)
+{
+    (void)dirfd;
+    if (strcmp(name, g_moved_name) == 0 && g_moved_calls++ == 0) {
+        ASSERT_EQ_INT(rename(g_moved_from, g_moved_to), 0);
+        ASSERT_EQ_INT(rename(g_foreign_from, g_moved_from), 0);
+    }
+}
+
+/* Round 6: a real folder of another identity put under the listed name is not entered. Without
+   the device and inode check the walk enters it and deletes foreign/keep. */
+TEST(fileio_remove_tree_does_not_enter_a_foreign_folder_put_under_the_listed_name)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[900];
+    struct stat st;
+
+    (void)snprintf(root, sizeof(root), "%s/tree", home.root);
+    (void)snprintf(g_foreign_from, sizeof(g_foreign_from), "%s/foreign", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    ASSERT_EQ_INT(mkdir(g_foreign_from, 0700), 0);
+    make_dir(root, "a");
+    make_file(g_foreign_from, "keep");
+    (void)snprintf(g_moved_from, sizeof(g_moved_from), "%s/a", root);
+    (void)snprintf(g_moved_to, sizeof(g_moved_to), "%s/a.orig", root);
+    (void)snprintf(g_moved_name, sizeof(g_moved_name), "a");
+    g_moved_calls = 0;
+    fileio_test_walk_hook(put_foreign_in_its_place);
     fileio_remove_tree(root);
-    ASSERT_TRUE(lstat(root, &st) != 0);
+    fileio_test_walk_hook(NULL);
+    ASSERT_EQ_INT(g_moved_calls, 1);
+    (void)snprintf(path, sizeof(path), "%s/a/keep", root);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    home_end(&home);
+}
+
+/* Round 6: a stuck entry does not stop the walk: the rest goes, and only it and its parents stay. */
+TEST(fileio_remove_tree_goes_on_past_an_entry_it_cannot_remove)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[900];
+    struct stat st;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return;
+    }
+    (void)snprintf(root, sizeof(root), "%s/mixed", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    make_dir(root, "a1");
+    make_file(root, "a1/f");
+    make_dir(root, "mm");
+    make_dir(root, "mm/locked");
+    make_file(root, "mm/locked/x");
+    make_dir(root, "mm/empty_locked");
+    make_dir(root, "zz");
+    make_file(root, "top");
+    (void)snprintf(path, sizeof(path), "%s/mm/locked", root);
+    ASSERT_EQ_INT(chmod(path, 0), 0);
+    (void)snprintf(path, sizeof(path), "%s/mm/empty_locked", root);
+    ASSERT_EQ_INT(chmod(path, 0), 0);
+    fileio_remove_tree(root);
+    (void)snprintf(path, sizeof(path), "%s/a1", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/zz", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/top", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/mm/empty_locked", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
+    (void)snprintf(path, sizeof(path), "%s/mm/locked", root);
+    ASSERT_EQ_INT(lstat(path, &st), 0);
+    ASSERT_EQ_INT(chmod(path, 0700), 0);
+    fileio_remove_tree(root);
+    (void)snprintf(path, sizeof(path), "%s/mm", root);
+    ASSERT_TRUE(lstat(path, &st) != 0);
     home_end(&home);
 }
 
@@ -3903,7 +4013,9 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
 
 void register_plugin_cli_tests(void)
 {
-    RUN_TEST(fileio_remove_tree_stops_when_the_folder_above_is_another_folder);
+    RUN_TEST(fileio_remove_tree_does_not_climb_into_the_folder_the_walked_folder_moved_to);
+    RUN_TEST(fileio_remove_tree_does_not_enter_a_foreign_folder_put_under_the_listed_name);
+    RUN_TEST(fileio_remove_tree_goes_on_past_an_entry_it_cannot_remove);
     RUN_TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list);
     RUN_TEST(fileio_remove_tree_removes_a_tree_3700_bytes_deep);
     RUN_TEST(fileio_remove_tree_does_not_enter_a_folder_swapped_for_a_link);
