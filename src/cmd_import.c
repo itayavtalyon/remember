@@ -11,6 +11,7 @@
 #include "output.h"
 #include "settings.h"
 #include "store.h"
+#include "util.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -115,7 +116,7 @@ static int import_report_io(const char *path, int sys_errno)
     }
     errno = sys_errno;
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
-    msg = fmt_alloc("can't read \"%s\": %s.", path, strerror(sys_errno));
+    msg = str_fmt("can't read \"%s\": %s.", path, strerror(sys_errno));
     if (msg == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;

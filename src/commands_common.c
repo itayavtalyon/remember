@@ -129,22 +129,10 @@ static const char k_locator_fix[] = "Use a number from 'remember list', a UUID, 
 
 void err_not_a_memory_id(const char *value)
 {
-    int wrote = 0;
-    char *buf = NULL;
+    char *buf = str_fmt("\"%s\" isn't a memory id.", value);
 
-    wrote = snprintf(NULL, 0, "\"%s\" isn't a memory id.", value);
-    if (wrote < 0) {
-        err_msg(DIAG_INTERNAL, "internal error");
-        return;
-    }
-    buf = (char *)malloc((size_t)wrote + 1U);
     if (buf == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-        return;
-    }
-    if (snprintf(buf, (size_t)wrote + 1U, "\"%s\" isn't a memory id.", value) != wrote) {
-        err_msg(DIAG_INTERNAL, "internal error");
-        free(buf);
         return;
     }
     (void)diag_error_split(DIAG_INVALID_ARGUMENT,
@@ -201,55 +189,6 @@ void err_msg(DiagCode code, const char *msg)
     (void)diag_error(code, msg);
 }
 
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wallocator-wrappers"
-#endif
-/* Measure, then write. The measure pass uses a copy: a va_list can be
-   consumed only once. NULL when vsnprintf or malloc fails. */
-static char *fmt_valloc(const char *fmt, va_list vargs) REMEMBER_PRINTF(1, 0);
-static char *fmt_valloc(const char *fmt, va_list vargs)
-{
-    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list measure;
-    int wrote = 0;
-    char *buf = NULL;
-
-    va_copy(measure, vargs);
-    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) -- array va_list mismatch */
-    wrote = vsnprintf(NULL, 0, fmt, measure);
-    va_end(measure);
-    if (wrote < 0) {
-        return NULL;
-    }
-    buf = (char *)malloc((size_t)wrote + 1U);
-    if (buf == NULL) {
-        return NULL;
-    }
-    /* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized) -- array va_list mismatch */
-    if (vsnprintf(buf, (size_t)wrote + 1U, fmt, vargs) != wrote) {
-        free(buf);
-        return NULL;
-    }
-    return buf;
-}
-
-/* cppcheck-suppress staticFunction ; public API (commands_common.h) */
-char *fmt_alloc(const char *fmt, ...)
-{
-    /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
-    va_list vargs;
-    char *buf = NULL;
-
-    va_start(vargs, fmt);
-    buf = fmt_valloc(fmt, vargs);
-    va_end(vargs);
-    return buf;
-}
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
-
 void err_fmt(DiagCode code, const char *fmt, ...)
 {
     /* NOLINTNEXTLINE(cppcoreguidelines-init-variables) */
@@ -257,7 +196,7 @@ void err_fmt(DiagCode code, const char *fmt, ...)
     char *buf = NULL;
 
     va_start(vargs, fmt);
-    buf = fmt_valloc(fmt, vargs);
+    buf = str_vfmt(fmt, vargs);
     va_end(vargs);
     if (buf == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
@@ -697,12 +636,12 @@ int exit_wrong_list(StoreStatus st, const char *label)
     }
     if (st == STORE_ERR_NOT_DELETED) {
         /* The C-01 wrong_bin row: purge of a row that is neither deleted nor expired. */
-        message = fmt_alloc("\"%s\" isn't deleted, so it can't be purged.", label);
-        fix = fmt_alloc("Run 'remember delete %s' first.", label);
+        message = str_fmt("\"%s\" isn't deleted, so it can't be purged.", label);
+        fix = str_fmt("Run 'remember delete %s' first.", label);
     } else if (st == STORE_ERR_DELETED) {
-        message = fmt_alloc("\"%s\" is in the Trash.", label);
+        message = str_fmt("\"%s\" is in the Trash.", label);
     } else {
-        message = fmt_alloc("\"%s\" has expired.", label);
+        message = str_fmt("\"%s\" has expired.", label);
     }
     if (message == NULL || (st == STORE_ERR_NOT_DELETED && fix == NULL)) {
         free(message);

@@ -4,6 +4,7 @@
 #include "import_validate.h"
 #include "jsonread.h"
 #include "normalize.h"
+#include "util.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -171,38 +172,13 @@ void import_doc_free(ImportDoc *doc)
 
 static char *msg_not_export(const char *base)
 {
-    char *out = NULL;
-    int need = snprintf(NULL, 0, "\"%s\" isn't a remember export.", base);
-
-    if (need < 0) {
-        return NULL;
-    }
-    out = (char *)malloc((size_t)need + 1U);
-    if (out == NULL) {
-        return NULL;
-    }
-    (void)snprintf(out, (size_t)need + 1U, "\"%s\" isn't a remember export.", base);
-    return out;
+    return str_fmt("\"%s\" isn't a remember export.", base);
 }
 
 static char *msg_version_too_new(const char *base, long long ver)
 {
-    char *out = NULL;
-    int need =
-        snprintf(NULL, 0, "\"%s\" is remember-export version %lld; this remember reads version 1.",
-                 base, ver);
-
-    if (need < 0) {
-        return NULL;
-    }
-    out = (char *)malloc((size_t)need + 1U);
-    if (out == NULL) {
-        return NULL;
-    }
-    (void)snprintf(out, (size_t)need + 1U,
-                   "\"%s\" is remember-export version %lld; this remember reads version 1.", base,
+    return str_fmt("\"%s\" is remember-export version %lld; this remember reads version 1.", base,
                    ver);
-    return out;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the message, then its fix
