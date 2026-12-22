@@ -2193,6 +2193,7 @@ TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
     pid_t writer = 0;
     CmdResult r;
     const char *args[] = {"import", "--from-json", fifo};
+    enum { HANG_S = 20 };
 
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
     writer = fork();
@@ -2202,7 +2203,7 @@ TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
         (void)close(fd);
         _exit(0);
     }
-    (void)alarm(20);
+    (void)alarm(HANG_S);
     r = fixed_import(dst, args, 3);
     (void)alarm(0);
     (void)waitpid(writer, NULL, 0);
