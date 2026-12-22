@@ -1230,7 +1230,7 @@ static void warn_unknown_members(const AppCall *call)
     for (i = 0; call != NULL && i < call->nunknown; i++) {
         const char *name = call->unknown[i];
         DiagDetailField field = {.name = "field", .value = name};
-        char *line = fmt_alloc("the request has a member remember doesn't know: \"%s\".", name);
+        char *line = str_fmt("the request has a member remember doesn't know: \"%s\".", name);
 
         if (line != NULL) {
             (void)diag_warning_split_detail(DIAG_WARN_UNKNOWN_FIELD,

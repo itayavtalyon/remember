@@ -586,9 +586,9 @@ int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersio
         }
     }
     detail = versions_detail_json(versions);
-    message = fmt_alloc("remember can't tell which version of conflict %lld came from this "
-                        "device.",
-                        conflict_id);
+    message = str_fmt("remember can't tell which version of conflict %lld came from this "
+                      "device.",
+                      conflict_id);
     if (detail == NULL || message == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
     } else {

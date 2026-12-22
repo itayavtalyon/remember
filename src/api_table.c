@@ -4,6 +4,7 @@
 #include "commands_common.h"
 #include "jsonread.h"
 #include "store.h"
+#include "util.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -389,7 +390,7 @@ static int fail(Builder *b, const char *fix, char *message)
 
 static int fail_type(Builder *b, const char *name, const char *want)
 {
-    return fail(b, k_fix_member, fmt_alloc("the member \"%s\" must be %s.", name, want));
+    return fail(b, k_fix_member, str_fmt("the member \"%s\" must be %s.", name, want));
 }
 
 static const char *string_of(const JsonValue *v)
@@ -447,16 +448,16 @@ static int take_bins(Builder *b, const JsonValue *v, bool multi)
     }
     if (v->u.array.n == 0U || (!multi && v->u.array.n != 1U)) {
         if (multi) {
-            return fail(b, k_fix_bin, fmt_alloc("the member \"bin\" must hold one or more bins."));
+            return fail(b, k_fix_bin, str_fmt("the member \"bin\" must hold one or more bins."));
         }
-        return fail(b, k_fix_bin, fmt_alloc("the member \"bin\" must hold exactly one bin."));
+        return fail(b, k_fix_bin, str_fmt("the member \"bin\" must hold exactly one bin."));
     }
     for (i = 0; i < v->u.array.n; i++) {
         unsigned bit = bin_bit(string_of(v->u.array.items[i]));
 
         if (bit == 0U) {
             return fail(b, k_fix_bin,
-                        fmt_alloc("the member \"bin\" holds a value that is not a bin."));
+                        str_fmt("the member \"bin\" holds a value that is not a bin."));
         }
         mask |= bit;
     }
@@ -542,7 +543,7 @@ static int take_member(Builder *b, const ApiMember *m, const JsonValue *v)
         if (text == NULL) {
             return fail_type(b, m->name, "a string");
         }
-        return push_owned(b, fmt_alloc("--text=%s", text));
+        return push_owned(b, str_fmt("--text=%s", text));
     case API_ID:
     case API_SCALAR:
     case API_POS:
@@ -619,7 +620,7 @@ static int take_members(Builder *b, const ApiRow *row, const JsonValue *data)
         return -1;
     }
     if (twice != NULL) {
-        return fail(b, k_fix_member, fmt_alloc("the member \"%s\" is there twice.", twice));
+        return fail(b, k_fix_member, str_fmt("the member \"%s\" is there twice.", twice));
     }
     for (i = 0; data != NULL && i < data->u.object.n; i++) {
         const char *name = data->u.object.members[i].key;

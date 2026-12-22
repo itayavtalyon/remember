@@ -60,8 +60,8 @@ enum {
     DEFAULT_BUSY_TIMEOUT_MS = 2000, /* X1-14 A */
     MAX_BUSY_TIMEOUT_MS = 60000,    /* the CLI's --busy-timeout range */
     KNOWN_FLAGS = REMEMBER_FLAG_NO_CREATE,
-    KNOWN_CAPS =
-        REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS | REMEMBER_CAP_DAEMON
+    KNOWN_CAPS = REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS |
+        REMEMBER_CAP_DAEMON
 };
 
 static bool is_absolute(const char *path)
@@ -444,7 +444,7 @@ static const char *string_member(const JsonValue *data, const char *name)
 /* The unknown_request_type failure of a row nobody has built. */
 static char *reject_unbuilt(Replier r)
 {
-    char *message = fmt_alloc("remember doesn't know the request type \"%s\".", r.req->type);
+    char *message = str_fmt("remember doesn't know the request type \"%s\".", r.req->type);
     char *reply = message != NULL ? reject(r, "unknown", DIAG_UNKNOWN_REQUEST_TYPE, message,
                                            diag_code_fix(DIAG_UNKNOWN_REQUEST_TYPE))
                                   : NULL;
@@ -472,10 +472,10 @@ static char *call_needs_approval(const RememberHandle *h, Replier r, const ApiRo
         name = string_member(r.req->data, "dir");
     }
     name = name != NULL ? name : "";
-    message = fmt_alloc("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
-                        "Nothing was installed.",
-                        name);
-    fix = fmt_alloc("Run 'remember %s %s' in your own terminal.", row->cli, name);
+    message = str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
+                      "Nothing was installed.",
+                      name);
+    fix = str_fmt("Run 'remember %s %s' in your own terminal.", row->cli, name);
     if (message != NULL && fix != NULL) {
         DiagCode code = DIAG_PLUGIN_APPROVAL_REQUIRED;
 
@@ -510,12 +510,12 @@ static char *call_plugin_enable(RememberHandle *h, Replier r, const ApiRow *row)
         return reject_build(r, row->request, &build);
     }
     if (name == NULL) {
-        build.error = fmt_alloc("the member \"name\" is missing.");
+        build.error = str_fmt("the member \"name\" is missing.");
         build.fix = "Check the member against the request type's member list.";
         api_build_free(&build);
         return reject_build(r, row->request, &build);
     }
-    key = fmt_alloc("plugin.%s.enabled", name);
+    key = str_fmt("plugin.%s.enabled", name);
     argv[1] = key;
     argv[4] = scope;
     memset(&set, 0, sizeof(set));
@@ -544,7 +544,7 @@ static char *call_plugin_warm(Replier r, const ApiRow *row)
     }
     if (wait != NULL && wait->type != JSON_NULL &&
         (wait->type != JSON_NUMBER || util_parse_nonneg(wait->u.number.bytes, &ms) != 0)) {
-        build.error = fmt_alloc("the member \"wait_ms\" must be a whole number of milliseconds.");
+        build.error = str_fmt("the member \"wait_ms\" must be a whole number of milliseconds.");
         build.fix = "Check the member against the request type's member list.";
         api_build_free(&build);
         return reject_build(r, row->request, &build);
