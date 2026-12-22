@@ -2086,6 +2086,52 @@ TEST(import_json_reads_a_fifo_fed_by_a_slow_writer)
     free(dst);
 }
 
+/* A named FIFO with no writer yet: the reader waits for the writer, and does not read an empty
+   document. The writer opens the FIFO late, in a child. */
+TEST(import_json_waits_for_a_writer_that_connects_late)
+{
+    char *dst = open_empty_brain();
+    char *src = harness_side_path(dst, "-late.json");
+    char *fifo = harness_side_path(dst, "-latefifo.json");
+    char doc[TEXT_BUF] = {0};
+    FILE *f = NULL;
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+
+    ASSERT_EQ_INT(write_one_memory_json(src), 0);
+    /* NOLINTNEXTLINE(android-cloexec-fopen) */
+    f = fopen(src, "rb");
+    ASSERT_TRUE(f != NULL);
+    if (f != NULL) {
+        ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
+        (void)fclose(f);
+    }
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = fork();
+    if (writer == 0) {
+        enum { PAUSE_NS = 300000000 };
+        const struct timespec pause = {.tv_nsec = PAUSE_NS};
+        int fd = -1;
+
+        (void)nanosleep(&pause, NULL);
+        fd = open(fifo, O_WRONLY | O_CLOEXEC);
+        (void)write(fd, doc, strlen(doc));
+        (void)close(fd);
+        _exit(0);
+    }
+    r = fixed_import(dst, args, 3);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "1");
+    (void)remove(fifo);
+    free(fifo);
+    free(src);
+    free(dst);
+}
+
 /* ---- Members of the wrong JSON type are bad records, not a failed import. ---- */
 
 TEST(import_json_bad_record_members_of_the_wrong_type)
@@ -2251,6 +2297,7 @@ void register_import_formats_tests(void)
     RUN_TEST(import_rejects_a_repeated_origin);
     RUN_TEST(import_json_missing_file_names_the_path);
     RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
+    RUN_TEST(import_json_waits_for_a_writer_that_connects_late);
     RUN_TEST(import_json_refuses_a_folder);
     RUN_TEST(import_db_refuses_a_fifo_a_device_and_a_folder);
     RUN_TEST(read_regular_still_refuses_a_fifo);

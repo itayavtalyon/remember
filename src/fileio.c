@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -336,14 +338,36 @@ static int refused_errno(int fd, bool owner_only, bool allow_pipe)
     if (fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || (allow_pipe && S_ISFIFO(st.st_mode)))) {
         return EINVAL;
     }
-    if (S_ISFIFO(st.st_mode)) {
-        /* Opened O_NONBLOCK so the open cannot hang; read it blocking so a slow writer is waited
-           for. A pipe ends when its writer closes. */
-        (void)fcntl(fd, F_SETFL, 0);
-    }
     if (owner_only && (st.st_uid != geteuid() || ((unsigned)st.st_mode & others_write) != 0U)) {
         return EPERM;
     }
+    return 0;
+}
+
+/* A FIFO was opened O_NONBLOCK so the open could not hang, and such a read ends at once when no
+   writer is connected yet. Reopen it blocking, so a named FIFO waits for its writer and a pipe
+   ends when its writer closes. Not a FIFO: fd stays. The reopen must be the same file. */
+static int fifo_to_blocking(const char *path, int *fd)
+{
+    struct stat before;
+    struct stat after;
+    int again = -1;
+
+    if (fstat(*fd, &before) != 0 || !S_ISFIFO(before.st_mode)) {
+        return 0;
+    }
+    again = open(path, O_RDONLY | O_CLOEXEC);
+    if (again < 0) {
+        return -1;
+    }
+    if (fstat(again, &after) != 0 || before.st_dev != after.st_dev ||
+        before.st_ino != after.st_ino) {
+        (void)close(again);
+        errno = EINVAL;
+        return -1;
+    }
+    (void)close(*fd);
+    *fd = again;
     return 0;
 }
 
@@ -382,7 +406,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
         goto fail;
     }
     errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);
-    if (errno != 0) {
+    if (errno != 0 || fifo_to_blocking(path, &fd) != 0) {
         goto fail;
     }
     for (;;) {
@@ -390,7 +414,13 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
 
         if (n + 1U >= cap) {
             size_t next = (cap == 0U) ? (size_t)READ_FIRST_CAP : (cap * 2U);
-            char *grown = grow_read_buffer(buf, next);
+            char *grown = NULL;
+
+            if (cap > SIZE_MAX / 2U) {
+                errno = ENOMEM;
+                goto fail;
+            }
+            grown = grow_read_buffer(buf, next);
 
             if (grown == NULL) {
                 goto fail; /* realloc sets ENOMEM */
@@ -398,7 +428,8 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
             buf = grown;
             cap = next;
         }
-        got = read(fd, buf + n, cap - n - 1U);
+        /* macOS read(2) fails with EINVAL above INT_MAX bytes, so ask for less. */
+        got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
         if (got < 0) {
             goto fail;
         }
