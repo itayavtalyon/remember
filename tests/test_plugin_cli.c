@@ -3,6 +3,7 @@
 #include "diag.h"
 #include "events.h"
 #include "failing_stream.h"
+#include "fileio.h"
 #include "harness.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
@@ -3709,8 +3710,118 @@ TEST(plugin_hook_reports_an_unreadable_trust_json)
     home_end(&home);
 }
 
+/* Round 5: the walk keeps one descriptor, so a tree far deeper than the descriptor limit goes. */
+TEST(fileio_remove_tree_removes_a_tree_3700_bytes_deep)
+{
+    Home home = home_begin();
+    char root[600];
+    int fd = -1;
+    int level = 0;
+    struct stat st;
+
+    (void)snprintf(root, sizeof(root), "%s/deep", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    fd = open(root, O_RDONLY | O_DIRECTORY);
+    ASSERT_TRUE(fd >= 0);
+    for (level = 0; level < 925 && fd >= 0; level++) {
+        int next = -1;
+
+        ASSERT_EQ_INT(mkdirat(fd, "abc", 0700), 0);
+        next = openat(fd, "abc", O_RDONLY | O_DIRECTORY);
+        ASSERT_TRUE(next >= 0);
+        ASSERT_EQ_INT(close(fd), 0);
+        fd = next;
+    }
+    if (fd >= 0) {
+        int file = openat(fd, "leaf.txt", O_WRONLY | O_CREAT, 0600);
+
+        ASSERT_TRUE(file >= 0);
+        ASSERT_EQ_INT(close(file), 0);
+        ASSERT_EQ_INT(close(fd), 0);
+    }
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
+static char g_swap_outside[700];
+static int g_swap_calls;
+
+static void swap_folder_for_a_link(int dirfd, const char *name)
+{
+    char moved[64];
+
+    g_swap_calls++;
+    if (g_swap_calls != 1) {
+        return;
+    }
+    (void)snprintf(moved, sizeof(moved), "%s.moved", name);
+    ASSERT_EQ_INT(renameat(dirfd, name, dirfd, moved), 0);
+    ASSERT_EQ_INT(symlinkat(g_swap_outside, dirfd, name), 0);
+}
+
+/* Round 5: a folder swapped for a link between the listing and the open is not entered. */
+TEST(fileio_remove_tree_does_not_enter_a_folder_swapped_for_a_link)
+{
+    Home home = home_begin();
+    char root[600];
+    char path[700];
+    struct stat st;
+
+    (void)snprintf(root, sizeof(root), "%s/tree", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/a", root);
+    ASSERT_EQ_INT(mkdir(path, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/a/f", root);
+    harness_write_file(path, "x");
+    (void)snprintf(g_swap_outside, sizeof(g_swap_outside), "%s/outside", home.root);
+    ASSERT_EQ_INT(mkdir(g_swap_outside, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/keep", g_swap_outside);
+    harness_write_file(path, "keep");
+    g_swap_calls = 0;
+    fileio_test_walk_hook(swap_folder_for_a_link);
+    fileio_remove_tree(root);
+    fileio_test_walk_hook(NULL);
+    ASSERT_EQ_INT(g_swap_calls >= 1, 1);
+    ASSERT_EQ_INT(stat(path, &st), 0);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    home_end(&home);
+}
+
+/* A walk that cannot remove a file stops and leaves the folder and its parents. */
+TEST(fileio_remove_tree_leaves_what_it_cannot_remove)
+{
+    Home home = home_begin();
+    char root[600];
+    char sub[700];
+    char file[800];
+    struct stat st;
+
+    if (geteuid() == 0) {
+        home_end(&home);
+        return;
+    }
+    (void)snprintf(root, sizeof(root), "%s/stuck", home.root);
+    ASSERT_EQ_INT(mkdir(root, 0700), 0);
+    (void)snprintf(sub, sizeof(sub), "%s/sub", root);
+    ASSERT_EQ_INT(mkdir(sub, 0700), 0);
+    (void)snprintf(file, sizeof(file), "%s/f", sub);
+    harness_write_file(file, "x");
+    ASSERT_EQ_INT(chmod(sub, 0500), 0);
+    fileio_remove_tree(root);
+    ASSERT_EQ_INT(stat(file, &st), 0);
+    ASSERT_EQ_INT(chmod(sub, 0700), 0);
+    fileio_remove_tree(root);
+    ASSERT_TRUE(lstat(root, &st) != 0);
+    fileio_remove_tree(root); /* gone: nothing to do */
+    home_end(&home);
+}
+
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(fileio_remove_tree_removes_a_tree_3700_bytes_deep);
+    RUN_TEST(fileio_remove_tree_does_not_enter_a_folder_swapped_for_a_link);
+    RUN_TEST(fileio_remove_tree_leaves_what_it_cannot_remove);
     RUN_TEST(plugin_hook_refuses_a_stray_entry_at_the_plugin_path);
     RUN_TEST(plugin_hook_reports_an_unreadable_trust_json);
     RUN_TEST(plugin_commands_quote_an_unknown_option);

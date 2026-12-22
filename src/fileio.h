@@ -63,6 +63,13 @@ int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_e
 /* Delete path and everything under it; symlinks are removed, not followed. */
 void fileio_remove_tree(const char *path);
 
+#ifdef REMEMBER_TEST_HOOKS
+/* Test-only: called after fileio_remove_tree listed a folder and before it opens it, with the
+   descriptor of the parent and the entry name; NULL turns it off. */
+typedef void (*FileioWalkHook)(int dirfd, const char *name);
+void fileio_test_walk_hook(FileioWalkHook hook);
+#endif
+
 /*
  * Read the whole file at path into a heap buffer (*out_bytes, *out_len).
  * No size cap (plan 23). On failure *out_bytes is NULL and *sys_errno is set.
