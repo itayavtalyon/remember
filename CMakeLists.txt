@@ -22,7 +22,7 @@ option(REMEMBER_ENABLE_COVERAGE "Clang -fprofile-instr-generate/-fcoverage-mappi
 option(REMEMBER_PROCESSES "Build can start plugin programs" ON)
 # Fault-injection hooks in store_sqlite (malloc/prepare). On for coverage builds
 # and Debug unit tests so OOM/SQLite-error lines are reachable.
-option(REMEMBER_TEST_HOOKS "Enable store_test_fail_* hooks in store_sqlite.c" OFF)
+option(REMEMBER_TEST_HOOKS "Compile the test-only seams (store_test_fail_*, test_alloc, and the fault hooks in settings, plugin, events, fileio and the other src files) into the build" OFF)
 # X-E02 / P3. Default OFF. Release forces it off even if the cache asks.
 # remember_plain and remember_core never compile the shim.
 option(REMEMBER_TEST_VFS "Compile the test-only failing SQLite VFS into the remember CLI" OFF)

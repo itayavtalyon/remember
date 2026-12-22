@@ -1731,6 +1731,10 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
 
     memset(spec, 0, sizeof(*spec));
     hook_slots(spec, slots);
+    if (argc >= 1 && argv[0][0] == '-') {
+        unknown_option(argv[0]); /* an option where the name goes */
+        return -1;
+    }
     if (argc < 1 || !fold_name(argv[0], spec->name, sizeof(spec->name))) {
         err_msg(DIAG_USAGE, "invalid plugin name");
         return -1;
@@ -1750,8 +1754,11 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
         } else if (is_value_flag(arg)) {
             err_fmt(DIAG_USAGE, "%s needs a value", arg);
             rc = -1;
-        } else {
+        } else if (arg[0] == '-') {
             unknown_option(arg);
+            rc = -1;
+        } else {
+            err_msg(DIAG_USAGE, "plugin hook takes one name");
             rc = -1;
         }
     }

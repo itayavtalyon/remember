@@ -3851,6 +3851,26 @@ static void make_dir(const char *dir, const char *rel)
     ASSERT_EQ_INT(mkdir(path, 0700), 0);
 }
 
+/* Round 6: `plugin hook` reads an option where the name goes as an option, and a stray word as a
+   word. */
+TEST(plugin_hook_names_the_unknown_option_and_the_stray_word)
+{
+    Home home = home_begin();
+    const char *first[] = {"plugin", "hook", "--bogus", "--command", "/bin/echo"};
+    const char *stray[] = {"plugin", "hook", "x", "stray", "--command", "/bin/echo"};
+    char *out = NULL;
+    char *err = NULL;
+
+    ASSERT_EQ_INT(run_at(&home, false, first, 5, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "unknown option '--bogus'");
+    drop_run(&out, &err);
+    ASSERT_EQ_INT(run_at(&home, false, stray, 6, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "plugin hook takes one name");
+    ASSERT_TRUE(strstr(err, "unknown option") == NULL);
+    drop_run(&out, &err);
+    home_end(&home);
+}
+
 /* Round 6: the walked folder d moves, under the same name, into a folder that holds other files.
    Climbing out of d must notice the folder above is not the one it came from. Without the check
    the walk climbs into outside/inner and deletes keep_1 and deeper/keep_2. */
@@ -3929,7 +3949,7 @@ TEST(fileio_remove_tree_does_not_enter_a_foreign_folder_put_under_the_listed_nam
     home_end(&home);
 }
 
-/* Round 6: a stuck entry does not stop the walk: the rest goes, and only it and its parents stay. */
+/* Round 6: a stuck entry does not stop the walk: only it and its parents stay. */
 TEST(fileio_remove_tree_goes_on_past_an_entry_it_cannot_remove)
 {
     Home home = home_begin();
@@ -4013,6 +4033,7 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
 
 void register_plugin_cli_tests(void)
 {
+    RUN_TEST(plugin_hook_names_the_unknown_option_and_the_stray_word);
     RUN_TEST(fileio_remove_tree_does_not_climb_into_the_folder_the_walked_folder_moved_to);
     RUN_TEST(fileio_remove_tree_does_not_enter_a_foreign_folder_put_under_the_listed_name);
     RUN_TEST(fileio_remove_tree_goes_on_past_an_entry_it_cannot_remove);

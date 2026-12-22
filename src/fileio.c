@@ -307,7 +307,7 @@ typedef struct {
     char *name; /* this folder in its parent */
     unsigned long long parent_dev;
     unsigned long long parent_ino;
-    char **skip; /* folders in this one that could not be removed: listed again, not entered again */
+    char **skip; /* folders in this one that stay: listed again, never entered again */
     size_t nskip;
 } WalkFrame;
 
@@ -392,7 +392,8 @@ static void walk_frame_free(WalkFrame *frame)
 }
 
 /* One pass over the folder cur: files and links are unlinked. Returns the name (heap) of the first
-   folder found that is not in frame->skip, with its stat, or NULL when there is none. *removed counts what was unlinked. */
+   folder found that is not in frame->skip, with its stat, or NULL when there is none. *removed
+   counts what was unlinked. */
 static char *walk_pass(int cur, const WalkFrame *frame, struct stat *found, size_t *removed)
 {
     int again = walk_open_dir(cur, ".");
