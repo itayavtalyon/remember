@@ -2221,12 +2221,14 @@ TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
 TEST(import_json_an_empty_anonymous_pipe_ends_with_an_error)
 {
     char *dst = open_empty_brain();
-    char path[64] = {0};
+    enum { PATH_CAP = 64 };
+    char path[PATH_CAP] = {0};
     int ends[2] = {-1, -1};
     CmdResult r;
     const char *args[] = {"import", "--from-json", path};
     enum { HANG_S = 20 };
 
+    /* NOLINTNEXTLINE(android-cloexec-pipe) pipe2 is not on macOS; the fds close below */
     ASSERT_EQ_INT(pipe(ends), 0);
     (void)close(ends[1]);
     (void)snprintf(path, sizeof path, "/dev/fd/%d", ends[0]);

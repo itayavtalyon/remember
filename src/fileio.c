@@ -333,9 +333,8 @@ static char *grow_read_buffer(char *buf, size_t next)
 static int grow_buffer(char **buf, size_t *cap)
 {
     /* Past SIZE_MAX / 2 the doubling would wrap, so ask for SIZE_MAX: realloc fails with ENOMEM. */
-    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP
-                  : (*cap > SIZE_MAX / 2U) ? SIZE_MAX
-                                           : (*cap * 2U);
+    size_t doubled = (*cap > SIZE_MAX / 2U) ? SIZE_MAX : (*cap * 2U);
+    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP : doubled;
     char *grown = grow_read_buffer(*buf, next);
 
     if (grown == NULL) {
