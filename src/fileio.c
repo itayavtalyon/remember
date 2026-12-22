@@ -421,10 +421,7 @@ static int refused_errno(int fd, const ReadPolicy *policy)
     struct stat st;
     unsigned others_write = (unsigned)S_IWGRP | (unsigned)S_IWOTH;
 
-    if (fstat(fd, &st) != 0) {
-        return EINVAL;
-    }
-    if (!S_ISREG(st.st_mode) && !(policy->pipes && S_ISFIFO(st.st_mode))) {
+    if (fstat(fd, &st) != 0 || (!S_ISREG(st.st_mode) && !(policy->pipes && S_ISFIFO(st.st_mode)))) {
         return EINVAL;
     }
     if (policy->owner_only &&

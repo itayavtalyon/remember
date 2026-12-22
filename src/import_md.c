@@ -461,10 +461,9 @@ static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     struct stat st;
     const char *reason = NULL;
 
-    if (lstat(entry->path, &st) != 0) {
-        *sys_errno = errno;
-        return -1;
-    }
+    /* An entry that vanished since the listing keeps mode 0: skipped as "other". */
+    memset(&st, 0, sizeof(st));
+    (void)lstat(entry->path, &st);
     reason = import_entry_skip_reason(st.st_mode);
     if (reason == NULL) {
         return entry_read(doc, cap, entry, sys_errno);
