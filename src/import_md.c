@@ -66,7 +66,7 @@ typedef struct {
     const char *text;
     size_t len;
     size_t pos;
-    int line;     /* 1-based number of the line at pos */
+    int line;     /* number of the last line line_next returned (0 before the first) */
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } Lines;
 
@@ -344,6 +344,7 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
     char **names = NULL;
     size_t n = 0;
     size_t cap = 0;
+    size_t len = 0;
 
     *out = NULL;
     *nout = 0;
@@ -351,11 +352,14 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
         *sys_errno = errno;
         return -1;
     }
-    errno = 0;
-    // NOLINTNEXTLINE(concurrency-mt-unsafe) one thread: readdir's buffer is not shared
-    while ((e = readdir(d)) != NULL) {
-        size_t len = strlen(e->d_name);
-
+    for (;;) {
+        errno = 0;
+        // NOLINTNEXTLINE(concurrency-mt-unsafe) one thread: readdir's buffer is not shared
+        e = readdir(d);
+        if (e == NULL) {
+            break;
+        }
+        len = strlen(e->d_name);
         if (e->d_name[0] == '.') {
             continue; /* ".", "..", and every dot file (.DS_Store) */
         }
@@ -380,6 +384,13 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
             return -1;
         }
         n++;
+    }
+    /* NULL is the end, or a failure: only errno tells them apart. */
+    if (errno != 0 || fileio_fault_hit("readdir")) {
+        *sys_errno = errno;
+        names_free(names, n);
+        (void)closedir(d);
+        return -1;
     }
     (void)closedir(d);
     if (n > 1U) {
@@ -433,6 +444,18 @@ static bool skipped_add(ImportDoc *doc, const EntryRef *entry, const char *reaso
     return true;
 }
 
+/* Name the file a read failed on (the reply says "can't read <path>"). Always -1; *sys_errno
+   becomes ENOMEM when the name cannot be kept. */
+static int io_path_set(ImportDoc *doc, const char *path, int *sys_errno)
+{
+    free(doc->io_path);
+    doc->io_path = import_dup_bytes(path, strlen(path));
+    if (doc->io_path == NULL) {
+        *sys_errno = ENOMEM;
+    }
+    return -1;
+}
+
 /* One entry's text into doc. 1 fine, 0 not an export (a NUL), -1 with *sys_errno. */
 static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
 {
@@ -441,7 +464,7 @@ static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     int rc = 1;
 
     if (fileio_read_entry(entry->path, &bytes, &len, sys_errno) != 0) {
-        return -1;
+        return io_path_set(doc, entry->path, sys_errno);
     }
     if (memchr(bytes, '\0', len) != NULL) {
         rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
@@ -494,8 +517,9 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
         return -1;
     }
     if (names_list(where, &names, &n, sys_errno) != 0) {
+        rc = io_path_set(doc, where, sys_errno);
         free(where);
-        return -1;
+        return rc;
     }
     for (i = 0; i < n && rc == 1; i++) {
         char *path = fileio_join(where, names[i], sys_errno);
@@ -582,7 +606,11 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
         *sys_errno = ENOMEM;
     }
     if (rc < 0) {
+        char *io_path = doc->io_path; /* the file the read failed on outlives the rest */
+
+        doc->io_path = NULL;
         import_doc_free(doc);
+        doc->io_path = io_path;
         return -1;
     }
     if (rc == 1) {

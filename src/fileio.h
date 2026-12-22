@@ -40,6 +40,10 @@ bool fileio_starts_with(const char *path, const char *prefix);
 /* True when path is a folder (stat follows a symlink). */
 bool fileio_is_dir(const char *path);
 
+/* Test seam: true when REMEMBER_TEST_EXPORT_FAIL names this site and its Nth call is due (errno
+   is set). Always false in a release build. */
+bool fileio_fault_hit(const char *site);
+
 /* True when path itself is a folder (lstat: a symlink to one is not). */
 bool fileio_is_real_dir(const char *path);
 

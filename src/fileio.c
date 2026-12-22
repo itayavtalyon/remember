@@ -78,6 +78,12 @@ static void test_crash_between_renames(void)
 static void test_crash_between_renames(void) {}
 #endif
 
+bool fileio_fault_hit(const char *site)
+{
+    (void)site; /* unused in a release build */
+    return FAULT(site);
+}
+
 static int random_hex(char out[HEX_LEN + 1], int *sys_errno)
 {
     static const char hex[] = "0123456789abcdef";

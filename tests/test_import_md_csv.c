@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -1249,7 +1250,12 @@ TEST(import_md_skips_a_socket_as_other)
     (void)snprintf(path, sizeof path, "%s/s", dir);
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    ASSERT_TRUE(strlen(path) < sizeof addr.sun_path);
+    if (strlen(path) >= sizeof addr.sun_path) {
+        (void)close(fd); /* a long TMPDIR (macOS sun_path is 104 bytes): no socket to make */
+        drop_dir(dir);
+        free(dst);
+        return;
+    }
     (void)snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
     ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
     r = import_md(dst, dir);
@@ -1343,12 +1349,30 @@ TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry)
     free(dst);
 }
 
-enum { WRITER_PAUSE_NS = 300000000L, WRITER_ALARM_S = 20 };
+enum { WRITER_POLL_NS = 5000000L, WRITER_PAUSE_NS = 100000000L, WRITER_ALARM_S = 20 };
+
+static void nap(long ns)
+{
+    const struct timespec pause = {.tv_sec = 0, .tv_nsec = ns};
+
+    (void)nanosleep(&pause, NULL);
+}
+
+/* Returns once the reader has taken every byte written to fd (the FIFO is empty). */
+static void wait_until_read(int fd)
+{
+    int unread = 1;
+
+    while (ioctl(fd, FIONREAD, &unread) == 0 && unread > 0) {
+        nap(WRITER_POLL_NS);
+    }
+}
 
 /* A writer that holds the FIFO open from the start (a reader that opens a FIFO nobody has open
-   for writing sees the end of the file at once). The child sends the first part, pauses, sends
-   the second, then closes; the parent lets go of its own copy at once, so the child's is the
-   only one left and the reader sees the end of the file when the child closes it. */
+   for writing sees the end of the file at once). The child sends the first part, waits until
+   the reader has taken it, pauses so the reader must wait for more, sends the second part,
+   waits until that is taken too, then closes. No data is dropped, however late the reader
+   opens. The parent lets go of its own copy at once, so the child's is the only one left. */
 static pid_t fifo_writer(const char *path, const char *const parts[2])
 {
     int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC); /* never blocks: its own reader */
@@ -1359,8 +1383,10 @@ static pid_t fifo_writer(const char *path, const char *const parts[2])
     if (pid == 0) {
         (void)alarm(WRITER_ALARM_S);
         (void)write(fd, parts[0], strlen(parts[0]));
-        (void)nanosleep(&(struct timespec){0, WRITER_PAUSE_NS}, NULL);
+        wait_until_read(fd);
+        nap(WRITER_PAUSE_NS);
         (void)write(fd, parts[1], strlen(parts[1]));
+        wait_until_read(fd);
         (void)close(fd);
         _exit(0);
     }
@@ -1589,11 +1615,36 @@ TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path)
     free(dst);
 }
 
+/* readdir ends a listing with NULL both at the end and on a failure: the failure is the error. */
+TEST(import_md_a_folder_listing_that_fails_names_the_folder)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-readdir");
+    char want[WANT_BUF];
+    const char *args[] = {"--json", "import", "--from-md", dir};
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    // NOLINTBEGIN(concurrency-mt-unsafe) the child inherits this process-global
+    (void)setenv("REMEMBER_TEST_EXPORT_FAIL", "readdir:5", 1);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    (void)unsetenv("REMEMBER_TEST_EXPORT_FAIL");
+    // NOLINTEND(concurrency-mt-unsafe)
+    (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": Input/output error.", dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, want);
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
+}
+
 TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-noread");
     char file[PATH_BUF];
+    char want[WANT_BUF];
     CmdResult r;
 
     if (geteuid() == 0U) {
@@ -1606,8 +1657,9 @@ TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
     (void)snprintf(file, sizeof file, "%s/b.md", dir);
     ASSERT_EQ_INT(chmod(file, 0), 0);
     r = import_md(dst, dir);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s\\\": Permission denied.", file);
     ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STR_CONTAINS(r.out, "Permission denied.");
+    ASSERT_STR_CONTAINS(r.out, want);
     cmd_result_free(&r);
     then_empty_brain(dst);
     drop_dir(dir);
@@ -1756,6 +1808,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);
     RUN_TEST(import_md_leaves_the_destination_device_id_unchanged);
     RUN_TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path);
+    RUN_TEST(import_md_a_folder_listing_that_fails_names_the_folder);
     RUN_TEST(import_md_a_file_that_cannot_be_read_fails_the_import);
     RUN_TEST(import_csv_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure);
