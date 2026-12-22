@@ -69,6 +69,12 @@ NormStatus fold_hebrew_marks(const char *src, size_t src_len, char **out);
  */
 bool utf8_is_valid(const char *s, size_t len);
 
+/*
+ * The byte length (1 to 4) of the well-formed UTF-8 sequence at s[0], reading at most len
+ * bytes (len >= 1), or 0 when the bytes there are not well-formed.
+ */
+size_t utf8_seq_len(const char *s, size_t len);
+
 /* True for the E10.1 marks that fold_hebrew_marks removes. */
 bool is_hebrew_mark(unsigned int cp);
 
