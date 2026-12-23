@@ -2068,7 +2068,7 @@ enum { OPEN_RACE_ROUNDS = 8, OPEN_RACE_THREADS = 2 };
 typedef struct {
     const RememberEnv *env;
     const char *brain;
-    atomic_int *go;
+    atomic_int *release;
     int good;
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } OpenRaceJob;
@@ -2079,7 +2079,7 @@ static void *open_race_in_thread(void *arg)
     struct timespec nap = {.tv_sec = 0, .tv_nsec = 100000L};
     int spins = 0;
 
-    while (atomic_load(job->go) == 0 && spins++ < 100000) {
+    while (atomic_load(job->release) == 0 && spins++ < 100000) {
         (void)nanosleep(&nap, NULL);
     }
     for (int round = 0; round < OPEN_RACE_ROUNDS; round++) {
@@ -2108,23 +2108,23 @@ static void *open_race_in_thread(void *arg)
 
 TEST(two_threads_open_handles_at_the_same_time)
 {
-    Fixture fx[OPEN_RACE_THREADS];
+    Fixture fixes[OPEN_RACE_THREADS];
     OpenRaceJob jobs[OPEN_RACE_THREADS];
     pthread_t threads[OPEN_RACE_THREADS] = {0};
-    atomic_int go;
+    atomic_int release;
 
-    atomic_init(&go, 0);
+    atomic_init(&release, 0);
     for (int i = 0; i < OPEN_RACE_THREADS; i++) {
-        given_fixture(&fx[i]);
+        given_fixture(&fixes[i]);
         jobs[i] = (OpenRaceJob){
-            .env = &fx[i].env, .brain = fx[i].brain, .go = &go, .good = 0, .pad_ = {0}};
+            .env = &fixes[i].env, .brain = fixes[i].brain, .release = &release, .good = 0, .pad_ = {0}};
         ASSERT_EQ_INT(pthread_create(&threads[i], NULL, open_race_in_thread, &jobs[i]), 0);
     }
-    atomic_store(&go, 1);
+    atomic_store(&release, 1);
     for (int i = 0; i < OPEN_RACE_THREADS; i++) {
         ASSERT_EQ_INT(pthread_join(threads[i], NULL), 0);
         ASSERT_EQ_INT(jobs[i].good, OPEN_RACE_ROUNDS);
-        fixture_free(&fx[i]);
+        fixture_free(&fixes[i]);
     }
 }
 
