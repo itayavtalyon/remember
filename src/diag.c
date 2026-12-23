@@ -1,7 +1,6 @@
 #include "diag.h"
 
 #include "appio.h"
-#include "commands_common.h"
 #include "exit_codes.h"
 #include "normalize.h"
 #include "output.h"
@@ -525,26 +524,15 @@ static void unknown_field_mark(const char *path)
 static char *unknown_field_message(DiagUnknownField field)
 {
     char *name = text_json_escaped(field.name);
-    int need = 0;
     char *buf = NULL;
 
     if (name == NULL) {
         return NULL;
     }
     if (field.path != NULL) {
-        need = snprintf(NULL, 0, k_unknown_file, field.path, name);
+        buf = str_fmt(k_unknown_file, field.path, name);
     } else {
-        need = snprintf(NULL, 0, k_unknown_stream, name);
-    }
-    if (need >= 0) {
-        buf = (char *)malloc((size_t)need + 1U);
-    }
-    if (buf != NULL &&
-        (field.path != NULL ? snprintf(buf, (size_t)need + 1U, k_unknown_file, field.path, name)
-                            : snprintf(buf, (size_t)need + 1U, k_unknown_stream, name)) != need) {
-        free(buf);
-        free(name);
-        return NULL;
+        buf = str_fmt(k_unknown_stream, name);
     }
     free(name);
     return buf;
@@ -665,11 +653,10 @@ int diag_brain_id_cloned(const char *path, const char *new_id)
     static const char k_message[] =
         "brain \"%s\" looks like a copy of another brain, so it got its own new id, %s. The "
         "original keeps the old id. Both now sync and run hooks as separate brains.";
-    int need = snprintf(NULL, 0, k_message, path, new_id);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path, new_id);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path, new_id) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAIN_ID_CLONED,
             (DiagSplit){.message = message, .fix = "Run 'remember brain list' to see both."}, NULL,
@@ -682,11 +669,10 @@ int diag_brain_id_cloned(const char *path, const char *new_id)
 int diag_brain_missing(const char *path)
 {
     static const char k_message[] = "brain \"%s\" is in the list but isn't on disk.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAIN_MISSING,
             (DiagSplit){.message = message,
@@ -702,11 +688,10 @@ int diag_brains_json_unreadable(const char *path)
 {
     static const char k_message[] = "can't read brains.json (%s), so remember isn't recording this "
                                     "brain or checking it for copies.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_BRAINS_JSON_UNREADABLE,
             (DiagSplit){.message = message,
@@ -732,15 +717,14 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
     if (status == PLUGIN_TRUST_NO_CALLBACK) {
         code = kind == PLUGIN_TRUST_KIND_HOOK ? DIAG_HOOK_APPROVAL_REQUIRED
                                               : DIAG_PLUGIN_APPROVAL_REQUIRED;
-        message =
-            fmt_alloc("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
-                      "Nothing was installed.",
-                      name);
-        fix = fmt_alloc("Run '%s' in your own terminal.", command);
+        message = str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
+                          "Nothing was installed.",
+                          name);
+        fix = str_fmt("Run '%s' in your own terminal.", command);
     } else {
         code = DIAG_PLUGIN_APPROVAL_DENIED;
-        message = fmt_alloc("\"%s\" wasn't allowed, so nothing was installed.", name);
-        fix = fmt_alloc("To try again, run '%s' and type \"%s\" to allow it.", command, name);
+        message = str_fmt("\"%s\" wasn't allowed, so nothing was installed.", name);
+        fix = str_fmt("To try again, run '%s' and type \"%s\" to allow it.", command, name);
     }
     if (message != NULL && fix != NULL &&
         diag_error_split(code, (DiagSplit){.message = message, .fix = fix}) == 0) {
@@ -757,9 +741,9 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
 /* C-17, E3B-1 entry 11: the two sentences are the same for the warning and the error. */
 static int plugin_untrusted(bool as_error, const char *name)
 {
-    char *message = fmt_alloc("\"%s\" changed since you allowed it, so it didn't run.", name);
+    char *message = str_fmt("\"%s\" changed since you allowed it, so it didn't run.", name);
     char *fix =
-        fmt_alloc("Run 'remember plugin trust %s' to review the changes and allow it again.", name);
+        str_fmt("Run 'remember plugin trust %s' to review the changes and allow it again.", name);
     DiagSplit split = {.message = message, .fix = fix};
     int rc = -1;
 
@@ -880,11 +864,10 @@ int diag_plugin_unsupported(void)
 int diag_sweep_failed(const char *path)
 {
     static const char k_message[] = "the expiry check of brain \"%s\" failed.";
-    int need = snprintf(NULL, 0, k_message, path);
-    char *message = need >= 0 ? (char *)malloc((size_t)need + 1U) : NULL;
+    char *message = str_fmt(k_message, path);
     int rc = -1;
 
-    if (message != NULL && snprintf(message, (size_t)need + 1U, k_message, path) == need) {
+    if (message != NULL) {
         rc = diag_warning_split_detail(
             DIAG_WARN_SWEEP_FAILED,
             (DiagSplit){.message = message, .fix = "It will run again after your next command."},
