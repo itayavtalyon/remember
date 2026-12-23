@@ -1349,7 +1349,13 @@ TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry)
     free(dst);
 }
 
-enum { FAULT_BUF = 32, JOIN_SITES = 8, WRITER_POLL_NS = 5000000L, WRITER_PAUSE_NS = 100000000L, WRITER_ALARM_S = 20 };
+enum {
+    FAULT_BUF = 32,
+    JOIN_SITES = 8,
+    WRITER_POLL_NS = 5000000L,
+    WRITER_PAUSE_NS = 100000000L,
+    WRITER_ALARM_S = 20
+};
 
 static void nap(long ns)
 {
