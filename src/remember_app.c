@@ -694,8 +694,8 @@ static int load_dev_plugins(const char *data_dir, SettingsRegistry *reg, PluginM
     for (i = 0; i < n; i++) {
         if (plugin_settings_load_dev(folders[i], reg, mans) == PLUGIN_SETTINGS_OOM) {
             err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-            free((void *)folders);
-            return REMEMBER_ERR;
+            rc = REMEMBER_ERR;
+            break; /* folders[i] and the rest are freed below */
         }
         free(folders[i]);
         folders[i] = NULL;
