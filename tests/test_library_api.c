@@ -2116,8 +2116,11 @@ TEST(two_threads_open_handles_at_the_same_time)
     atomic_init(&release, 0);
     for (int i = 0; i < OPEN_RACE_THREADS; i++) {
         given_fixture(&fixes[i]);
-        jobs[i] = (OpenRaceJob){
-            .env = &fixes[i].env, .brain = fixes[i].brain, .release = &release, .good = 0, .pad_ = {0}};
+        jobs[i] = (OpenRaceJob){.env = &fixes[i].env,
+                                .brain = fixes[i].brain,
+                                .release = &release,
+                                .good = 0,
+                                .pad_ = {0}};
         ASSERT_EQ_INT(pthread_create(&threads[i], NULL, open_race_in_thread, &jobs[i]), 0);
     }
     atomic_store(&release, 1);
