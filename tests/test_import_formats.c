@@ -29,6 +29,7 @@ enum {
     LINE_BUF = 128,
     LABEL_BUF = 80,
     ORIGIN_MAX_LEN = 64,
+    SOCK_PATH_BUF = 64,
     WIDE_VV_DEVICES = 200,
     VV_MEMBER_BYTES = 48
 };
@@ -2039,7 +2040,7 @@ TEST(import_refuses_a_socket)
 {
     char *dst = open_empty_brain();
     char dir[] = "/tmp/rmbrXXXXXX";
-    char path[64];
+    char path[SOCK_PATH_BUF];
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     int fd = -1;
 
