@@ -292,8 +292,8 @@ TEST(output_memory_envelope_rejects_missing_arguments)
 TEST(output_memory_envelope_without_action_lists_only_the_subjects_links)
 {
     Entry e = given_entry();
-    StoreNeighbor links[] = {given_link(OTHER_ID, OTHER_ID, STORE_EDGE_RELATED),
-                             given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_RELATED)};
+    const StoreNeighbor links[] = {given_link(OTHER_ID, OTHER_ID, STORE_EDGE_RELATED),
+                                   given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_RELATED)};
     FILE *f = given_stream();
 
     ASSERT_EQ_INT(output_memory_data(f, NULL, &e, links, 2, NOW), 0);
@@ -669,8 +669,8 @@ TEST(output_links_write_envelope_rejects_a_link_without_a_sync_id)
 
 TEST(output_links_write_envelope_names_both_supersedes_directions)
 {
-    StoreNeighbor links[] = {given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_SUPERSEDES),
-                             given_link(SUBJECT_ID, NEIGHBOR_ID, STORE_EDGE_SUPERSEDES)};
+    const StoreNeighbor links[] = {given_link(SUBJECT_ID, SUBJECT_ID, STORE_EDGE_SUPERSEDES),
+                                   given_link(SUBJECT_ID, NEIGHBOR_ID, STORE_EDGE_SUPERSEDES)};
     FILE *f = given_stream();
 
     ASSERT_EQ_INT(output_links_write_data(f, "created", links, 2, NOW), 0);
@@ -1178,7 +1178,7 @@ static int write_action_envelope(FILE *f)
 
 static int write_entries_envelope(FILE *f)
 {
-    Entry entries[] = {given_full_entry(), given_full_entry()};
+    const Entry entries[] = {given_full_entry(), given_full_entry()};
 
     return output_entries_data(f, "deleted", entries, 2, NOW);
 }
@@ -1201,7 +1201,7 @@ static int write_add_envelope(FILE *f)
 
 static int write_list_envelope(FILE *f)
 {
-    Entry entries[] = {given_full_entry(), given_full_entry()};
+    const Entry entries[] = {given_full_entry(), given_full_entry()};
     StoreNeighbor links[2];
 
     given_two_links(links);
@@ -1257,14 +1257,14 @@ static int write_body_human(FILE *f)
 
 static int write_tags_envelope(FILE *f)
 {
-    TagCount tags[] = {{.name = (char *)"a", .count = 1}, {.name = (char *)"b", .count = 2}};
+    const TagCount tags[] = {{.name = (char *)"a", .count = 1}, {.name = (char *)"b", .count = 2}};
 
     return output_tags_data(f, tags, 2);
 }
 
 static int write_tags_human(FILE *f)
 {
-    TagCount tags[] = {{.name = (char *)"a", .count = 1}, {.name = (char *)"b", .count = 2}};
+    const TagCount tags[] = {{.name = (char *)"a", .count = 1}, {.name = (char *)"b", .count = 2}};
 
     return output_tags_human(f, tags, 2);
 }
@@ -1348,7 +1348,7 @@ static int write_brain_new_id_envelope(FILE *f)
 
 static int write_conflicts_envelope(FILE *f)
 {
-    StoreConflict rows[] = {given_conflict(), given_conflict()};
+    const StoreConflict rows[] = {given_conflict(), given_conflict()};
 
     return output_conflicts_data(f, rows, 2);
 }

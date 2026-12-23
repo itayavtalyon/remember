@@ -41,6 +41,9 @@ Request. `sync.pull` takes `protocol` (1), `peer_id`, `ack_seq` (a number or nul
 
 Response. The reply data has `protocol`, `mode` (`incremental` or `snapshot`), `snapshot_reason` (`new_peer`, `expired`, `wiped` or null), `cursor`, `high_seq`, `records`, `page_seq`, `next_page_token` (or null), `has_more`, `warnings` and `errors`. Each record is `{id, change_id, change_seq, version_vector, deleted, updated_at, record}`, where `record` is the full record or null. Records are in ascending `change_seq` and bounded by `high_seq`. Over HTTP the adapter gzips the body at level 6.
 
+Record fields. The full `record` holds these fields: `id`, `key`, `body`, `tags`, `created_by`, `updated_by`, `created_at`, `updated_at`, `expires_at`, `deleted_at` and `version_vector`. This list covers the memory row only. How links appear in a page is still open (Stop-and-ask 5). The receiver sorts tags in binary order before it hashes (G2 A), so the order of tags in a page does not matter. `created_by`, `updated_by` and `expires_at` are in the record so that a receiver can recompute a memory-row hash. The integrity plan 46a-46c adds `row_hash` inside `record`, next to its `version_vector`.
+2026-12-17 (Itay, G2 A; recorded 2026-12-18): the record field list above adds `created_by`, `updated_by` and `expires_at`, which `decision:2026-11-09-sync-encoding-json-full-record-gzip` does not name (it does not name `id` in `record` either; the page record already carries it). Cites `decision:open-2026-12-15-integrity-design-gaps` (G2) and `decision:open-2026-12-18-integrity-renumber-46`.
+
 Cases. A known peer's first call is incremental. An unknown peer gets a snapshot with reason `new_peer`. A peer silent for more than 30 days gets a snapshot with reason `expired`. A request with `reset` true gets a snapshot with reason `wiped`. A snapshot is every current record plus the kept tombstones, up to `high_seq`, and the reply carries the info `snapshot_started`.
 
 Token. `page_token` is opaque base64url, bound to the `peer_id`, the mode and `high_seq`, and valid for 1 hour. A record edited while paging appears again on a later page; the receiver's de-duplication makes that harmless.
@@ -86,6 +89,7 @@ The coder stops and asks Itay, through the architect, at each of these. The plan
 - [ ] `reset_true_gets_snapshot_wiped`.
 - [ ] `snapshot_holds_current_records_and_kept_tombstones_up_to_high_seq`.
 - [ ] `records_ascend_by_change_seq_and_stop_at_high_seq`.
+- [ ] `record_holds_every_memory_row_hashed_field_incl_created_by_updated_by_expires_at`.
 - [ ] `page_size_default_200_clamp_1000_warns_and_zero_fails`.
 - [ ] `page_cap_8_mb_before_gzip_and_at_least_one_record`.
 - [ ] `page_token_binds_peer_mode_high_seq_and_expires_after_1_hour`.
