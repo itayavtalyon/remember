@@ -1669,11 +1669,74 @@ TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
 
 typedef int (*Reader)(const char *path, ImportDoc *doc, int *sys_errno);
 
+/* How many records of a read are bad. */
+static size_t bad_in(const ImportDoc *doc)
+{
+    size_t bad = 0;
+    size_t i = 0;
+
+    for (i = 0; i < doc->nentries; i++) {
+        if (doc->entries[i].bad) {
+            bad++;
+        }
+    }
+    return bad;
+}
+
+/* The bad records of a read with no allocation failing. */
+static size_t bad_count(Reader read, const char *path)
+{
+    ImportDoc doc;
+    int err = 0;
+    size_t bad = 0;
+
+    if (read(path, &doc, &err) == 0) {
+        bad = bad_in(&doc);
+        import_doc_free(&doc);
+    }
+    return bad;
+}
+
 /* Fail the nth allocation, for each n until the read succeeds: every earlier run is the
    out-of-memory failure, leaves nothing behind (the sanitizers watch), and the run that
    succeeds holds want_entries memories. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the reader, the path, the count
 static void sweep_reader(Reader read, const char *path, size_t want_entries)
+{
+    enum { SWEEP_MAX = 4000 };
+    size_t clean_bad = bad_count(read, path);
+    int n = 0;
+
+    for (n = 0; n < SWEEP_MAX; n++) {
+        ImportDoc doc;
+        int err = 0;
+        int rc = 0;
+
+        test_alloc_fail_after(n);
+        rc = read(path, &doc, &err);
+        test_alloc_fail_after(-1);
+        if (rc == 0) {
+            bool same = (bad_in(&doc) == clean_bad);
+
+            /* An allocation failure that only turns a record bad is not the end of the sweep. */
+            ASSERT_EQ_INT(doc.nentries, want_entries);
+            import_doc_free(&doc);
+            if (same) {
+                ASSERT_TRUE(n > 0);
+                return;
+            }
+            continue;
+        }
+        ASSERT_EQ_INT(rc, -1);
+        ASSERT_EQ_INT(err, ENOMEM);
+        import_doc_free(&doc);
+    }
+    ASSERT_TRUE(n < SWEEP_MAX);
+}
+
+/* A read that fails for its own reason (want) whatever else fails first: every earlier allocation
+   failure is out of memory, and the first read that gets past them ends with want. */
+static void sweep_failure(Reader read, const char *path, int want)
 {
     enum { SWEEP_MAX = 4000 };
     int n = 0;
@@ -1686,17 +1749,31 @@ static void sweep_reader(Reader read, const char *path, size_t want_entries)
         test_alloc_fail_after(n);
         rc = read(path, &doc, &err);
         test_alloc_fail_after(-1);
-        if (rc == 0) {
-            ASSERT_EQ_INT(doc.nentries, want_entries);
+        ASSERT_EQ_INT(rc, -1);
+        if (err == want) {
             import_doc_free(&doc);
-            ASSERT_TRUE(n > 0);
             return;
         }
-        ASSERT_EQ_INT(rc, -1);
         ASSERT_EQ_INT(err, ENOMEM);
         import_doc_free(&doc);
     }
     ASSERT_TRUE(n < SWEEP_MAX);
+}
+
+TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_failure)
+{
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-sweepbad.csv");
+    char *set = harness_side_path(dst, "-sweepbad.settings.json");
+    const char *text = CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", "");
+
+    write_bytes(src, text, strlen(text));
+    ASSERT_EQ_INT(mkdir(set, DIR_MODE), 0); /* a folder where the settings file should be */
+    sweep_failure(import_read_csv, src, EINVAL);
+    ASSERT_EQ_INT(rmdir(set), 0);
+    free(set);
+    free(src);
+    free(dst);
 }
 
 TEST(import_csv_reader_survives_every_allocation_failure)
@@ -1732,6 +1809,55 @@ TEST(import_md_reader_survives_every_allocation_failure)
     free(dst);
 }
 
+TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-sweepnoread");
+    char file[PATH_BUF];
+
+    if (geteuid() == 0U) {
+        free(dir);
+        free(dst);
+        return; /* root reads any file */
+    }
+    put(dir, "a.md", MD_A);
+    (void)snprintf(file, sizeof file, "%s/a.md", dir);
+    ASSERT_EQ_INT(chmod(file, 0), 0);
+    sweep_failure(import_read_md, dir, EACCES);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* The folder joins (the settings file, each bin folder, each entry) fail one at a time. The
+   import ends in an error or a normal reply, and some join ends as out of memory. */
+TEST(import_md_survives_every_failed_path_join)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-joins");
+    const char *args[] = {"--json", "import", "--from-md", dir};
+    char fail[32];
+    int nomem = 0;
+    int site = 0;
+
+    put(dir, "memories/a.md", MD_A);
+    for (site = 1; site <= 8; site++) {
+        CmdResult r;
+
+        (void)snprintf(fail, sizeof fail, "join#%d:12", site);
+        // NOLINTBEGIN(concurrency-mt-unsafe) the child inherits this process-global
+        (void)setenv("REMEMBER_TEST_EXPORT_FAIL", fail, 1);
+        r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+        (void)unsetenv("REMEMBER_TEST_EXPORT_FAIL");
+        // NOLINTEND(concurrency-mt-unsafe)
+        ASSERT_TRUE(r.exit_code == 0 || r.exit_code == 1);
+        nomem += (strstr(r.out, "\"code\":\"out_of_memory\"") != NULL) ? 1 : 0;
+        cmd_result_free(&r);
+    }
+    ASSERT_TRUE(nomem >= 2);
+    drop_dir(dir);
+    free(dst);
+}
+
 TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
 {
     char *dst = given_brain();
@@ -1742,6 +1868,34 @@ TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
     put(dir, "sub/x", "a folder is skipped, and noted");
     sweep_reader(import_read_md, dir, 2U);
     drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_json_reader_survives_every_allocation_failure)
+{
+    enum { JSON_BUF = 2048 };
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-sweep.json");
+    const char *entry_tail = "\"tags\":[\"t\"],\"created_by\":{\"kind\":\"human\",\"id\":null},"
+                             "\"created_at\":\"2026-01-01T00:00:00.000Z\","
+                             "\"updated_at\":\"2026-01-01T00:00:00.000Z\","
+                             "\"expires_at\":null,\"deleted_at\":null,\"bin\":\"live\","
+                             "\"version_vector\":{}}";
+    char text[JSON_BUF];
+
+    (void)snprintf(text, sizeof text,
+                   "{\"format\":\"remember-export\",\"version\":1,\"brain_id\":\"" ID_A "\","
+                   "\"exported_at\":\"2026-01-01T00:00:00.000Z\",\"engine\":\"0.2.0\",\"schema\":6,"
+                   "\"bins\":{\"live\":2},\"entries\":["
+                   "{\"id\":\"" ID_A "\",\"key\":\"k:a\",\"body\":\"a\",%s,"
+                   "{\"id\":\"" ID_B "\",\"key\":\"k:b\",\"body\":\"b\",%s],"
+                   "\"links\":[{\"from\":\"" ID_A "\",\"to\":\"" ID_B "\",\"kind\":\"cites\","
+                   "\"created_at\":\"2026-01-01T00:00:00.000Z\","
+                   "\"updated_at\":\"2026-01-01T00:00:00.000Z\"}]}\n",
+                   entry_tail, entry_tail);
+    write_bytes(src, text, strlen(text));
+    sweep_reader(import_read_json, src, 2U);
+    free(src);
     free(dst);
 }
 
@@ -1812,6 +1966,10 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_folder_listing_that_fails_names_the_folder);
     RUN_TEST(import_md_a_file_that_cannot_be_read_fails_the_import);
     RUN_TEST(import_csv_reader_survives_every_allocation_failure);
+    RUN_TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder);
+    RUN_TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure);
+    RUN_TEST(import_md_survives_every_failed_path_join);
+    RUN_TEST(import_json_reader_survives_every_allocation_failure);
 }

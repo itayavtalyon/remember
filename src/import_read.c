@@ -53,6 +53,20 @@ const char *import_basename_of(const char *path)
     return (slash != NULL) ? (slash + 1) : path;
 }
 
+void *import_regrow(void *old, ImportRegrow bytes)
+{
+    void *out = malloc((bytes.want > 0U) ? bytes.want : 1U);
+
+    if (out == NULL) {
+        return NULL;
+    }
+    if (bytes.have > 0U) {
+        (void)memcpy(out, old, (bytes.have < bytes.want) ? bytes.have : bytes.want);
+    }
+    free(old);
+    return out;
+}
+
 bool import_entries_grow(ImportDoc *doc, size_t *cap)
 {
     ImportMemory *grown = NULL;
@@ -62,7 +76,9 @@ bool import_entries_grow(ImportDoc *doc, size_t *cap)
         return true;
     }
     next = (*cap == 0U) ? (size_t)IMPORT_FIRST_CAP : *cap * 2U;
-    grown = (ImportMemory *)realloc((void *)doc->entries, next * sizeof(*grown));
+    grown = (ImportMemory *)import_regrow(
+        (void *)doc->entries,
+        (ImportRegrow){doc->nentries * sizeof(*grown), next * sizeof(*grown)});
     if (grown == NULL) {
         return false;
     }
@@ -624,8 +640,9 @@ bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLin
     }
     n = links->u.array.n;
     {
-        ImportLink *grown =
-            (ImportLink *)realloc((void *)doc->links, (doc->nlinks + n) * sizeof(*grown));
+        ImportLink *grown = (ImportLink *)import_regrow(
+            (void *)doc->links,
+            (ImportRegrow){doc->nlinks * sizeof(*grown), (doc->nlinks + n) * sizeof(*grown)});
 
         if (grown == NULL) {
             return false;

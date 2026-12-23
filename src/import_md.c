@@ -363,7 +363,8 @@ static int names_list(const char *dir, char ***out, size_t *nout, int *sys_errno
         }
         if (n == cap) {
             size_t next = (cap == 0U) ? (size_t)MD_FIRST_CAP : cap * 2U;
-            char **grown = (char **)realloc((void *)names, next * sizeof(*grown));
+            char **grown = (char **)import_regrow(
+                (void *)names, (ImportRegrow){n * sizeof(*grown), next * sizeof(*grown)});
 
             if (grown == NULL) {
                 names_free(names, n);
@@ -426,8 +427,9 @@ typedef struct {
 /* Note that the entry was left out. false out of memory. */
 static bool skipped_add(ImportDoc *doc, const EntryRef *entry, const char *reason)
 {
-    ImportSkipped *grown =
-        (ImportSkipped *)realloc((void *)doc->skipped, (doc->nskipped + 1U) * sizeof(*grown));
+    ImportSkipped *grown = (ImportSkipped *)import_regrow(
+        (void *)doc->skipped,
+        (ImportRegrow){doc->nskipped * sizeof(*grown), (doc->nskipped + 1U) * sizeof(*grown)});
 
     if (grown == NULL) {
         return false;

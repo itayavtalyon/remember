@@ -67,7 +67,7 @@ static bool buf_push(CellBuf *b, char c)
 {
     if (b->bytes == NULL || b->len + 1U >= b->cap) {
         size_t next = (b->cap == 0U) ? (size_t)CSV_FIRST_CAP : b->cap * 2U;
-        char *grown = (char *)realloc(b->bytes, next);
+        char *grown = (char *)import_regrow(b->bytes, (ImportRegrow){b->cap, next});
 
         if (grown == NULL) {
             return false;

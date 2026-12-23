@@ -16,6 +16,17 @@
 /* A heap copy of n bytes plus a NUL, or NULL out of memory. */
 char *import_dup_bytes(const char *s, size_t n);
 
+/* The size of a block before and after import_regrow. */
+typedef struct {
+    size_t have;
+    size_t want;
+} ImportRegrow;
+
+/* A block of bytes.want that starts with old's first bytes.have (old is freed), or NULL out of
+   memory, when old is left as it was. Like realloc, but through the allocator the tests fail on
+   demand. old may be NULL when bytes.have is 0. */
+void *import_regrow(void *old, ImportRegrow bytes);
+
 /* Room for one more entry in doc->entries, whose capacity is *cap (doubling). false out of
    memory. */
 bool import_entries_grow(ImportDoc *doc, size_t *cap);
