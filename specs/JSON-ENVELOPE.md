@@ -116,7 +116,7 @@ A warning object, in order: `code`, `message`, then `fix` when the warning has o
 
 With `--json`, the envelope on stdout holds the error and the warnings, and stderr is empty. The CLI has no `--json-errors` flag.
 
-Every string in the envelope is valid JSON: a byte that is not well-formed UTF-8 (a file name from the disk, say) is written as U+FFFD, one for each bad byte (`decision:open-2026-12-15-plan-23a`, R2). The warning `import_entry_skipped` (a folder entry `--from-md` did not read) has `detail` `{entry, reason}`; see [IMPORT-MD-CSV.md](IMPORT-MD-CSV.md).
+Every string in the envelope is valid JSON: a byte that is not well-formed UTF-8 (a file name from the disk, say) is written as U+FFFD, one for each bad byte (`decision:open-2026-12-15-plan-23a`, R2). The warning `import_entry_skipped` (a folder entry `--from-md` did not read) has `detail` `{entry, reason}`, `reason` one of `symlink`, `directory`, `device`, `not_text`; see [IMPORT-MD-CSV.md](IMPORT-MD-CSV.md).
 
 Exit codes:
 

@@ -788,7 +788,10 @@ int diag_sweep_failed(const char *path)
 }
 
 /* The reason codes and their words (Story Weaver, decision:2026-12-22-pr96-skipped-entry-wording).
-   A reason that is not listed reads as the last row, a socket. */
+   A reason that is not listed reads as a device file. not_text: Itay's draft, Story Weaver
+   writes the final words (decision:open-2026-12-23-pr96-not-text-wording). */
+enum { ENTRY_SKIPPED_DEVICE = 2 }; /* the row for a reason that is not listed */
+
 static const struct {
     const char *reason;
     const char *because;
@@ -796,7 +799,7 @@ static const struct {
     {"symlink", "a symlink, and remember doesn't follow symlinks"},
     {"directory", "a folder"},
     {"device", "a device file"},
-    {"other", "a socket"},
+    {"not_text", "not text (it isn't valid UTF-8)"},
 };
 
 int diag_import_entry_skipped(DiagEntrySkipped entry)
@@ -806,12 +809,12 @@ int diag_import_entry_skipped(DiagEntrySkipped entry)
         {.name = "entry", .value = entry.name},
         {.name = "reason", .value = entry.reason},
     };
-    size_t row = (sizeof k_entry_skipped / sizeof k_entry_skipped[0]) - 1U;
+    size_t row = ENTRY_SKIPPED_DEVICE;
     char *message = NULL;
     int rc = -1;
     size_t i = 0;
 
-    for (i = 0; i < row; i++) {
+    for (i = 0; i < sizeof k_entry_skipped / sizeof k_entry_skipped[0]; i++) {
         if (strcmp(entry.reason, k_entry_skipped[i].reason) == 0) {
             row = i;
         }

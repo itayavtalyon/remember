@@ -176,8 +176,8 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         return LINE_BAD;
     }
     nlen = (size_t)(colon - s);
-    if (nlen == 0U || !utf8_is_valid(s, nlen)) {
-        return LINE_BAD; /* no JSON member name could be this: the unknown_field reply prints it */
+    if (nlen == 0U) {
+        return LINE_BAD; /* the file is valid UTF-8 (entry_read), so a name only can be empty */
     }
     name = name_find(s, nlen);
     if (name == NULL) {
@@ -412,10 +412,7 @@ const char *import_entry_skip_reason(mode_t mode)
     if (S_ISDIR(mode)) {
         return "directory";
     }
-    if (S_ISCHR(mode) || S_ISBLK(mode)) {
-        return "device";
-    }
-    return "other";
+    return "device"; /* or a socket (decision:2026-12-23-pr96-socket-reason-device) */
 }
 
 /* A folder entry: where it is on disk, and its path inside the folder (what a message shows). */
@@ -460,6 +457,16 @@ static int io_path_set(ImportDoc *doc, const char *path, int *sys_errno)
     return -1;
 }
 
+/* Note an entry as skipped. 1 fine, -1 with *sys_errno (out of memory). */
+static int entry_skip(ImportDoc *doc, const EntryRef *entry, const char *reason, int *sys_errno)
+{
+    if (!skipped_add(doc, entry, reason)) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    return 1;
+}
+
 /* One entry's text into doc. 1 fine, 0 not an export (a NUL), -1 with *sys_errno. */
 static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
 {
@@ -472,6 +479,9 @@ static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     }
     if (memchr(bytes, '\0', len) != NULL) {
         rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
+    } else if (!utf8_is_valid(bytes, len)) {
+        /* decision:2026-12-23-pr96-non-utf8-skip-with-warning: not text, so not a bad record */
+        rc = entry_skip(doc, entry, "not_text", sys_errno);
     } else {
         rc = file_read(doc, cap, bytes, len, entry->rel);
         if (rc < 0) {
@@ -489,18 +499,14 @@ static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     struct stat st;
     const char *reason = NULL;
 
-    /* An entry that vanished since the listing keeps mode 0: skipped as "other". */
+    /* An entry that vanished since the listing keeps mode 0: skipped as a "device". */
     memset(&st, 0, sizeof(st));
     (void)lstat(entry->path, &st);
     reason = import_entry_skip_reason(st.st_mode);
     if (reason == NULL) {
         return entry_read(doc, cap, entry, sys_errno);
     }
-    if (!skipped_add(doc, entry, reason)) {
-        *sys_errno = ENOMEM;
-        return -1;
-    }
-    return 1;
+    return entry_skip(doc, entry, reason, sys_errno);
 }
 
 /* Every readable entry directly in <dir>/<sub> (sub NULL: dir itself, without its

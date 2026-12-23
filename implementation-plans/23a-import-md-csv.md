@@ -43,14 +43,14 @@ Itay answered the plan's open questions (`decision:open-2026-12-15-plan-23a`, 20
 - Item 1 B: a settings file beside a Markdown or CSV import that is no settings document is `import_parse` with `"<path>" isn't a remember settings file.` and the fix `Fix the settings file, then try again.` (Story Weaver, 2026-12-20). The JSON `settings` member keeps its own sentence.
 - Item 5 A: a NUL in a Markdown or CSV file is `import_parse` for the whole import.
 - Items 14 and R3 B: an identical `--from-db` or file row is `unchanged` and the local row takes the pairwise maximum of the two version vectors, for every format.
-- R1 B: invalid UTF-8 in a body is the bad record `invalid UTF-8 in body`.
+- R1 B: invalid UTF-8 in a body is the bad record `invalid UTF-8 in body` (CSV and JSON). A Markdown file with invalid UTF-8 is skipped with a warning instead (`decision:2026-12-23-pr96-non-utf8-skip-with-warning`).
 - R2 A: the JSON writer writes a byte that is not UTF-8 as U+FFFD, so `--json` stays valid.
 - R5 B: a bin folder that is a symlink counts as missing.
 - R6 A: the export crash with no links was fixed with PR #95 (`write_own_links` guards `NULL + 0`); no separate PR.
-- Item 9, changed on 2026-12-22 (`decision:2026-12-22-markdown-import-any-readable-entry`): any entry that can be read as text is a memory. Symlinks (never followed), folders, devices and sockets are skipped with the warning `import_entry_skipped`, `detail` `{entry, reason}`. A FIFO is read as a stream. Dot files are left out (`decision:2026-12-22-unified-read-rules`). The warning's wording is approved (Story Weaver, `decision:2026-12-22-pr96-skipped-entry-wording`).
+- Item 9, changed on 2026-12-22 (`decision:2026-12-22-markdown-import-any-readable-entry`): any entry that can be read as text is a memory. Symlinks (never followed), folders, devices and sockets are skipped with the warning `import_entry_skipped`, `detail` `{entry, reason}`. A FIFO is read as a stream. A file that is not valid UTF-8 and has no NUL byte is skipped the same way, reason `not_text`, and is not a bad record (`decision:2026-12-23-pr96-non-utf8-skip-with-warning`); a socket has reason `device`, and there is no `other` reason (`decision:2026-12-23-pr96-socket-reason-device`). Dot files are left out (`decision:2026-12-22-unified-read-rules`). The warning's wording is approved (Story Weaver, `decision:2026-12-22-pr96-skipped-entry-wording`).
 - Item 17: README line 96 has Story Weaver's copy.
 - Items 2-4, 6-13 and 15 stay as built. Item 11 (a repeated member inside `created_by` or `version_vector`) is not built.
 
-Left for `plan:remember:unified-read`, which unifies every reader: a single Markdown file as the source, a file that is not UTF-8 text skipped (an open question is filed: `decision:open-2026-12-22-pr96-non-utf8-md-file`), `-` for stdin, and refusing symlinks in the typed path and the sidecar files.
+Left for `plan:remember:unified-read`, which unifies every reader: a single Markdown file as the source, `-` for stdin, and refusing symlinks in the typed path and the sidecar files.
 
 Item 16 (set the four decisions to `state:implemented`) waits for the review to pass.

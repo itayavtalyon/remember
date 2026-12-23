@@ -937,7 +937,6 @@ TEST(import_md_bad_front_matter_names_its_line)
     then_md_bad(FM_TOP "remember_export: 1\nremember_export: 1\n---\nb\n", 4,
                 "invalid front matter");
     then_md_bad(FM_TOP "links: []\nlinks: []\n---\nb\n", 4, "invalid front matter");
-    then_md_bad(FM_TOP "x\xff\xfe: 1\n---\nb\n", 3, "invalid front matter");
 }
 
 TEST(import_md_bad_fields_name_their_front_matter_line)
@@ -1168,11 +1167,14 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
 static void then_skipped(const CmdResult *r, const char *entry, const char *reason)
 {
     char want[WANT_BUF];
-    const char *because = "a socket";
+    const char *because = "a device file";
+
     if (strcmp(reason, "symlink") == 0) {
         because = "a symlink, and remember doesn't follow symlinks";
     } else if (strcmp(reason, "directory") == 0) {
         because = "a folder";
+    } else if (strcmp(reason, "not_text") == 0) {
+        because = "not text (it isn't valid UTF-8)";
     }
 
     (void)snprintf(want, sizeof want,
@@ -1260,9 +1262,31 @@ TEST(import_md_skips_a_socket_as_other)
     ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
     r = import_md(dst, dir);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
-    then_skipped(&r, "s", "other");
+    then_skipped(&r, "s", "device");
     cmd_result_free(&r);
     (void)close(fd);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* decision:2026-12-23-pr96-non-utf8-skip-with-warning: a binary file and a Latin-1 file are not
+   text. Each is skipped with one warning, is not a bad record, and the other files import. */
+TEST(import_md_skips_a_file_that_is_not_utf8_text_and_imports_the_rest)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-nottext");
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    put(dir, "latin1.md", "caf\xe9\n");
+    put(dir, "binary.bin", "\x89PNG\r\n\x1a\n\xff\xfe");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    ASSERT_STR_CONTAINS(r.out, "\"skipped\":0,");
+    then_skipped(&r, "latin1.md", "not_text");
+    then_skipped(&r, "binary.bin", "not_text");
+    cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
 }
@@ -1276,7 +1300,7 @@ TEST(import_entry_skip_reason_names_each_kind_of_entry)
     ASSERT_STREQ(import_entry_skip_reason(S_IFDIR), "directory");
     ASSERT_STREQ(import_entry_skip_reason(S_IFCHR), "device");
     ASSERT_STREQ(import_entry_skip_reason(S_IFBLK), "device");
-    ASSERT_STREQ(import_entry_skip_reason(S_IFSOCK), "other");
+    ASSERT_STREQ(import_entry_skip_reason(S_IFSOCK), "device");
 }
 
 /* R2 A: an entry name that is not UTF-8 is printed as U+FFFD, so --json stays valid. */
@@ -1872,6 +1896,7 @@ TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder)
     put(dir, "a.md", MD_A);
     put(dir, "b.md", "no front matter\n");
     put(dir, "sub/x", "a folder is skipped, and noted");
+    put(dir, "latin1.txt", "caf\xe9\n");
     sweep_reader(import_read_md, dir, 2U);
     drop_dir(dir);
     free(dst);
@@ -2001,6 +2026,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder);
+    RUN_TEST(import_md_skips_a_file_that_is_not_utf8_text_and_imports_the_rest);
     RUN_TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_survives_every_failed_path_join);
     RUN_TEST(import_json_reader_survives_every_allocation_failure);
