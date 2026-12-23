@@ -370,7 +370,7 @@ static size_t walk_skip_at(const WalkFrame *frame, const char *name)
     size_t hi = frame->nskip;
 
     while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2U;
+        size_t mid = lo + ((hi - lo) / 2U);
 
         if (strcmp(frame->skip[mid], name) < 0) {
             lo = mid + 1U;
