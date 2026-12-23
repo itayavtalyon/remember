@@ -80,8 +80,10 @@ typedef struct {
     size_t nentries;
     ImportLink *links;
     size_t nlinks;
+    size_t links_cap;       /* slots allocated in links (import_links_append doubles it) */
     ImportSkipped *skipped; /* Markdown: the entries left out, in folder order */
     size_t nskipped;
+    size_t skipped_cap; /* slots allocated in skipped (doubles) */
     char *settings_doc; /* nested remember-settings-export JSON, or NULL */
     size_t settings_len;
     char *unknown_field; /* first unknown member name (heap), or NULL */

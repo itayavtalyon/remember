@@ -639,15 +639,21 @@ bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLin
         return true;
     }
     n = links->u.array.n;
-    {
-        ImportLink *grown = (ImportLink *)import_regrow(
-            (void *)doc->links,
-            (ImportRegrow){doc->nlinks * sizeof(*grown), (doc->nlinks + n) * sizeof(*grown)});
+    if (doc->nlinks + n > doc->links_cap) {
+        size_t next = (doc->links_cap == 0U) ? (size_t)IMPORT_FIRST_CAP : doc->links_cap;
+        ImportLink *grown = NULL;
 
+        while (next < doc->nlinks + n) {
+            next *= 2U;
+        }
+        grown = (ImportLink *)import_regrow(
+            (void *)doc->links,
+            (ImportRegrow){doc->nlinks * sizeof(*grown), next * sizeof(*grown)});
         if (grown == NULL) {
             return false;
         }
         doc->links = grown;
+        doc->links_cap = next;
     }
     for (i = 0; i < n; i++) {
         ImportLink *l = &doc->links[doc->nlinks];
@@ -777,6 +783,7 @@ static int read_records(const JsonValue *root, ImportDoc *doc, const char *base)
             return -1;
         }
         doc->nlinks = v->u.array.n;
+        doc->links_cap = v->u.array.n;
         for (size_t i = 0; i < v->u.array.n; i++) {
             if (!link_from_object(v->u.array.items[i], base, &doc->links[i])) {
                 return -1;

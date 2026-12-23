@@ -1905,6 +1905,32 @@ TEST(import_json_reader_survives_every_allocation_failure)
     free(dst);
 }
 
+TEST(import_md_many_links_in_one_file_grow_the_list_by_doubling)
+{
+    enum { LINKS = 70, LINK_BUF = 8192, TEXT_BUF = 9000 };
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-manylinks");
+    char links[LINK_BUF] = "[";
+    char text[TEXT_BUF];
+    ImportDoc doc;
+    int err = 0;
+
+    for (size_t i = 0; i < (size_t)LINKS; i++) {
+        (void)strncat(links,
+                      (i == 0U) ? "{\"to\":\"" ID_B "\",\"kind\":\"cites\"}"
+                                : ",{\"to\":\"" ID_B "\",\"kind\":\"cites\"}",
+                      sizeof links - strlen(links) - 1U);
+    }
+    (void)strncat(links, "]", sizeof links - strlen(links) - 1U);
+    (void)snprintf(text, sizeof text, FM(ID_A, "%s") "Alpha\n", links);
+    put(dir, "a.md", text);
+    ASSERT_EQ_INT(import_read_md(dir, &doc, &err), 0);
+    ASSERT_EQ_INT(doc.nlinks, (size_t)LINKS);
+    import_doc_free(&doc);
+    drop_dir(dir);
+    free(dst);
+}
+
 void register_import_md_csv_tests(void)
 {
     RUN_TEST(import_csv_inserts_a_row);
@@ -1978,4 +2004,5 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_survives_every_failed_path_join);
     RUN_TEST(import_json_reader_survives_every_allocation_failure);
+    RUN_TEST(import_md_many_links_in_one_file_grow_the_list_by_doubling);
 }

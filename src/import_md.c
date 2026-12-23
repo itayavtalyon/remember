@@ -427,19 +427,23 @@ typedef struct {
 /* Note that the entry was left out. false out of memory. */
 static bool skipped_add(ImportDoc *doc, const EntryRef *entry, const char *reason)
 {
-    ImportSkipped *grown = (ImportSkipped *)import_regrow(
-        (void *)doc->skipped,
-        (ImportRegrow){doc->nskipped * sizeof(*grown), (doc->nskipped + 1U) * sizeof(*grown)});
+    if (doc->nskipped == doc->skipped_cap) {
+        size_t next = (doc->skipped_cap == 0U) ? (size_t)MD_FIRST_CAP : doc->skipped_cap * 2U;
+        ImportSkipped *grown = (ImportSkipped *)import_regrow(
+            (void *)doc->skipped,
+            (ImportRegrow){doc->nskipped * sizeof(*grown), next * sizeof(*grown)});
 
-    if (grown == NULL) {
+        if (grown == NULL) {
+            return false;
+        }
+        doc->skipped = grown;
+        doc->skipped_cap = next;
+    }
+    doc->skipped[doc->nskipped].name = import_dup_bytes(entry->rel, strlen(entry->rel));
+    if (doc->skipped[doc->nskipped].name == NULL) {
         return false;
     }
-    doc->skipped = grown;
-    grown[doc->nskipped].name = import_dup_bytes(entry->rel, strlen(entry->rel));
-    if (grown[doc->nskipped].name == NULL) {
-        return false;
-    }
-    grown[doc->nskipped].reason = reason;
+    doc->skipped[doc->nskipped].reason = reason;
     doc->nskipped++;
     return true;
 }
