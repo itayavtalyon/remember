@@ -547,7 +547,6 @@ TEST(plugin_commands_refuse_names_that_are_not_one_plain_segment)
     const char *names[] = {".",    "..",    "a b",  "caf\xc3\xa9", "a/b",
                            "a\\b", ".wake", "Wake", "9a",          long_name};
     size_t cmd = 0;
-    size_t idx = 0;
     size_t seen = 0;
     const struct dirent *ent = NULL;
     DIR *plugins = NULL;
@@ -556,7 +555,7 @@ TEST(plugin_commands_refuse_names_that_are_not_one_plain_segment)
     long_name[41] = '\0';
     givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
     for (cmd = 0; cmd < sizeof(cmds) / sizeof(cmds[0]); cmd++) {
-        for (idx = 0; idx < sizeof(names) / sizeof(names[0]); idx++) {
+        for (size_t idx = 0; idx < sizeof(names) / sizeof(names[0]); idx++) {
             const char *args[] = {"plugin",    cmds[cmd], names[idx],      "--command",
                                   "/bin/echo", "--event", "memory.created"};
             char *out = NULL;
