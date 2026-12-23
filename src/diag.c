@@ -771,7 +771,7 @@ int diag_plugin_untrusted_error(const char *name)
 
 int diag_plugin_missing(const char *name)
 {
-    char *message = fmt_alloc("plugin \"%s\" is turned on for this brain but isn't installed. The "
+    char *message = str_fmt("plugin \"%s\" is turned on for this brain but isn't installed. The "
                               "brain's setting \"plugin.%s.enabled\" is still there.",
                               name, name);
     const char *fix = "Install it with 'remember plugin add <folder>'.";
@@ -787,7 +787,7 @@ int diag_plugin_missing(const char *name)
 
 int diag_plugin_not_found(const char *name)
 {
-    char *message = fmt_alloc("no plugin \"%s\"", name);
+    char *message = str_fmt("no plugin \"%s\"", name);
 
     if (message == NULL) {
         return diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
@@ -800,8 +800,8 @@ int diag_plugin_not_found(const char *name)
 
 int diag_plugin_hook_exists(const char *name)
 {
-    char *message = fmt_alloc("\"%s\" is already installed, so this hook didn't replace it.", name);
-    char *fix = fmt_alloc("To replace it, run 'remember plugin remove %s' to uninstall it, then "
+    char *message = str_fmt("\"%s\" is already installed, so this hook didn't replace it.", name);
+    char *fix = str_fmt("To replace it, run 'remember plugin remove %s' to uninstall it, then "
                           "run this command again.",
                           name);
 
@@ -818,7 +818,7 @@ int diag_plugin_hook_exists(const char *name)
 
 int diag_plugin_not_installed(const char *name)
 {
-    char *message = fmt_alloc("\"%s\" isn't installed, so there was nothing to remove.", name);
+    char *message = str_fmt("\"%s\" isn't installed, so there was nothing to remove.", name);
     const char *fix = "Run 'remember plugin list' to see installed plugins.";
     int rc = -1;
 
@@ -832,10 +832,10 @@ int diag_plugin_not_installed(const char *name)
 
 int diag_plugin_loop_halted(const char *name, const char *event_id)
 {
-    char *message = fmt_alloc(
+    char *message = str_fmt(
         "\"%s\" was stopped after 100 hook runs in a row set each other off. The write was saved.",
         name);
-    char *fix = fmt_alloc(
+    char *fix = str_fmt(
         "To run it once more, run 'remember plugin rerun %s %s' within 7 days. To clear this "
         "warning without rerunning, run 'remember plugin status --ack %s'.",
         name, event_id != NULL ? event_id : "", name);

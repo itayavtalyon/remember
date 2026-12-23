@@ -1318,7 +1318,7 @@ TEST(str_fmt_long_string_over_4_kib)
     free(s);
 }
 
-TEST(str_fmt_allocation_failure_gives_null)
+TEST(str_str_fmtation_failure_gives_null)
 {
     char *s = NULL;
 
@@ -1357,7 +1357,7 @@ void register_coverage_edges_tests(void)
     RUN_TEST(str_fmt_empty_format_gives_empty_string);
     RUN_TEST(str_fmt_formats_arguments);
     RUN_TEST(str_fmt_long_string_over_4_kib);
-    RUN_TEST(str_fmt_allocation_failure_gives_null);
+    RUN_TEST(str_str_fmtation_failure_gives_null);
     RUN_TEST(str_fmt_encoding_error_gives_null);
     RUN_TEST(util_resolve_null_buffer_fails);
     RUN_TEST(util_resolve_zero_buflen_fails);

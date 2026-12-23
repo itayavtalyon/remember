@@ -945,7 +945,7 @@ static int purge_old(const char *path, time_t now)
 
 static char *log_slot(const char *path, int n)
 {
-    return fmt_alloc("%s.%d", path, n);
+    return str_fmt("%s.%d", path, n);
 }
 
 static void rotate_log(const char *path)
@@ -1091,7 +1091,7 @@ static int register_manifest(const Store *store, const PluginManifest *man)
 /* "unknown setting <key>: plugin <name> isn't installed." with its fix, then rc. */
 static int unknown_setting(const char *key, const char *name, int rc)
 {
-    char *msg = fmt_alloc("unknown setting \"%s\": plugin %s isn't installed.", key, name);
+    char *msg = str_fmt("unknown setting \"%s\": plugin %s isn't installed.", key, name);
 
     if (msg == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
@@ -1185,7 +1185,7 @@ static int report_manifest(const PluginManifest *man)
 static int processes_off(const char *command)
 {
     char *message =
-        fmt_alloc("this build of remember can't start programs, so it can't run \"%s\".", command);
+        str_fmt("this build of remember can't start programs, so it can't run \"%s\".", command);
 
     if (message == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
