@@ -352,8 +352,10 @@ static bool fd_needs_poll(int fd)
     struct stat st;
     int flags = fcntl(fd, F_GETFL);
 
-    return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) && flags >= 0 &&
-           ((unsigned)flags & (unsigned)O_NONBLOCK) != 0U;
+    if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode) || flags < 0) {
+        return false;
+    }
+    return ((unsigned)flags & (unsigned)O_NONBLOCK) != 0U;
 }
 
 /* 0 when the file at fd may be read: a regular file (or, when allow_pipe, a FIFO) and, when
@@ -404,9 +406,12 @@ enum { READ_AGAIN = -2 };
    as read. */
 static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
 {
-    bool none_yet = got < 0 && errno == EAGAIN;
+    bool none_yet = false;
     int waited = 0;
 
+    if (got < 0 && errno == EAGAIN) {
+        none_yet = true;
+    }
     if (!fifo || !(none_yet || (got == 0 && first))) {
         return got;
     }
@@ -423,7 +428,10 @@ static bool is_socket(const char *path)
 {
     struct stat st;
 
-    return stat(path, &st) == 0 && S_ISSOCK(st.st_mode);
+    if (stat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISSOCK(st.st_mode) != 0;
 }
 
 bool fileio_is_not_regular(const char *path)
@@ -461,7 +469,10 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     if (fd < 0) {
         int open_errno = errno;
 
-        errno = is_socket(path) ? EINVAL : open_errno;
+        errno = open_errno;
+        if (is_socket(path)) {
+            errno = EINVAL;
+        }
         goto fail;
     }
     errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);
