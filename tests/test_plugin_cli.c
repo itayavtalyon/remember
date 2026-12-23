@@ -1373,7 +1373,7 @@ TEST(plugin_trust_file_busy_and_unwritable)
                 if (fcntl(probe_fd, F_GETLK, &probe) == 0 && probe.l_type != F_UNLCK) {
                     break;
                 }
-                usleep(10000);
+                (void)nanosleep(&(struct timespec){0, 10000000L}, NULL);
             }
             if (probe_fd >= 0) {
                 (void)close(probe_fd);
