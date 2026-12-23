@@ -494,13 +494,13 @@ static int read_fd_to_end(int fd, const ReadPolicy *policy, char **out_buf, size
 static int read_regular(const char *path, const ReadPolicy *policy, char **out_bytes,
                         size_t *out_len, int *sys_errno)
 {
-    int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC;
     int fd = -1;
 
     if (policy->pipes) {
-        flags |= O_NOFOLLOW;
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    } else {
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     }
-    fd = open(path, flags);
 
     *out_bytes = NULL;
     *out_len = 0;
