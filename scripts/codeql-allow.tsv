@@ -18,3 +18,4 @@ cpp/path-injection	tests/harness.c	an environment variable	harness_install_hooke
 cpp/path-injection	tests/test_sweep.c	an environment variable	The sweep --all test writes brains.json under XDG_DATA_HOME, which test_main.c sets to a mkdtemp directory before each test.
 cpp/path-injection	tests/test_plugin_trust.c	an environment variable	The plugin data dirs are under the mkdtemp directories test_main.c sets (TMPDIR, XDG_DATA_HOME) before each test.
 cpp/world-writable-file-creation	tests/test_plugin_trust.c	permissions to 0602	G3 test: trust.json is made others-writable on purpose to prove the reader refuses it; it sits in a mkdtemp directory (0700).
+cpp/world-writable-file-creation	tests/test_plugin_cli.c	permissions to 0666	A test makes a plugin file others-writable on purpose to prove plugin add handles it; the file is in a mkdtemp directory (0700).

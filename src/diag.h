@@ -277,6 +277,11 @@ int diag_plugin_not_found(const char *name);
    again. */
 int diag_plugin_hook_exists(const char *name);
 
+/* plugin hook NAME when plugins/NAME exists but is not a plugin folder (P34-21, draft).
+   message: plugins/<name> is not a plugin folder.   fix: Move or delete it, then try again.
+   Code invalid_argument. */
+int diag_plugin_hook_stray(const char *name);
+
 /* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */
 int diag_plugin_loop_halted(const char *name, const char *event_id);
 

@@ -816,6 +816,18 @@ int diag_plugin_hook_exists(const char *name)
     return 0;
 }
 
+int diag_plugin_hook_stray(const char *name)
+{
+    char *message = str_fmt("plugins/%s is not a plugin folder.", name);
+
+    if (message == NULL) {
+        return diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
+    }
+    (void)diag_error_fix(DIAG_INVALID_ARGUMENT, message, "Move or delete it, then try again.");
+    free(message);
+    return 0;
+}
+
 int diag_plugin_not_installed(const char *name)
 {
     char *message = str_fmt("\"%s\" isn't installed, so there was nothing to remove.", name);

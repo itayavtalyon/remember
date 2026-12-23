@@ -1935,10 +1935,10 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
     *dest = fileio_join(plugins, spec->name, &err);
     file = *dest != NULL ? fileio_join(*dest, "plugin.json", &err) : NULL;
     made = file != NULL ? slot_create(slot, *dest) : -1;
-    if (made == 1) { /* something is already at the path: not ours to touch */
+    if (made == 1) { /* no plugin folder (installed_how): a stray entry, not ours to touch */
         free(text);
         free(file);
-        (void)diag_plugin_hook_exists(spec->name);
+        (void)diag_plugin_hook_stray(spec->name);
         return REMEMBER_ERR;
     }
     if (made == 2) {

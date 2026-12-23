@@ -535,6 +535,49 @@ TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing)
     home_end(&home);
 }
 
+/* One name rule, ^[a-z][a-z0-9_]{0,39}$ (a typed "-" is read as "_"), is checked before any join:
+   no command given such a name deletes, creates or reads outside plugins/<name>. */
+TEST(plugin_commands_refuse_names_that_are_not_one_plain_segment)
+{
+    Home home = home_begin();
+    char data_file[700];
+    char long_name[48];
+    char dir[600];
+    const char *cmds[] = {"remove", "trust", "enable", "disable", "log", "hook"};
+    const char *names[] = {".",    "..",    "a b",  "caf\xc3\xa9", "a/b",
+                           "a\\b", ".wake", "Wake", "9a",          long_name};
+    size_t cmd = 0;
+    size_t idx = 0;
+    size_t seen = 0;
+    const struct dirent *ent = NULL;
+    DIR *plugins = NULL;
+
+    memset(long_name, 'a', 41U);
+    long_name[41] = '\0';
+    givenInstalledWakeWithData(&home, data_file, sizeof(data_file));
+    for (cmd = 0; cmd < sizeof(cmds) / sizeof(cmds[0]); cmd++) {
+        for (idx = 0; idx < sizeof(names) / sizeof(names[0]); idx++) {
+            const char *args[] = {"plugin",    cmds[cmd], names[idx],      "--command",
+                                  "/bin/echo", "--event", "memory.created"};
+            char *out = NULL;
+            char *err = NULL;
+
+            (void)run_at(&home, false, args, cmd == 5U ? 7 : 3, &out, &err);
+            drop_run(&out, &err);
+            assert_nothing_deleted(&home, data_file);
+        }
+    }
+    (void)snprintf(dir, sizeof(dir), "%s/remember/plugins", home.root);
+    plugins = opendir(dir);
+    ASSERT_TRUE(plugins != NULL);
+    while ((ent = readdir(plugins)) != NULL) {
+        seen += ent->d_name[0] != '.' ? 1U : 0U;
+    }
+    (void)closedir(plugins);
+    ASSERT_EQ_INT((int)seen, 1); /* only wake */
+    home_end(&home);
+}
+
 TEST(plugin_trust_and_enable_of_a_path_name_are_not_found)
 {
     Home home = home_begin();
@@ -3569,7 +3612,7 @@ TEST(plugin_enable_fails_when_index_json_is_not_json)
 }
 
 /* Runs one refusal with the allocation number fail_at failing, and returns what it printed. */
-static char *refusal_output(bool hook, int fail_at)
+static char *refusal_output(int kind, int fail_at)
 {
     char *buf = NULL;
     size_t len = 0U;
@@ -3581,7 +3624,13 @@ static char *refusal_output(bool hook, int fail_at)
     diag_json_end();
     app_set_streams((AppStreams){.out = NULL, .err = err});
     test_alloc_fail_after(fail_at);
-    (void)(hook ? diag_plugin_hook_exists("wake") : diag_plugin_not_found("wake"));
+    if (kind == 0) {
+        (void)diag_plugin_not_found("wake");
+    } else if (kind == 1) {
+        (void)diag_plugin_hook_exists("wake");
+    } else {
+        (void)diag_plugin_hook_stray("wake");
+    }
     test_alloc_fail_after(-1);
     app_set_streams((AppStreams){.out = NULL, .err = NULL});
     (void)fclose(err);
@@ -3597,18 +3646,26 @@ TEST(plugin_not_found_and_hook_exists_report_out_of_memory)
     char *text = NULL;
 
     for (i = 0; i < 2; i++) {
-        text = refusal_output(true, i);
+        text = refusal_output(1, i);
         ASSERT_TRUE(text != NULL);
         ASSERT_STR_CONTAINS(text, "remember: out of memory");
         free(text);
     }
-    text = refusal_output(false, 0);
+    text = refusal_output(0, 0);
     ASSERT_TRUE(text != NULL);
     ASSERT_STR_CONTAINS(text, "remember: out of memory");
     free(text);
-    text = refusal_output(true, -1);
+    text = refusal_output(1, -1);
     ASSERT_TRUE(text != NULL);
     ASSERT_STR_CONTAINS(text, "\"wake\" is already installed");
+    free(text);
+    text = refusal_output(2, 0);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_STR_CONTAINS(text, "remember: out of memory");
+    free(text);
+    text = refusal_output(2, -1);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_STR_CONTAINS(text, "plugins/wake is not a plugin folder.");
     free(text);
     home_end(&home);
 }
@@ -3677,7 +3734,9 @@ TEST(plugin_hook_refuses_a_stray_entry_at_the_plugin_path)
         char *err = NULL;
 
         ASSERT_EQ_INT(run_at(&home, false, hook[i], 7, &out, &err), 1);
-        ASSERT_STR_CONTAINS(err, "is already installed");
+        ASSERT_STR_CONTAINS(err, "is not a plugin folder.");
+        ASSERT_STR_CONTAINS(err, "Move or delete it, then try again.");
+        ASSERT_TRUE(strstr(err, "already installed") == NULL);
         drop_run(&out, &err);
         (void)snprintf(path, sizeof(path), "%s/%s", plugins, names[i]);
         ASSERT_EQ_INT(lstat(path, &st), 0);
@@ -4234,6 +4293,7 @@ void register_plugin_cli_tests(void)
     RUN_TEST(plugin_remove_keeps_data_c37);
     RUN_TEST(plugin_remove_delete_data);
     RUN_TEST(plugin_remove_of_a_name_that_is_not_a_segment_deletes_nothing);
+    RUN_TEST(plugin_commands_refuse_names_that_are_not_one_plain_segment);
     RUN_TEST(plugin_trust_and_enable_of_a_path_name_are_not_found);
     RUN_TEST(plugin_remove_json_of_a_name_not_installed_has_data);
     RUN_TEST(plugin_enable_fails_when_index_json_cannot_be_updated);

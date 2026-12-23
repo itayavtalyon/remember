@@ -61,6 +61,7 @@ int fileio_mkdir(const char *path, int *sys_errno);
 int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_errno);
 
 /* Delete path and everything under it; symlinks are removed, not followed. */
+/* Callers must pass a path without a trailing slash. */
 void fileio_remove_tree(const char *path);
 
 #ifdef REMEMBER_TEST_HOOKS
