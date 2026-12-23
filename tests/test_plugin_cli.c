@@ -4008,6 +4008,7 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
     Home home = home_begin();
     char root[600];
     char path[700];
+    int lim_rc = 0;
     struct rlimit saved;
     struct rlimit low;
     int held[256];
@@ -4018,10 +4019,12 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
     ASSERT_EQ_INT(mkdir(root, 0700), 0);
     (void)snprintf(path, sizeof(path), "%s/f", root);
     harness_write_file(path, "x");
-    ASSERT_EQ_INT(getrlimit(RLIMIT_NOFILE, &saved), 0);
+    lim_rc = getrlimit(RLIMIT_NOFILE, &saved);
+    ASSERT_EQ_INT(lim_rc, 0);
     low = saved;
     low.rlim_cur = 128;
-    ASSERT_EQ_INT(setrlimit(RLIMIT_NOFILE, &low), 0);
+    lim_rc = setrlimit(RLIMIT_NOFILE, &low);
+    ASSERT_EQ_INT(lim_rc, 0);
     while (n < 256 && (held[n] = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) {
         n++;
     }
@@ -4033,7 +4036,8 @@ TEST(fileio_remove_tree_leaves_a_folder_it_cannot_list)
     while (n > 0) {
         (void)close(held[--n]);
     }
-    ASSERT_EQ_INT(setrlimit(RLIMIT_NOFILE, &saved), 0);
+    lim_rc = setrlimit(RLIMIT_NOFILE, &saved);
+    ASSERT_EQ_INT(lim_rc, 0);
     ASSERT_EQ_INT(stat(path, &st), 0);
     fileio_remove_tree(root);
     ASSERT_TRUE(lstat(root, &st) != 0);
