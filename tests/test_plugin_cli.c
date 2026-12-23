@@ -1,5 +1,5 @@
-#include "cmd_plugin.h"
 #include "appio.h"
+#include "cmd_plugin.h"
 #include "diag.h"
 #include "events.h"
 #include "failing_stream.h"
@@ -1087,7 +1087,8 @@ TEST(plugin_list_show_status_and_json)
     drop_run(&out, &err);
     rc = run_at(&home, false, missing, 3, &out, &err);
     ASSERT_EQ_INT(rc, 2);
-    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
+    ASSERT_STR_CONTAINS(
+        err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
     drop_run(&out, &err);
     rc = run_at(&home, false, usage, 2, &out, &err);
     ASSERT_EQ_INT(rc, 1);
@@ -3224,7 +3225,8 @@ TEST(plugin_hook_and_remove_refuse_bad_arguments)
     ASSERT_TRUE(run_at(&home, false, no_name, 2, &out, &err) != 0);
     drop_run(&out, &err);
     ASSERT_EQ_INT(run_at(&home, false, status_none, 3, &out, &err), 2);
-    ASSERT_STR_CONTAINS(err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
+    ASSERT_STR_CONTAINS(
+        err, "no plugin \"nosuch\" Run 'remember plugin list' to see installed plugins.");
     drop_run(&out, &err);
     home_end(&home);
 }
@@ -3513,7 +3515,8 @@ TEST(plugin_hook_refuses_a_name_that_is_already_installed)
         char trust[700];
         const char *add_dev[] = {"plugin", "add", "--dev", devdir};
         const char *rm[] = {"plugin", "remove", "wake"};
-        const char *wake_hook[] = {"plugin", "hook", "wake", "--command", "/bin/echo", "--event", "memory.created"};
+        const char *wake_hook[] = {"plugin",    "hook",    "wake",          "--command",
+                                   "/bin/echo", "--event", "memory.created"};
 
         ASSERT_EQ_INT(run_at(&home, false, rm, 3, &out, &err), 0);
         drop_run(&out, &err);
@@ -3876,8 +3879,9 @@ TEST(plugin_hook_names_the_unknown_option_and_the_stray_word)
     drop_run(&out, &err);
     /* Story Weaver, 2026-12-22: both carry the one usage fix, in --json only. */
     ASSERT_EQ_INT(run_at(&home, true, first, 5, &out, &err), 1);
-    ASSERT_STR_CONTAINS(out, "\"message\":\"unknown option '--bogus'\",\"fix\":\"Run 'remember plugin "
-                             "--help' to see how to use it.\"");
+    ASSERT_STR_CONTAINS(out,
+                        "\"message\":\"unknown option '--bogus'\",\"fix\":\"Run 'remember plugin "
+                        "--help' to see how to use it.\"");
     drop_run(&out, &err);
     ASSERT_EQ_INT(run_at(&home, true, stray, 6, &out, &err), 1);
     ASSERT_STR_CONTAINS(out, "\"message\":\"plugin hook takes one name\",\"fix\":\"Run 'remember "
@@ -4131,7 +4135,8 @@ TEST(fileio_remove_tree_with_400_stuck_folders_takes_under_a_second)
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
     fileio_remove_tree(root);
     ASSERT_EQ_INT(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
-    ASSERT_TRUE(t1.tv_sec - t0.tv_sec < 1 || (t1.tv_sec - t0.tv_sec == 1 && t1.tv_nsec < t0.tv_nsec));
+    ASSERT_TRUE(t1.tv_sec - t0.tv_sec < 1 ||
+                (t1.tv_sec - t0.tv_sec == 1 && t1.tv_nsec < t0.tv_nsec));
     for (i = 0; i < 400; i++) {
         (void)snprintf(path, sizeof(path), "%s/d%03d", root, i);
         ASSERT_EQ_INT(chmod(path, 0700), 0);
