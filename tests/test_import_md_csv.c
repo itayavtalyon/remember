@@ -1349,7 +1349,7 @@ TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry)
     free(dst);
 }
 
-enum { WRITER_POLL_NS = 5000000L, WRITER_PAUSE_NS = 100000000L, WRITER_ALARM_S = 20 };
+enum { FAULT_BUF = 32, JOIN_SITES = 8, WRITER_POLL_NS = 5000000L, WRITER_PAUSE_NS = 100000000L, WRITER_ALARM_S = 20 };
 
 static void nap(long ns)
 {
@@ -1835,12 +1835,12 @@ TEST(import_md_survives_every_failed_path_join)
     char *dst = given_brain();
     char *dir = given_dir(dst, "-joins");
     const char *args[] = {"--json", "import", "--from-md", dir};
-    char fail[32];
+    char fail[FAULT_BUF];
     int nomem = 0;
     int site = 0;
 
     put(dir, "memories/a.md", MD_A);
-    for (site = 1; site <= 8; site++) {
+    for (site = 1; site <= JOIN_SITES; site++) {
         CmdResult r;
 
         (void)snprintf(fail, sizeof fail, "join#%d:12", site);
