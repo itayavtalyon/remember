@@ -849,7 +849,7 @@ typedef struct {
 /* Appends text (n bytes) and a newline. 0, or -1 when memory runs out. */
 static int buf_line(Buf *buf, const char *text, size_t n)
 {
-    if (buf->len + n + 1U > buf->cap) {
+    if (buf->data == NULL || buf->len + n + 1U > buf->cap) {
         size_t next = buf->cap == 0U ? n + 1U : buf->cap * 2U;
         char *grown = NULL;
 
@@ -1203,6 +1203,7 @@ typedef struct {
     char *dest;
     char *backup;
     bool ours; /* dest is free for this install: it was absent or its old folder was moved aside */
+    // NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) explicit tail
     char pad_[7];
 } Slot;
 

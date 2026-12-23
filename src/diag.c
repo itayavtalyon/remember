@@ -772,8 +772,8 @@ int diag_plugin_untrusted_error(const char *name)
 int diag_plugin_missing(const char *name)
 {
     char *message = str_fmt("plugin \"%s\" is turned on for this brain but isn't installed. The "
-                              "brain's setting \"plugin.%s.enabled\" is still there.",
-                              name, name);
+                            "brain's setting \"plugin.%s.enabled\" is still there.",
+                            name, name);
     const char *fix = "Install it with 'remember plugin add <folder>'.";
     int rc = -1;
 
@@ -802,8 +802,8 @@ int diag_plugin_hook_exists(const char *name)
 {
     char *message = str_fmt("\"%s\" is already installed, so this hook didn't replace it.", name);
     char *fix = str_fmt("To replace it, run 'remember plugin remove %s' to uninstall it, then "
-                          "run this command again.",
-                          name);
+                        "run this command again.",
+                        name);
 
     if (message == NULL || fix == NULL) {
         free(message);

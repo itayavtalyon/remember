@@ -18,10 +18,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -3748,7 +3748,9 @@ TEST(fileio_remove_tree_removes_a_tree_3700_bytes_deep)
     home_end(&home);
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static char g_swap_outside[700];
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static int g_swap_calls;
 
 static void swap_folder_for_a_link(int dirfd, const char *name)
@@ -3821,9 +3823,13 @@ TEST(fileio_remove_tree_leaves_what_it_cannot_remove)
     home_end(&home);
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static int g_moved_calls;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static char g_moved_from[700];
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static char g_moved_to[700];
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static char g_moved_name[16];
 
 /* On the first call for g_moved_name, moves g_moved_from to g_moved_to. */
@@ -3917,6 +3923,7 @@ TEST(fileio_remove_tree_does_not_climb_into_the_folder_the_walked_folder_moved_t
     home_end(&home);
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) test seam state
 static char g_foreign_from[700];
 
 /* On the first call for g_moved_name: the listed folder is set aside and a foreign one takes its
@@ -4182,7 +4189,7 @@ TEST(plugin_hook_in_a_plugins_folder_it_cannot_write_names_the_permission)
     allow_yes();
     ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
     ASSERT_STR_CONTAINS(err, "can't create the plugin's folder.");
-    ASSERT_TRUE(strstr(err, "can't write plugin.json.") == NULL);
+    ASSERT_STR_NOT_CONTAINS(err, "can't write plugin.json.");
     ASSERT_EQ_INT(chmod(plugins, 0700), 0);
     drop_run(&out, &err);
     home_end(&home);

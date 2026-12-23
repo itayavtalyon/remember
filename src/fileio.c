@@ -302,6 +302,8 @@ int fileio_replace_dir(const char *tmp, const char *path, bool force, int *sys_e
 
 /* ---- remove tree ----------------------------------------------------------------------------- */
 
+enum { WALK_FRAMES_FIRST = 16 }; /* frames in the first allocation of the stack */
+
 /* One folder of the walk. The root has no name and no parent. */
 typedef struct {
     char *name; /* this folder in its parent */
@@ -343,7 +345,7 @@ static void walk_close(int fd)
 static bool walk_push(WalkStack *stack, WalkFrame frame)
 {
     if (stack->n == stack->cap) {
-        size_t cap = stack->cap == 0U ? 16U : stack->cap * 2U;
+        size_t cap = stack->cap == 0U ? WALK_FRAMES_FIRST : stack->cap * 2U;
         WalkFrame *grown = (WalkFrame *)realloc((void *)stack->frames, cap * sizeof(*grown));
 
         if (grown == NULL) {
@@ -428,6 +430,7 @@ static char *walk_pass(int cur, const WalkFrame *frame, struct stat *found, size
         walk_close(again);
         return NULL;
     }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI
     while (name == NULL && (entry = readdir(dir)) != NULL) {
         struct stat st;
 
@@ -480,14 +483,15 @@ static int walk_enter(int cur, const char *name, const struct stat *listed)
 /* The folder above cur, checked to be the one cur was entered from. */
 static int walk_leave(int cur, const WalkFrame *level)
 {
-    int up = walk_open_dir(cur, "..");
+    int above = walk_open_dir(cur, "..");
     struct stat now;
 
-    if (up >= 0 && fstat(up, &now) == 0 && (unsigned long long)now.st_dev == level->parent_dev &&
+    if (above >= 0 && fstat(above, &now) == 0 &&
+        (unsigned long long)now.st_dev == level->parent_dev &&
         (unsigned long long)now.st_ino == level->parent_ino) {
-        return up;
+        return above;
     }
-    walk_close(up);
+    walk_close(above);
     return -1;
 }
 
@@ -497,9 +501,9 @@ static void walk_tree(int root)
 {
     WalkStack stack = {NULL, 0U, 0U};
     int cur = root;
-    bool go = walk_push(&stack, (WalkFrame){NULL, 0U, 0U, NULL, 0U});
+    bool more = walk_push(&stack, (WalkFrame){NULL, 0U, 0U, NULL, 0U});
 
-    while (go) {
+    while (more) {
         size_t removed = 0U;
         struct stat found;
         char *name = walk_pass(cur, &stack.frames[stack.n - 1U], &found, &removed);
@@ -520,27 +524,27 @@ static void walk_tree(int root)
             /* not enterable: a link put there since the listing goes, an empty folder that cannot
                be opened goes, anything else stays and is not listed again */
             if (unlinkat(cur, name, 0) != 0 && unlinkat(cur, name, AT_REMOVEDIR) != 0) {
-                go = walk_skip(&stack.frames[stack.n - 1U], name);
+                more = walk_skip(&stack.frames[stack.n - 1U], name);
             } else {
                 free(name);
             }
         } else if (removed > 0U) {
             continue; /* the pass changed the folder: list it again */
         } else if (stack.n == 1U) {
-            go = false;
+            more = false;
         } else {
             WalkFrame *top = &stack.frames[stack.n - 1U];
-            int up = walk_leave(cur, top);
+            int above = walk_leave(cur, top);
 
-            go = up >= 0; /* not the folder it came from: nothing above is touched */
-            if (go) {
+            more = above >= 0; /* not the folder it came from: nothing above is touched */
+            if (more) {
                 (void)close(cur);
-                cur = up;
+                cur = above;
                 if (unlinkat(cur, top->name, AT_REMOVEDIR) != 0) {
                     char *left = top->name;
 
                     top->name = NULL;
-                    go = walk_skip(&stack.frames[stack.n - 2U], left);
+                    more = walk_skip(&stack.frames[stack.n - 2U], left);
                 }
                 walk_frame_free(top);
                 stack.n--;
