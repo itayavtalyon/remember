@@ -236,7 +236,7 @@ Do not re-open: no old-name reader, memory actor stamp, settings actor stamp, li
 ### Stage 2 — validate + shared merge + `--from-json`
 
 - `src/import_read.c` / `import_validate.c`: JSON export → `ImportDoc`; validate marks bad memories; tags sorted for E7.2 set equality.
-- `fileio_read_all`: whole-file read, no size cap.
+- `fileio_read_source` (was `fileio_read_all`): whole-file read, no size cap; a regular file or a pipe (FIFO), fstat on the opened fd; a device, folder or socket is refused. `--from-db` refuses all but a regular file (`fileio_is_not_regular`).
 - `store_import_doc`: one write txn; empty brain takes `brain_id`; `updated_by` is `{import,null}`; keyless id-less unions tags (amended D22); keyed id-less inserts (does not union); key clash does not upsert.
 - CLI: exactly one of `--from-json|--from-md|--from-csv|--from-db`; stage 2 implements JSON (+ existing `--from-db`); md/csv accepted for the exactly-one check then refuse with usage until later stages.
 - Version > 1 → `import_parse`, exit 1, nothing written (`decision:plan23-export-version-above-1`, parallel to settings C-43).

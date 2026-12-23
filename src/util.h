@@ -19,10 +19,11 @@
  */
 #define REMEMBER_STDIN_MAX ((size_t)16U * 1024U * 1024U)
 
-/* The error text for a database path of "-". DRAFT wording (Story Weaver to
-   approve): decision:open-2026-12-15-null-scan (2) rejects it, since "-" is not
-   stdin or stdout for a SQLite file and would create a file named "-". */
-#define REMEMBER_DB_DASH_ERR "database path must be a file name, not -"
+/* The error text for a database path of "-", from --db, REMEMBER_DB or a default-db line.
+   Settled by Story Weaver (decision:open-2026-12-19-pr98-db-dash-scope, 2026-12-20): "-" is not
+   stdin or stdout for a SQLite file and would create a file named "-". The fix line is in
+   diag.c (diag_db_path_dash). */
+#define REMEMBER_DB_DASH_ERR "database path cannot be \"-\"."
 
 /* Precedence: --db > REMEMBER_DB > the absolute path in ~/.remember/default-db
  * > ~/.remember/remember.db (specs/DEFAULT-DB.md). Never creates default-db.

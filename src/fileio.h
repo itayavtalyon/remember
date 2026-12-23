@@ -81,7 +81,8 @@ int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, si
 bool fileio_is_not_regular(const char *path);
 
 /* fileio_read_regular that also reads a FIFO or pipe (a named pipe, <(cmd), /dev/stdin on a
-   pipe), blocking until its writer closes. Still EINVAL for a device, folder or socket. */
+   pipe). A FIFO is read non-blocking and polled until its writer has come and gone. EINVAL for
+   a device, folder or socket. */
 int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                        int *sys_errno);
 

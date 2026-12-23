@@ -532,12 +532,7 @@ static Store *open_store(const CliArgs *args, int *out_rc)
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
         if (strcmp(msg, REMEMBER_DB_DASH_ERR) == 0) {
-            /* DRAFT fix line (Story Weaver to approve). */
-            (void)diag_error_split(
-                DIAG_USAGE,
-                (DiagSplit){.message = msg,
-                            .fix = "Pass a file path, such as --db ./remember.db; "
-                                   "remember does not use stdin or stdout as a database."});
+            (void)diag_db_path_dash(msg);
         } else {
             err_msg(code_for_store_text(msg), msg);
         }

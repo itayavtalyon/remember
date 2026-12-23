@@ -356,8 +356,9 @@ static bool fd_needs_poll(int fd)
            ((unsigned)flags & (unsigned)O_NONBLOCK) != 0U;
 }
 
-/* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
-   user and not writable by group or others. Else the errno to fail with. */
+/* 0 when the file at fd may be read: a regular file (or, when allow_pipe, a FIFO) and, when
+   owner_only, owned by the effective user and not writable by group or others. Else the errno to
+   fail with. */
 static int refused_errno(int fd, bool owner_only, bool allow_pipe)
 {
     struct stat st;
@@ -416,6 +417,15 @@ static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
     return (waited > 0) ? READ_AGAIN : 0;
 }
 
+/* True when path names a socket: open() on one fails with a system-specific errno, and the
+   caller reports it as a source that cannot be read, like a device. */
+static bool is_socket(const char *path)
+{
+    struct stat st;
+
+    return stat(path, &st) == 0 && S_ISSOCK(st.st_mode);
+}
+
 bool fileio_is_not_regular(const char *path)
 {
     struct stat st;
@@ -423,7 +433,7 @@ bool fileio_is_not_regular(const char *path)
     bool refused = false;
 
     if (fd < 0) {
-        return false;
+        return is_socket(path);
     }
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         refused = true;
@@ -449,6 +459,9 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     *out_bytes = NULL;
     *out_len = 0;
     if (fd < 0) {
+        int open_errno = errno;
+
+        errno = is_socket(path) ? EINVAL : open_errno;
         goto fail;
     }
     errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);

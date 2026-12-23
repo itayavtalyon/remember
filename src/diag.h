@@ -266,9 +266,15 @@ typedef struct {
 } DiagUnknownField;
 
 /*
- * An import source that is neither a regular file nor a pipe (a device such as /dev/zero, a folder,
- * a socket). Error code import_parse; the wording is pending Itay's approval (COPY-PENDING.md).
- * Returns 0, or -1 when the error cannot be written.
+ * A database path of "-" (--db, REMEMBER_DB or default-db): usage error with message as given
+ * (REMEMBER_DB_DASH_ERR) and the settled fix. Returns 0, or -1 when the error cannot be written.
+ */
+int diag_db_path_dash(const char *message);
+
+/*
+ * An import source remember cannot import: a device such as /dev/zero, a folder or a socket for
+ * --from-json; anything but a regular file for --from-db. Error code import_parse; wording C-45
+ * (COPY-PENDING.md). Returns 0, or -1 when the error cannot be written.
  */
 int diag_import_not_regular(void);
 

@@ -10,7 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1959,6 +1961,18 @@ TEST(import_json_missing_file_names_the_path)
     free(dst);
 }
 
+/* Read the export document a FIFO test sends, from a file written by write_one_memory_json. */
+static void read_doc(const char *path, char *doc, size_t size)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = 0;
+
+    ASSERT_TRUE(fd >= 0);
+    n = read(fd, doc, size - 1U);
+    ASSERT_TRUE(n > 0);
+    (void)close(fd);
+}
+
 /* A source that is neither a regular file nor a pipe (a device, a folder) is refused before any
    read, so an endless source cannot fill memory (decision 2026-12-20). */
 static void then_import_refuses(const char *dst, const char *const flag_and_src[2])
@@ -1967,9 +1981,8 @@ static void then_import_refuses(const char *dst, const char *const flag_and_src[
     CmdResult r = run_remember(dst, args, 3, NULL);
 
     ASSERT_EQ_INT(r.exit_code, 1);
-    /* Placeholder wording: the text comes from Story Weaver (C-45). */
-    ASSERT_STREQ(r.err, "remember: can't read the import source: wording pending (C-45). "
-                        "Wording pending (C-45).\n");
+    ASSERT_STREQ(r.err, "remember: the import source isn't a file remember can import. Pass a "
+                        "file. --from-json can also read a pipe.\n");
     cmd_result_free(&r);
     then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
 }
@@ -1977,6 +1990,13 @@ static void then_import_refuses(const char *dst, const char *const flag_and_src[
 TEST(import_json_refuses_dev_zero)
 {
     char *dst = open_empty_brain();
+    const char *json_args[] = {"--json", "import", "--from-json", "/dev/zero"};
+    CmdResult j = run_remember(dst, json_args, 4, NULL);
+
+    ASSERT_STR_CONTAINS(j.out, "\"message\":\"the import source isn't a file remember can "
+                               "import.\"");
+    ASSERT_STR_CONTAINS(j.out, "\"fix\":\"Pass a file. --from-json can also read a pipe.\"");
+    cmd_result_free(&j);
 
     then_import_refuses(dst, (const char *const[]){"--from-json", "/dev/zero"});
     free(dst);
@@ -2011,6 +2031,30 @@ TEST(import_db_refuses_a_fifo_a_device_and_a_folder)
     then_import_refuses(dst, (const char *const[]){"--from-db", "/"});
     (void)remove(fifo);
     free(fifo);
+    free(dst);
+}
+
+/* A socket is a source remember cannot import, with the same message as a device. */
+TEST(import_refuses_a_socket)
+{
+    char *dst = open_empty_brain();
+    char dir[] = "/tmp/rmbrXXXXXX";
+    char path[64];
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    int fd = -1;
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(path, sizeof path, "%s/s", dir) > 0);
+    ASSERT_TRUE(strlen(path) < sizeof addr.sun_path);
+    (void)strncpy(addr.sun_path, path, sizeof addr.sun_path - 1U);
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_TRUE(fd >= 0);
+    ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
+    then_import_refuses(dst, (const char *const[]){"--from-json", path});
+    then_import_refuses(dst, (const char *const[]){"--from-db", path});
+    (void)close(fd);
+    (void)unlink(path);
+    (void)rmdir(dir);
     free(dst);
 }
 
@@ -2059,19 +2103,12 @@ TEST(import_json_reads_a_fifo_fed_by_a_slow_writer)
     char *src = harness_side_path(dst, "-in.json");
     char *fifo = harness_side_path(dst, "-fifo.json");
     char doc[TEXT_BUF] = {0};
-    FILE *f = NULL;
     pid_t writer = 0;
     CmdResult r;
     const char *args[] = {"import", "--from-json", fifo};
 
     ASSERT_EQ_INT(write_one_memory_json(src), 0);
-    /* NOLINTNEXTLINE(android-cloexec-fopen) */
-    f = fopen(src, "rb");
-    ASSERT_TRUE(f != NULL);
-    if (f != NULL) {
-        ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
-        (void)fclose(f);
-    }
+    read_doc(src, doc, sizeof(doc));
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
     writer = start_slow_writer(&(SlowWriter){fifo, doc});
     r = fixed_import(dst, args, 3);
@@ -2094,19 +2131,12 @@ TEST(import_json_waits_for_a_writer_that_connects_late)
     char *src = harness_side_path(dst, "-late.json");
     char *fifo = harness_side_path(dst, "-latefifo.json");
     char doc[TEXT_BUF] = {0};
-    FILE *f = NULL;
     pid_t writer = 0;
     CmdResult r;
     const char *args[] = {"import", "--from-json", fifo};
 
     ASSERT_EQ_INT(write_one_memory_json(src), 0);
-    /* NOLINTNEXTLINE(android-cloexec-fopen) */
-    f = fopen(src, "rb");
-    ASSERT_TRUE(f != NULL);
-    if (f != NULL) {
-        ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
-        (void)fclose(f);
-    }
+    read_doc(src, doc, sizeof(doc));
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
     writer = fork();
     if (writer == 0) {
@@ -2140,18 +2170,11 @@ TEST(import_json_reads_from_a_writer_already_waiting_in_open)
     char *src = harness_side_path(dst, "-wait.json");
     char *fifo = harness_side_path(dst, "-waitfifo.json");
     char doc[TEXT_BUF] = {0};
-    FILE *f = NULL;
     pid_t writer = 0;
     CmdResult r;
 
     ASSERT_EQ_INT(write_one_memory_json(src), 0);
-    /* NOLINTNEXTLINE(android-cloexec-fopen) */
-    f = fopen(src, "rb");
-    ASSERT_TRUE(f != NULL);
-    if (f != NULL) {
-        ASSERT_TRUE(fread(doc, 1U, sizeof(doc) - 1U, f) > 0U);
-        (void)fclose(f);
-    }
+    read_doc(src, doc, sizeof(doc));
     ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
     writer = fork();
     if (writer == 0) {
@@ -2416,6 +2439,7 @@ void register_import_formats_tests(void)
     RUN_TEST(import_db_refuses_a_fifo_a_device_and_a_folder);
     RUN_TEST(read_regular_still_refuses_a_fifo);
     RUN_TEST(import_json_refuses_dev_zero);
+    RUN_TEST(import_refuses_a_socket);
     RUN_TEST(import_json_bad_record_members_of_the_wrong_type);
     RUN_TEST(import_json_actor_with_an_id_is_kept);
     RUN_TEST(import_json_wrong_format_or_version_is_import_parse);
