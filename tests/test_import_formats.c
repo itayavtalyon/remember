@@ -2050,10 +2050,12 @@ TEST(import_refuses_a_socket)
     (void)strncpy(addr.sun_path, path, sizeof addr.sun_path - 1U);
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     ASSERT_TRUE(fd >= 0);
-    ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
-    then_import_refuses(dst, (const char *const[]){"--from-json", path});
-    then_import_refuses(dst, (const char *const[]){"--from-db", path});
-    (void)close(fd);
+    if (fd >= 0) {
+        ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
+        then_import_refuses(dst, (const char *const[]){"--from-json", path});
+        then_import_refuses(dst, (const char *const[]){"--from-db", path});
+        (void)close(fd);
+    }
     (void)unlink(path);
     (void)rmdir(dir);
     free(dst);
