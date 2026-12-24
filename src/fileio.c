@@ -501,6 +501,17 @@ static int walk_leave(int cur, const WalkFrame *level)
     return -1;
 }
 
+/* Not enterable: a link put there since the listing goes, an empty folder that cannot be opened
+   goes, anything else stays and is not listed again. Takes name. False when the list is full. */
+static bool walk_drop(int cur, WalkFrame *frame, char *name)
+{
+    if (unlinkat(cur, name, 0) != 0 && unlinkat(cur, name, AT_REMOVEDIR) != 0) {
+        return walk_skip(frame, name);
+    }
+    free(name);
+    return true;
+}
+
 /* Empties the folder root (a descriptor, consumed) and everything under it. An entry that will not
    go is left, and the walk goes on with the rest. */
 static void walk_tree(int root)
@@ -530,13 +541,7 @@ static void walk_tree(int root)
                 continue; /* the stack owns name now */
             }
             walk_close(child);
-            /* not enterable: a link put there since the listing goes, an empty folder that cannot
-               be opened goes, anything else stays and is not listed again */
-            if (unlinkat(cur, name, 0) != 0 && unlinkat(cur, name, AT_REMOVEDIR) != 0) {
-                more = walk_skip(&stack.frames[stack.n - 1U], name);
-            } else {
-                free(name);
-            }
+            more = walk_drop(cur, &stack.frames[stack.n - 1U], name);
         } else if (removed > 0U) {
             continue; /* the pass changed the folder: list it again */
         } else if (stack.n == 1U) {
