@@ -2131,14 +2131,13 @@ TEST(a_failed_second_open_leaves_the_held_lock_held_against_other_processes)
     char lock_path[PATH_BUF];
     int holder = -1;
     int status = 0;
-    pid_t child = -1;
 
     path_of(lock_path, sizeof(lock_path), data, "keep.lock");
     holder = fileio_lock_open(lock_path, 0);
     ASSERT_TRUE(holder >= 0);
     ASSERT_EQ_INT(fileio_lock_open(lock_path, 0), FILEIO_LOCK_BUSY);
     for (int round = 0; round < 2; round++) {
-        child = fork();
+        pid_t child = fork();
         ASSERT_TRUE(child >= 0);
         if (child == 0) {
             struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
