@@ -63,7 +63,8 @@ cmake --build "$BUILD_DIR"
 
 mkdir -p "$PROF_DIR"
 rm -f "$PROF_DIR"/*.profraw "$PROF_DIR"/*.profdata
-export LLVM_PROFILE_FILE="${ROOT}/${PROF_DIR}/cov-%p.profraw"
+# %m (binary signature) keeps a process of another binary that reuses a pid from overwriting its profile
+export LLVM_PROFILE_FILE="${ROOT}/${PROF_DIR}/cov-%p-%m.profraw"
 
 echo "== run store unit (coverage) =="
 "./${BUILD_DIR}/remember_store_tests"
