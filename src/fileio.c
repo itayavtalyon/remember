@@ -403,8 +403,14 @@ static bool walk_skip(WalkFrame *frame, char *name)
 
 static bool walk_skipped(const WalkFrame *frame, const char *name)
 {
-    return frame->nskip > 0U && bsearch(name, (const void *)frame->skip, frame->nskip,
-                                        sizeof(*frame->skip), walk_name_cmp) != NULL;
+    if (frame->nskip == 0U) {
+        return false;
+    }
+    if (bsearch(name, (const void *)frame->skip, frame->nskip, sizeof(*frame->skip),
+                walk_name_cmp) != NULL) {
+        return true;
+    }
+    return false;
 }
 
 static void walk_frame_free(WalkFrame *frame)
@@ -511,9 +517,12 @@ static void walk_tree(int root)
         if (name != NULL) {
             struct stat here;
             int child = walk_enter(cur, name, &found);
-            bool pushed = child >= 0 && fstat(cur, &here) == 0 &&
-                          walk_push(&stack, (WalkFrame){name, (unsigned long long)here.st_dev,
-                                                        (unsigned long long)here.st_ino, NULL, 0U});
+            bool pushed = false;
+
+            if (child >= 0 && fstat(cur, &here) == 0) {
+                pushed = walk_push(&stack, (WalkFrame){name, (unsigned long long)here.st_dev,
+                                                       (unsigned long long)here.st_ino, NULL, 0U});
+            }
 
             if (pushed) {
                 (void)close(cur);

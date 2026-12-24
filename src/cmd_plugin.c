@@ -1103,6 +1103,29 @@ static int unknown_setting(const char *key, const char *name, int rc)
     return rc;
 }
 
+/* 0 when the plugin is installed and trusted, so it may be enabled; else a message was printed. */
+static int trust_gate(const char *data, const char *name)
+{
+    char plugins[REMEMBER_PATH_MAX];
+    int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
+    PluginTrustStatus ts = PLUGIN_TRUST_UNTRUSTED;
+
+    /* A path that does not resolve was already reported while loading the registry.
+       With no folder, the plugin is not trusted. */
+    if (resolved == 0) {
+        ts = plugin_trust_check_installed_in(data, plugins, name, path_env());
+    }
+    if (ts == PLUGIN_TRUST_OOM) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return -1;
+    }
+    if (ts != PLUGIN_TRUST_OK) {
+        (void)diag_plugin_untrusted_error(name);
+        return -1;
+    }
+    return 0;
+}
+
 static int set_enabled(Store *store, const char *data, const char *name, bool enable,
                        SettingLayer layer)
 {
@@ -1116,25 +1139,8 @@ static int set_enabled(Store *store, const char *data, const char *name, bool en
 
     items[0] = tf(enable);
     (void)snprintf(key, sizeof(key), "plugin.%s.enabled", name);
-    if (enable) {
-        char plugins[REMEMBER_PATH_MAX];
-        int resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
-        PluginTrustStatus ts = PLUGIN_TRUST_UNTRUSTED;
-
-        /* A path that does not resolve was already reported while loading the registry.
-           With no folder, the plugin is not trusted. */
-        if (resolved == 0) {
-            ts = plugin_trust_check_installed_in(data, plugins, name, path_env());
-        }
-
-        if (ts == PLUGIN_TRUST_OOM) {
-            err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
-            return REMEMBER_ERR;
-        }
-        if (ts != PLUGIN_TRUST_OK) {
-            (void)diag_plugin_untrusted_error(name);
-            return REMEMBER_ERR;
-        }
+    if (enable && trust_gate(data, name) != 0) {
+        return REMEMBER_ERR;
     }
     memset(&write, 0, sizeof(write));
     memset(&result, 0, sizeof(result));
@@ -1460,7 +1466,11 @@ static int install_copy(Store *store, bool json, const Paths *paths, const char 
     if (rc != 0) {
         slot_rollback(&slot);
     } else {
-        bool updated = slot.backup != NULL;
+        bool updated = false;
+
+        if (slot.backup != NULL) {
+            updated = true;
+        }
 
         slot_keep(&slot);
         if (json) {
@@ -1601,8 +1611,11 @@ static bool fold_name(const char *typed, char *out, size_t cap)
         return false;
     }
     for (i = 0; i < n; i++) {
-        char ch = typed[i] == '-' ? '_' : typed[i];
+        char ch = typed[i];
 
+        if (ch == '-') {
+            ch = '_';
+        }
         if (i == 0U && (ch < 'a' || ch > 'z')) {
             return false;
         }
