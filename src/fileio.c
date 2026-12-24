@@ -393,7 +393,8 @@ static bool walk_skip(WalkFrame *frame, char *name)
         return false;
     }
     frame->skip = grown;
-    at = walk_skip_at(frame, name);
+    /* the position is never above nskip; the modulo says so to the analyzer */
+    at = walk_skip_at(frame, name) % (frame->nskip + 1U);
     memmove((void *)(frame->skip + at + 1U), (const void *)(frame->skip + at),
             (frame->nskip - at) * sizeof(*frame->skip));
     frame->skip[at] = name;
