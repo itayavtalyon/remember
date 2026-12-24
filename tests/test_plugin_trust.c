@@ -2146,6 +2146,7 @@ TEST(a_failed_second_open_leaves_the_held_lock_held_against_other_processes)
             _exit(old_fd >= 0 && fcntl(old_fd, F_SETLK, &whole) == 0 ? 0 : 1);
         }
         (void)waitpid(child, &status, 0);
+        ASSERT_TRUE(WIFEXITED(status));
         ASSERT_EQ_INT(WEXITSTATUS(status), round == 0 ? 1 : 0);
         if (round == 0) {
             (void)close(holder);

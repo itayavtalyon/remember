@@ -41,7 +41,7 @@ All four are called on the thread that made the call, with the one `callback_ctx
 
 ## Call
 
-`char *remember_call(RememberHandle *h, const char *request_json)` takes one request and returns the reply (free it with `remember_free`). The reply is NULL only when memory ran out.
+`char *remember_call(RememberHandle *h, const char *request_json)` takes one request and returns the reply (free it with `remember_free`). The reply is NULL only when `h` is NULL or memory ran out.
 
 A request is one `remember-message` of version 1:
 

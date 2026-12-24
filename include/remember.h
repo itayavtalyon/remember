@@ -71,7 +71,7 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
                   char **error_json);
 
 /* Run one request (a remember-message, version 1) on an open handle. Returns the reply (free
-   it with remember_free); never NULL except when out of memory. A callback may call
+   it with remember_free); NULL when h is NULL or memory ran out. A callback may call
    remember_call on another handle; on its own handle it gets handle_busy. */
 char *remember_call(RememberHandle *h, const char *request_json);
 
