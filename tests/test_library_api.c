@@ -2951,6 +2951,32 @@ TEST(keep_local_unclear_failure_never_writes_a_hand_edited_version_vector_raw)
     fixture_free(&f);
 }
 
+/* A failed allocation while the versions of a conflict are listed: the count was set before the
+   array was known, so the free of the empty array read item 0 of NULL. Every allocation in the
+   call is failed in turn; each reply is a document, and the sanitizer finds any NULL read. */
+TEST(an_allocation_failure_listing_the_versions_of_a_conflict_is_an_error_not_a_crash)
+{
+    enum { MAX_FAIL_AFTER = 400 };
+    Fixture f;
+    RememberHandle *h = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    given_conflict(&f, h, "{\"aaaaaaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\":1,\"%D\":2}",
+                   "{\"bbbbbbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\":1,\"%D\":2}");
+    for (int after = 0; after < MAX_FAIL_AFTER; after++) {
+        char *reply = NULL;
+
+        store_test_fail_alloc_after(after);
+        reply = call(h, REQ("conflict.accept", "{\"id\":1,\"keep\":\"local\"}"));
+        store_test_fail_alloc_after(-1);
+        ASSERT_TRUE(reply != NULL);
+        free(reply);
+    }
+    remember_close(h);
+    fixture_free(&f);
+}
+
 /* One request with N members: each member was compared with every earlier one (N^2 / 2 string
    compares), so 100000 members took most of a minute. The budget leaves room for a loaded
    sanitizer build. */
@@ -3073,6 +3099,7 @@ void register_library_api_tests(void)
     RUN_TEST(an_open_from_a_progress_callback_leaves_the_outer_reply_whole);
     RUN_TEST(keep_local_unclear_failure_never_writes_a_hand_edited_updated_by_raw);
     RUN_TEST(keep_local_unclear_failure_never_writes_a_hand_edited_version_vector_raw);
+    RUN_TEST(an_allocation_failure_listing_the_versions_of_a_conflict_is_an_error_not_a_crash);
     RUN_TEST(a_request_with_many_members_is_checked_in_n_log_n);
     RUN_TEST(open_takes_a_null_error_json);
     RUN_TEST(open_reads_nothing_past_a_short_struct_size);

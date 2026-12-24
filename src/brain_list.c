@@ -310,7 +310,8 @@ static BrainListCode store_file(const char *json_path, const BrainList *doc)
     return code;
 }
 
-/* The lock on brains.json.lock (fileio_lock_open: advisory, the OS drops it when the holder dies).
+/* The lock on brains.json.lock (fileio_lock_open: advisory, the OS drops it when the holder dies,
+   and it excludes other threads of this process too).
    The data folder is made first, because the first brain a machine opens may be one outside it.
    The fd, or LOCK_IO or LOCK_BUSY. */
 static int lock_file(const char *json_path, int timeout_ms)

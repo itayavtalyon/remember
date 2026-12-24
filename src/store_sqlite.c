@@ -12132,7 +12132,8 @@ StoreStatus store_conflict_versions(Store *s, long long conflict_id, StoreConfli
     }
     if (st == STORE_OK) {
         out->items = (StoreConflictVersion *)calloc(2U, sizeof(*out->items));
-        out->count = 2U;
+        /* The count follows the array: the free walks count items. */
+        out->count = out->items != NULL ? 2U : 0U;
         st = out->items != NULL && conflict_version_fill(&out->items[0], &snaps[0], flags[0]) &&
                      conflict_version_fill(&out->items[1], &snaps[1], flags[1])
                  ? STORE_OK

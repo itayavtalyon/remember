@@ -2057,6 +2057,72 @@ TEST(a_held_lock_makes_the_write_busy_and_leaves_the_file_alone)
     free(data);
 }
 
+/* POSIX record locks belong to the process, so a second open in the same process must still be
+   excluded (a per-description flock): the same lock taken twice is busy until the first closes. */
+TEST(a_lock_held_in_this_process_excludes_a_second_open_here)
+{
+    char *data = given_data_dir();
+    char lock_path[PATH_BUF];
+    int first = -1;
+    int second = -1;
+
+    path_of(lock_path, sizeof(lock_path), data, "same.lock");
+    first = fileio_lock_open(lock_path, 0);
+    ASSERT_TRUE(first >= 0);
+    ASSERT_EQ_INT(fileio_lock_open(lock_path, 0), FILEIO_LOCK_BUSY);
+    (void)close(first);
+    second = fileio_lock_open(lock_path, 0);
+    ASSERT_TRUE(second >= 0);
+    (void)close(second);
+    harness_remove_tree(data);
+    free(data);
+}
+
+/* An older remember takes only the record lock: a child holds just that, and the lock stays
+   busy until it lets go (on Linux the flock is taken and given back; on macOS the flock itself
+   conflicts). */
+TEST(a_record_lock_alone_held_by_another_process_makes_the_lock_busy)
+{
+    char *data = given_data_dir();
+    char lock_path[PATH_BUF];
+    int ready[2];
+    int release[2];
+    pid_t child = -1;
+    char byte = 'x';
+    int fd = -1;
+
+    path_of(lock_path, sizeof(lock_path), data, "old.lock");
+    // NOLINTNEXTLINE(android-cloexec-pipe)
+    ASSERT_EQ_INT(pipe(ready), 0);
+    // NOLINTNEXTLINE(android-cloexec-pipe)
+    ASSERT_EQ_INT(pipe(release), 0);
+    child = fork();
+    ASSERT_TRUE(child >= 0);
+    if (child == 0) {
+        struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+        int old_fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+
+        byte = old_fd >= 0 && fcntl(old_fd, F_SETLK, &whole) == 0 ? 'k' : 'f';
+        (void)write(ready[1], &byte, 1);
+        (void)read(release[0], &byte, 1);
+        _exit(0);
+    }
+    ASSERT_EQ_INT(read(ready[0], &byte, 1), 1);
+    ASSERT_EQ_INT(byte, 'k');
+    ASSERT_EQ_INT(fileio_lock_open(lock_path, 0), FILEIO_LOCK_BUSY);
+    (void)write(release[1], &byte, 1);
+    (void)waitpid(child, NULL, 0);
+    fd = fileio_lock_open(lock_path, 0);
+    ASSERT_TRUE(fd >= 0);
+    (void)close(fd);
+    (void)close(ready[0]);
+    (void)close(ready[1]);
+    (void)close(release[0]);
+    (void)close(release[1]);
+    harness_remove_tree(data);
+    free(data);
+}
+
 TEST(the_file_path_is_trust_json_in_the_data_dir)
 {
     char *path = plugin_trust_file_path("/data/dir");
@@ -3287,6 +3353,8 @@ void register_plugin_trust_tests(void)
     RUN_TEST(a_stale_or_symlinked_temp_file_is_not_followed_and_none_is_left);
     RUN_TEST(a_data_dir_that_is_not_a_folder_is_an_io_failure_after_the_host_was_asked_once);
     RUN_TEST(a_data_dir_that_does_not_exist_yet_is_made);
+    RUN_TEST(a_lock_held_in_this_process_excludes_a_second_open_here);
+    RUN_TEST(a_record_lock_alone_held_by_another_process_makes_the_lock_busy);
     RUN_TEST(a_held_lock_makes_the_write_busy_and_leaves_the_file_alone);
     RUN_TEST(the_file_path_is_trust_json_in_the_data_dir);
     RUN_TEST(a_command_named_like_an_interpreter_whose_file_is_missing_records_none);

@@ -3,9 +3,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h> // IWYU pragma: keep (ssize_t; IWYU 0.23 wants it, 0.21 calls it unused)
 #include <time.h>
@@ -503,14 +505,37 @@ int fileio_mkdir_parents(char *file_path, int *sys_errno)
 
 enum { LOCK_MODE = 0600, LOCK_POLL_MS = 10, NS_PER_MS = 1000000 };
 
+/* One try at the lock. flock first: it belongs to this open file description, so another thread
+   of this process is excluded (a POSIX record lock belongs to the process and would not be).
+   Then, on Linux, the record lock too, so an older process that only uses fcntl still excludes;
+   it is never held half-way: the flock is let go when the record lock fails. On macOS the two
+   kinds are one lock and conflict with each other even in one process, so the flock alone is the
+   whole lock there (an fcntl-only holder already excludes it). */
+static bool try_lock(int fd)
+{
+#ifndef __APPLE__
+    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+#endif
+
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        return false;
+    }
+#ifndef __APPLE__
+    if (fcntl(fd, F_SETLK, &whole) != 0) {
+        (void)flock(fd, LOCK_UN);
+        return false;
+    }
+#endif
+    return true;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the descriptor, then the wait in ms
 static int wait_for_lock(int fd, int timeout_ms)
 {
-    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const struct timespec pause = {.tv_nsec = (long)LOCK_POLL_MS * NS_PER_MS};
     int waited = 0;
 
-    while (fcntl(fd, F_SETLK, &whole) != 0) {
+    while (!try_lock(fd)) {
         if (waited >= timeout_ms) {
             return FILEIO_LOCK_BUSY;
         }
@@ -527,7 +552,7 @@ int fileio_lock_open(const char *lock_path, int timeout_ms)
     int rc = FILEIO_LOCK_IO;
 
     if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-        /* Any F_SETLK failure is retried: a lock that never comes is busy, and the command
+        /* Any flock/F_SETLK failure is retried: a lock that never comes is busy, and the command
            fails visibly. */
         rc = wait_for_lock(fd, timeout_ms);
         if (rc == 0) {
