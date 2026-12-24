@@ -2564,7 +2564,7 @@ TEST(cli_env_home_default)
 TEST(cli_env_too_long_path_is_named_by_the_resolvers)
 {
     static char huge[5000];
-    Var vars[] = {{"HOME", huge}};
+    const Var vars[] = {{"HOME", huge}};
     EngineEnv env;
     char err[64];
     char path[128];
