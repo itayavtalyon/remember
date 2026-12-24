@@ -2048,7 +2048,7 @@ TEST(import_refuses_a_socket)
     ASSERT_TRUE(snprintf(path, sizeof path, "%s/s", dir) > 0);
     ASSERT_TRUE(strlen(path) < sizeof addr.sun_path);
     (void)strncpy(addr.sun_path, path, sizeof addr.sun_path - 1U);
-    /* NOLINTNEXTLINE(android-cloexec-socket) SOCK_CLOEXEC does not exist on macOS; the test closes fd */
+    /* NOLINTNEXTLINE(android-cloexec-socket) no SOCK_CLOEXEC on macOS */
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     ASSERT_TRUE(fd >= 0);
     if (fd >= 0) {
