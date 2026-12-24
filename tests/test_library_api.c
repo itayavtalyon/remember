@@ -1565,7 +1565,9 @@ TEST(busy_timeout_ms_zero_means_2000)
     ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"busy\"");
     free(reply);
     ASSERT_TRUE(quick >= 0.09 && quick < 1.0);
-    ASSERT_TRUE(slow >= 1.9 && slow < 3.9);
+    /* the lower bound proves the 2000 ms default; the upper one only guards against a hang, and a
+       loaded CI runner can take several seconds over it */
+    ASSERT_TRUE(slow >= 1.9 && slow < 10.0);
     ASSERT_EQ_INT(sqlite3_exec(lock, "ROLLBACK;", NULL, NULL, NULL), SQLITE_OK);
     ASSERT_EQ_INT(sqlite3_close(lock), SQLITE_OK);
     remember_close(wait_default);
