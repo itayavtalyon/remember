@@ -1951,6 +1951,9 @@ TEST(import_md_many_links_in_one_file_grow_the_list_by_doubling)
     put(dir, "a.md", text);
     ASSERT_EQ_INT(import_read_md(dir, &doc, &err), 0);
     ASSERT_EQ_INT(doc.nlinks, (size_t)LINKS);
+    /* the sanitizer-free test binary cannot see an overflow, so check the room itself */
+    ASSERT_TRUE(doc.links_cap >= doc.nlinks);
+    ASSERT_TRUE(doc.links_cap < doc.nlinks * 2U);
     import_doc_free(&doc);
     drop_dir(dir);
     free(dst);
