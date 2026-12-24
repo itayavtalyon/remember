@@ -102,10 +102,9 @@ int fileio_mkdir_parents(char *file_path, int *sys_errno);
 enum { FILEIO_LOCK_IO = -1, FILEIO_LOCK_BUSY = -2 };
 
 /*
- * An flock plus a POSIX record lock on the whole file at lock_path (made, mode 0600, when
- * missing), advisory, dropped by the OS when the holder dies. The flock also excludes other
- * threads of this process (a record lock alone belongs to the process); the record lock keeps
- * older processes that only use fcntl out. The file is opened without following a symlink and
+ * A lock on the whole file at lock_path (made, mode 0600, when missing), advisory, dropped by the
+ * OS when the holder dies. It excludes other threads and other processes, older fcntl-only
+ * remember processes included (Linux: an open-file-description lock; macOS: flock). The file is opened without following a symlink and
  * must be a regular file. The wait is bounded: it retries every 10 ms until timeout_ms has gone
  * by, then FILEIO_LOCK_BUSY (never an unbounded wait). The folder above lock_path must exist.
  * The descriptor to close when done (closing releases the lock), or FILEIO_LOCK_IO.

@@ -2891,6 +2891,11 @@ TEST(open_reads_nothing_past_a_short_struct_size)
     ASSERT_EQ_INT(munmap(mem, page * 2U), 0);
 }
 
+TEST(call_on_a_null_handle_is_null)
+{
+    ASSERT_TRUE(remember_call(NULL, REQ("tag.list", "{}")) == NULL);
+}
+
 TEST(open_takes_a_null_error_json)
 {
     RememberHandle *h = (RememberHandle *)&h;
@@ -3102,6 +3107,7 @@ void register_library_api_tests(void)
     RUN_TEST(an_allocation_failure_listing_the_versions_of_a_conflict_is_an_error_not_a_crash);
     RUN_TEST(a_request_with_many_members_is_checked_in_n_log_n);
     RUN_TEST(open_takes_a_null_error_json);
+    RUN_TEST(call_on_a_null_handle_is_null);
     RUN_TEST(open_reads_nothing_past_a_short_struct_size);
 }
 

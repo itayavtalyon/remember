@@ -2123,6 +2123,39 @@ TEST(a_record_lock_alone_held_by_another_process_makes_the_lock_busy)
     free(data);
 }
 
+/* A failed second open here must not let go of the holder's lock: a classic fcntl lock taken by
+   another process is still refused, and is granted once the holder closes. */
+TEST(a_failed_second_open_leaves_the_held_lock_held_against_other_processes)
+{
+    char *data = given_data_dir();
+    char lock_path[PATH_BUF];
+    int holder = -1;
+    int status = 0;
+    pid_t child = -1;
+
+    path_of(lock_path, sizeof(lock_path), data, "keep.lock");
+    holder = fileio_lock_open(lock_path, 0);
+    ASSERT_TRUE(holder >= 0);
+    ASSERT_EQ_INT(fileio_lock_open(lock_path, 0), FILEIO_LOCK_BUSY);
+    for (int round = 0; round < 2; round++) {
+        child = fork();
+        ASSERT_TRUE(child >= 0);
+        if (child == 0) {
+            struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+            int old_fd = open(lock_path, O_RDWR | O_CLOEXEC);
+
+            _exit(old_fd >= 0 && fcntl(old_fd, F_SETLK, &whole) == 0 ? 0 : 1);
+        }
+        (void)waitpid(child, &status, 0);
+        ASSERT_EQ_INT(WEXITSTATUS(status), round == 0 ? 1 : 0);
+        if (round == 0) {
+            (void)close(holder);
+        }
+    }
+    harness_remove_tree(data);
+    free(data);
+}
+
 TEST(the_file_path_is_trust_json_in_the_data_dir)
 {
     char *path = plugin_trust_file_path("/data/dir");
@@ -3354,6 +3387,7 @@ void register_plugin_trust_tests(void)
     RUN_TEST(a_data_dir_that_is_not_a_folder_is_an_io_failure_after_the_host_was_asked_once);
     RUN_TEST(a_data_dir_that_does_not_exist_yet_is_made);
     RUN_TEST(a_lock_held_in_this_process_excludes_a_second_open_here);
+    RUN_TEST(a_failed_second_open_leaves_the_held_lock_held_against_other_processes);
     RUN_TEST(a_record_lock_alone_held_by_another_process_makes_the_lock_busy);
     RUN_TEST(a_held_lock_makes_the_write_busy_and_leaves_the_file_alone);
     RUN_TEST(the_file_path_is_trust_json_in_the_data_dir);

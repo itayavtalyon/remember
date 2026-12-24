@@ -621,5 +621,8 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
 
 char *remember_call(RememberHandle *h, const char *request_json)
 {
+    if (h == NULL) {
+        return NULL;
+    }
     return api_call_rc(h, request_json, NULL);
 }

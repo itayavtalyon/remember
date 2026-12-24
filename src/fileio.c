@@ -13,6 +13,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__linux__) && !defined(F_OFD_SETLK)
+#define F_OFD_SETLK 37 /* the Linux value (kernel 3.15+); glibc hides it without _GNU_SOURCE */
+#endif
+
 static const unsigned NIBBLE_BITS = 4U;
 static const unsigned NIBBLE_MASK = 0xFU;
 
@@ -505,28 +509,21 @@ int fileio_mkdir_parents(char *file_path, int *sys_errno)
 
 enum { LOCK_MODE = 0600, LOCK_POLL_MS = 10, NS_PER_MS = 1000000 };
 
-/* One try at the lock. flock first: it belongs to this open file description, so another thread
-   of this process is excluded (a POSIX record lock belongs to the process and would not be).
-   Then, on Linux, the record lock too, so an older process that only uses fcntl still excludes;
-   it is never held half-way: the flock is let go when the record lock fails. On macOS the two
-   kinds are one lock and conflict with each other even in one process, so the flock alone is the
-   whole lock there (an fcntl-only holder already excludes it). */
+/* One try at the lock. Linux: an open-file-description lock (F_OFD_SETLK). It belongs to this
+   open() alone, so another thread or open of this process is excluded and closing some other
+   descriptor does not drop it; it still conflicts with an older remember's classic F_SETLK, and
+   works on NFS. A kernel without it (EINVAL) is a failure like any other: busy, no fallback.
+   macOS has no such lock: flock is per open file description there and is the same lock as
+   fcntl's, so it excludes older processes too. */
 static bool try_lock(int fd)
 {
-#ifndef __APPLE__
+#ifdef __linux__
     struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
-#endif
 
-    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-        return false;
-    }
-#ifndef __APPLE__
-    if (fcntl(fd, F_SETLK, &whole) != 0) {
-        (void)flock(fd, LOCK_UN);
-        return false;
-    }
+    return fcntl(fd, F_OFD_SETLK, &whole) == 0;
+#else
+    return flock(fd, LOCK_EX | LOCK_NB) == 0;
 #endif
-    return true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the descriptor, then the wait in ms
@@ -552,7 +549,7 @@ int fileio_lock_open(const char *lock_path, int timeout_ms)
     int rc = FILEIO_LOCK_IO;
 
     if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-        /* Any flock/F_SETLK failure is retried: a lock that never comes is busy, and the command
+        /* Any lock failure is retried: a lock that never comes is busy, and the command
            fails visibly. */
         rc = wait_for_lock(fd, timeout_ms);
         if (rc == 0) {
