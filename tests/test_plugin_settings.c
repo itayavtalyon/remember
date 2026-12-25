@@ -974,63 +974,6 @@ TEST(load_under_memory_failure_returns_oom_or_ok_and_leaks_nothing)
     free(plugins);
 }
 
-/* ---- the built-in plugin --------------------------------------------------------------- */
-
-TEST(hybrid_has_only_enabled_key)
-{
-    SettingsRegistry *reg = given_registry();
-    const SettingSpec *spec = NULL;
-
-    ASSERT_EQ_STATUS(plugin_settings_register_hybrid(reg), PLUGIN_SETTINGS_OK);
-    ASSERT_EQ_INT((long long)plugin_keys(reg), 1);
-    spec = spec_of(reg, "plugin.hybrid.enabled");
-    ASSERT_EQ_INT(spec->type, SETTING_BOOLEAN);
-    ASSERT_TRUE(spec->allow_user);
-    ASSERT_TRUE(spec->allow_brain);
-    assert_default(spec, "false");
-    ASSERT_STREQ(spec->description, "Turns the \"hybrid\" plugin on or off.");
-    settings_registry_free(reg);
-}
-
-TEST(registering_hybrid_twice_is_refused_and_keeps_one_key)
-{
-    SettingsRegistry *reg = given_registry();
-
-    ASSERT_EQ_STATUS(plugin_settings_register_hybrid(reg), PLUGIN_SETTINGS_OK);
-    ASSERT_EQ_STATUS(plugin_settings_register_hybrid(reg), PLUGIN_SETTINGS_REFUSED);
-    ASSERT_EQ_INT((long long)plugin_keys(reg), 1);
-    settings_registry_free(reg);
-}
-
-TEST(an_installed_manifest_named_hybrid_adds_no_key)
-{
-    char *plugins = given_plugins_dir();
-    SettingsRegistry *reg = given_registry();
-    int err = 0;
-
-    ASSERT_EQ_STATUS(plugin_settings_register_hybrid(reg), PLUGIN_SETTINGS_OK);
-    given_named_plugin(plugins, "hybrid", "hybrid", k_bool);
-    ASSERT_EQ_STATUS(plugin_settings_load(plugins, reg, &err), PLUGIN_SETTINGS_OK);
-    ASSERT_EQ_INT((long long)plugin_keys(reg), 1);
-    ASSERT_TRUE(setting_by_key(reg, "plugin.hybrid.loud") == NULL);
-    settings_registry_free(reg);
-    free(plugins);
-}
-
-TEST(a_manifest_named_hybrid_is_refused_by_register_and_leaves_the_registry_alone)
-{
-    PluginManifest *man = NULL;
-    SettingsRegistry *reg = given_registry();
-    char doc[4096];
-
-    given_doc(doc, sizeof(doc), "hybrid", k_bool);
-    ASSERT_EQ_STATUS(plugin_manifest_parse(doc, strlen(doc), &man), PLUGIN_PARSE_OK);
-    ASSERT_EQ_STATUS(plugin_settings_register(man, reg), PLUGIN_SETTINGS_REFUSED);
-    ASSERT_EQ_INT((long long)plugin_keys(reg), 0);
-    plugin_manifest_free(man);
-    settings_registry_free(reg);
-}
-
 TEST(registering_a_name_that_is_already_registered_is_refused_and_keeps_the_first)
 {
     PluginManifest *man = NULL;
@@ -1505,10 +1448,6 @@ void register_plugin_settings_tests(void)
     RUN_TEST(a_string_list_default_over_the_item_cap_is_refused_by_register);
     RUN_TEST(reading_a_list_default_under_memory_failure_is_oom_where_jsonread_runs_out);
     RUN_TEST(load_under_memory_failure_returns_oom_or_ok_and_leaks_nothing);
-    RUN_TEST(hybrid_has_only_enabled_key);
-    RUN_TEST(registering_hybrid_twice_is_refused_and_keeps_one_key);
-    RUN_TEST(an_installed_manifest_named_hybrid_adds_no_key);
-    RUN_TEST(a_manifest_named_hybrid_is_refused_by_register_and_leaves_the_registry_alone);
     RUN_TEST(registering_a_name_that_is_already_registered_is_refused_and_keeps_the_first);
     RUN_TEST(unregister_removes_every_key_of_the_plugin_and_no_other);
     RUN_TEST(unregister_keeps_the_compiled_rows);

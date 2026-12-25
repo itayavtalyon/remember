@@ -32,17 +32,15 @@ static bool key_of(char *out, size_t cap, const char *name, const char *tail)
     return (size_t)n < cap;
 }
 
-static PluginSettingsStatus add_enabled(SettingsRegistry *reg, const char *name)
+/* key is plugin.<name>.enabled, which the caller found free. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugin name, then its key
+static PluginSettingsStatus add_enabled(SettingsRegistry *reg, const char *name, const char *key)
 {
-    char key[SETTING_KEY_MAX + 1];
     char text[DESCRIPTION_CAP];
     SettingSpec row;
 
     memset(&row, 0, sizeof(row));
     (void)snprintf(text, sizeof(text), "Turns the \"%s\" plugin on or off.", name);
-    if (!key_of(key, sizeof(key), name, "enabled") || setting_by_key(reg, key) != NULL) {
-        return PLUGIN_SETTINGS_REFUSED;
-    }
     row.key = key;
     row.default_text = "false";
     row.description = text;
@@ -228,11 +226,10 @@ PluginSettingsStatus plugin_settings_register(const PluginManifest *m, SettingsR
     PluginSettingsStatus st = PLUGIN_SETTINGS_OK;
     size_t i = 0;
 
-    if (strcmp(m->name, PLUGIN_HYBRID_NAME) == 0 || !key_of(key, sizeof(key), m->name, "enabled") ||
-        setting_by_key(reg, key) != NULL) {
+    if (!key_of(key, sizeof(key), m->name, "enabled") || setting_by_key(reg, key) != NULL) {
         return PLUGIN_SETTINGS_REFUSED;
     }
-    st = add_enabled(reg, m->name);
+    st = add_enabled(reg, m->name, key);
     for (i = 0; st == PLUGIN_SETTINGS_OK && i < m->nsettings; i++) {
         st = add_setting(reg, m->name, &m->settings[i]);
     }
@@ -253,11 +250,6 @@ void plugin_settings_unregister(const char *name, SettingsRegistry *reg)
     if (snprintf(prefix, sizeof(prefix), "plugin.%s.", name) > 0) {
         (void)settings_registry_remove_prefix(reg, prefix);
     }
-}
-
-PluginSettingsStatus plugin_settings_register_hybrid(SettingsRegistry *reg)
-{
-    return add_enabled(reg, PLUGIN_HYBRID_NAME);
 }
 
 /* ---- the folder reader ----------------------------------------------------------------- */
@@ -449,6 +441,70 @@ PluginSettingsStatus plugin_settings_load(const char *plugins_dir, SettingsRegis
                                           int *sys_errno)
 {
     return plugin_settings_load_manifests(plugins_dir, reg, NULL, sys_errno);
+}
+
+static bool append_manifest(PluginManifestList *out, PluginManifest *man)
+{
+    PluginManifest **grown = NULL;
+    size_t cap = out->count + 1U;
+
+    // NOLINTNEXTLINE(bugprone-sizeof-expression) grown holds pointers; each element is one
+    grown = (PluginManifest **)malloc(cap * sizeof(*grown));
+    if (grown == NULL) {
+        return false;
+    }
+    if (out->count > 0U) {
+        // NOLINTNEXTLINE(bugprone-sizeof-expression) grown holds pointers; each element is one
+        memcpy((void *)grown, (const void *)out->items, out->count * sizeof(*grown));
+    }
+    free((void *)out->items);
+    grown[out->count] = man;
+    out->items = grown;
+    out->count = cap;
+    return true;
+}
+
+PluginSettingsStatus plugin_settings_load_dev(const char *folder, SettingsRegistry *reg,
+                                              PluginManifestList *out)
+{
+    char *file = NULL;
+    char *bytes = NULL;
+    size_t len = 0;
+    int err = 0;
+    PluginManifest *man = NULL;
+    PluginParseStatus parsed = PLUGIN_PARSE_SYNTAX;
+    PluginSettingsStatus st = PLUGIN_SETTINGS_OK;
+
+    file = fileio_join(folder, "plugin.json", &err);
+    if (file == NULL) {
+        return PLUGIN_SETTINGS_OOM;
+    }
+    if (fileio_read_regular(file, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
+        free(file);
+        return err == ENOMEM ? PLUGIN_SETTINGS_OOM : PLUGIN_SETTINGS_OK;
+    }
+    free(file);
+    parsed = plugin_manifest_parse(bytes, len, &man);
+    free(bytes);
+    if (parsed == PLUGIN_PARSE_OOM || man == NULL || man->oom) {
+        plugin_manifest_free(man);
+        return PLUGIN_SETTINGS_OOM;
+    }
+    if (parsed == PLUGIN_PARSE_OK && man->nerrors == 0U) {
+        st = plugin_settings_register(man, reg);
+        if (st == PLUGIN_SETTINGS_REFUSED) {
+            st = PLUGIN_SETTINGS_OK;
+        } else if (st == PLUGIN_SETTINGS_OK && out != NULL) {
+            if (!append_manifest(out, man)) {
+                plugin_settings_unregister(man->name, reg);
+                plugin_manifest_free(man);
+                return PLUGIN_SETTINGS_OOM;
+            }
+            return PLUGIN_SETTINGS_OK;
+        }
+    }
+    plugin_manifest_free(man);
+    return st;
 }
 
 void plugin_manifest_list_free(PluginManifestList *list)

@@ -243,6 +243,9 @@ DEFENSIVE = re.compile(
     """
 )
 
+MARKER = re.compile(r"coverage: ignore - \S")
+MARKER_ABOVE = re.compile(r"^\s*//\s*coverage: ignore - \S")
+
 sf = None
 zeros = []  # (file, line, code)
 for line in lcov:
@@ -272,6 +275,11 @@ for path, ln in zeros:
     if prev.rstrip().endswith(",") and re.match(
         r"^\s*err_(msg|fmt|store|norm)\s*\(", prev
     ):
+        defensive += 1
+        continue
+    # A written, per-line exclusion (quality:coverage-100): `coverage: ignore - <reason>` on the
+    # line itself or alone on the comment line above it. A marker with no reason does not count.
+    if MARKER.search(code) or MARKER_ABOVE.match(prev):
         defensive += 1
         continue
     if DEFENSIVE.match(code):

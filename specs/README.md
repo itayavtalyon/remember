@@ -15,6 +15,7 @@ A spec describes what `remember` does today. It is normative.
 | [PLUGIN-PROTOCOL-CHANGES.md](PLUGIN-PROTOCOL-CHANGES.md) | `subject:plugin-protocol` | Changelog of the plugin protocol |
 | [PLUGIN-MANIFEST.md](PLUGIN-MANIFEST.md) | `subject:plugins` | The `plugin.json` parser: accepted fields, defaults, limits, errors and warnings |
 | [PLUGIN-TRUST.md](PLUGIN-TRUST.md) | `subject:plugins` | `trust.json`: what a record holds, the code hash, the confirm callback and the typed-name prompt, the check, and the `settings set` enable guard |
+| [PLUGIN-CLI.md](PLUGIN-CLI.md) | `subject:plugins` | `plugin` commands: add, hook, list, show, status, enable, disable, trust, remove, log |
 | [JSON-STYLE.md](JSON-STYLE.md) | `subject:json-envelope` | JSON value rules for every surface |
 | [JSON-ENVELOPE.md](JSON-ENVELOPE.md) | `subject:json-envelope` | Message envelope for CLI `--json` |
 | [OUTBOX-DELIVERY.md](OUTBOX-DELIVERY.md) | `subject:plugins-and-hooks` | Recipient state machine: backoff retry, pre-flight failure, 100-hop halt, 7-day drop, lanes |
@@ -38,4 +39,4 @@ These subjects have no spec yet. Until the plan that next changes a subject writ
 | Entry links (`subject:wiki-links` extends them) | 004 |
 | Sync, import merge, conflicts (`subject:sync`) | 005 |
 | Union search, errors, export and import (`subject:search`, `subject:export`) | 006 |
-| Plugins and hooks in the engine (`subject:plugins-and-hooks`) | 010, with [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) |
+| Plugins and hooks in the engine (`subject:plugins-and-hooks`) | Log 010, removed from the repo and archived in Remember: `archive:design-log-010-plugins-and-hooks` (`:part-2` to `:part-7`), with [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) |

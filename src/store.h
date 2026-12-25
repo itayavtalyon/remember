@@ -34,7 +34,7 @@ typedef enum {
     STORE_ERR_SELF_LINK,         /* from_id == to_id */
     STORE_ERR_CYCLE,             /* supersedes would cycle */
     STORE_ERR_SOURCE_TOO_OLD,    /* import --from-db: source user_version < 4 */
-    STORE_ERR_SOURCE_TOO_NEW,    /* import --from-db: source user_version > 5 */
+    STORE_ERR_SOURCE_TOO_NEW,    /* import --from-db: source user_version > 6 */
     STORE_ERR_UNIQUE_TAKEN,      /* accept cannot free key/hash without inventing a key */
     STORE_ERR_STALE,  /* if_version_vector is not the row's version vector; nothing was written */
     STORE_ERR_BAD_VV, /* if_version_vector is not an object of non-negative integers */
@@ -156,7 +156,10 @@ int store_user_db_ensure(const char *path, char *err, size_t errlen);
 /* The registry the settings calls below look keys up in: the compiled-in rows plus the keys of
    the installed plugins (plugin_settings_load). The Store does not own it. The opener frees it
    after store_close. Without one, or with NULL, only the compiled-in rows are keys. */
-void store_set_settings_registry(Store *s, const SettingsRegistry *reg);
+void store_set_settings_registry(Store *s, SettingsRegistry *reg);
+/* The registry remember_app installed, mutable so a command can register a plugin it just
+   installed (plan 34). NULL when the store has none. */
+SettingsRegistry *store_settings_registry_mut(const Store *s);
 const SettingsRegistry *store_settings_registry(const Store *s);
 
 /* Memory events (plan 31; events.h, specs/EVENTS.md). The types are events.h's; the store only

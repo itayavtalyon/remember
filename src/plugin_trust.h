@@ -97,9 +97,8 @@ char *plugin_trust_file_path(const char *data_dir);
 /*
  * Is the code of subject what the person allowed? PLUGIN_TRUST_OK, PLUGIN_TRUST_UNTRUSTED,
  * PLUGIN_TRUST_UNHASHABLE, PLUGIN_TRUST_UNREADABLE or PLUGIN_TRUST_OOM. Only OK is trusted. The
- * built-in plugin (PLUGIN_HYBRID_NAME) is trusted and has no record. The stored folder_sha256,
- * manifest_sha256, files (path and sha256) and interpreter are compared with the code now;
- * size, mtime, needs, dev and trusted_at are not.
+ * stored folder_sha256, manifest_sha256, files (path and sha256) and interpreter are compared with
+ * the code now; size, mtime, needs, dev and trusted_at are not.
  */
 PluginTrustStatus plugin_trust_check(const char *data_dir, const PluginTrustSubject *subject);
 
@@ -130,21 +129,40 @@ typedef struct PluginTrustInstalled {
 PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
                                               PluginTrustKind kind, const char *search_path,
                                               PluginTrustInstalled *out);
+
+/* The same load, of an explicit folder (plan 34 --dev: the folder is not under plugins/).
+   folder is copied. The manifest's name must be name. */
+PluginTrustStatus plugin_trust_load_folder(const char *folder, const char *name,
+                                           PluginTrustKind kind, const char *search_path,
+                                           PluginTrustInstalled *out);
 void plugin_trust_installed_free(PluginTrustInstalled *installed);
 
 /* plugin_trust_check of the installed plugin called name, of the kind its record says (a hook's
-   record is kind hook). No record is PLUGIN_TRUST_UNTRUSTED. The built-in is trusted. */
+   record is kind hook). No record is PLUGIN_TRUST_UNTRUSTED. */
 PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
                                                const char *search_path);
+
+/* The same check. plugins_dir NULL or empty is <data dir>/plugins. A set path is the install
+   folder from RememberEnv.plugins_dir (plan 34). */
+PluginTrustStatus plugin_trust_check_installed_in(const char *data_dir, const char *plugins_dir,
+                                                  const char *name, const char *search_path);
 
 /*
  * Hash the code, ask the host (the body of H-9.4, H-9.6: for an update only the needs the old
  * record lacks), and only after a yes store the record, replacing the one of that name. This is
  * the one function that writes trust.json. now is written as JSON trusted_at (RFC 3339 UTC).
- * With no yes, or on any failure, the file is as it was. The built-in plugin has no record: OK,
- * nothing stored.
+ * With no yes, or on any failure, the file is as it was.
  */
 PluginTrustStatus plugin_trust_allow(const char *data_dir, const RememberEnv *env,
                                      const PluginTrustSubject *subject, const char *now);
+
+/* Drop the record of name. No record is OK and writes nothing. This and plugin_trust_allow are
+   the writers of trust.json (plan 34 removes an install). */
+PluginTrustStatus plugin_trust_forget(const char *data_dir, const char *name);
+
+/* Dev plugins, the folders used in place (plan 34). *out is a heap array of heap paths; the
+   caller frees each string and the array. Returns the count, or (size_t)-1 on OOM (*out NULL).
+   An absent or unreadable file is zero folders. */
+size_t plugin_trust_dev_folders(const char *data_dir, char ***out);
 
 #endif /* REMEMBER_PLUGIN_TRUST_H */

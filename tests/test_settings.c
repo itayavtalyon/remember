@@ -6128,7 +6128,7 @@ static const char k_imp_bad_pool[] =
     "\"updated_by\":{\"kind\":\"human\",\"id\":null},\"updated_at\":\"2026-10-16T07:58:00.000Z\","
     "\"device_id\":\"\",\"version_vector\":{},\"deleted_at\":null}";
 static const char k_imp_unknown[] =
-    "{\"key\":\"plugin.hybrid.weight\",\"scope\":\"user\",\"value\":1,\"updated_by\":"
+    "{\"key\":\"remember.search.weight\",\"scope\":\"user\",\"value\":1,\"updated_by\":"
     "{\"kind\":\"human\",\"id\":null},\"updated_at\":\"2026-10-16T07:58:00.000Z\","
     "\"device_id\":\"01a0d90a-e71c-7a0a-bb2c-3b377482fa51\",\"version_vector\":{},"
     "\"deleted_at\":null}";
@@ -6346,13 +6346,14 @@ TEST(import_skips_a_bad_value_and_an_unknown_key)
     cmd_result_free(&got);
     got = import_at(brain, userdb, imp_two, 3U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STREQ(got.err,
-                 "remember: warning: skipped \"remember.search.candidate_pool\": \"abc\" isn't a "
-                 "valid value. Set a valid value with 'remember settings set "
-                 "remember.search.candidate_pool <value>'.\n"
-                 "remember: warning: skipped \"plugin.hybrid.weight\": remember has no setting by "
-                 "that name. Take that row out of the file or fix its name, then import it "
-                 "again.\n");
+    ASSERT_STREQ(
+        got.err,
+        "remember: warning: skipped \"remember.search.candidate_pool\": \"abc\" isn't a "
+        "valid value. Set a valid value with 'remember settings set "
+        "remember.search.candidate_pool <value>'.\n"
+        "remember: warning: skipped \"remember.search.weight\": remember has no setting by "
+        "that name. Take that row out of the file or fix its name, then import it "
+        "again.\n");
     ASSERT_STR_CONTAINS(got.out, "1 settings written, 0 unchanged, 2 skipped.");
     cmd_result_free(&got);
     assert_query(userdb, "SELECT key || '=' || value FROM settings",
@@ -6367,7 +6368,7 @@ TEST(import_skips_a_bad_value_and_an_unknown_key)
         "\"action\":\"none\",\"reason\":\"invalid_value\"},"
         "{\"key\":\"remember.search.max_results\",\"scope\":\"user\",\"result\":\"unchanged\","
         "\"action\":\"none\"},"
-        "{\"key\":\"plugin.hybrid.weight\",\"scope\":\"user\",\"result\":\"skipped\","
+        "{\"key\":\"remember.search.weight\",\"scope\":\"user\",\"result\":\"skipped\","
         "\"action\":\"none\",\"reason\":\"unknown_key\"}]}");
     ASSERT_STR_CONTAINS(got.out,
                         "{\"code\":\"setting_invalid\",\"message\":\"skipped "
@@ -6378,9 +6379,9 @@ TEST(import_skips_a_bad_value_and_an_unknown_key)
                         "\"value\":\"abc\",\"reason\":\"invalid_value\"}}");
     ASSERT_STR_CONTAINS(got.out,
                         "{\"code\":\"setting_import_skipped\",\"message\":\"skipped "
-                        "\\\"plugin.hybrid.weight\\\": remember has no setting by that "
+                        "\\\"remember.search.weight\\\": remember has no setting by that "
                         "name.\",\"fix\":\"Take that row out of the file or fix its "
-                        "name, then import it again.\",\"detail\":{\"key\":\"plugin.hybrid."
+                        "name, then import it again.\",\"detail\":{\"key\":\"remember.search."
                         "weight\","
                         "\"scope\":\"user\",\"reason\":\"unknown_key\"}}");
     cmd_result_free(&got);
@@ -8949,8 +8950,7 @@ TEST(list_prints_c13_lines_and_filters)
     got = get_at(brain, userdb, all, 2U);
     ASSERT_EQ_INT(got.exit_code, 0);
     ASSERT_STREQ(got.err, "");
-    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = false   (default)\n"
-                          "remember.buckets.prefixes = project: status:   (default)\n"
+    ASSERT_STREQ(got.out, "remember.buckets.prefixes = project: status:   (default)\n"
                           "remember.plugins.chain_budget = 2s   (user)\n"
                           "remember.plugins.idle_timeout = 10m   (default)\n"
                           "remember.search.candidate_pool = 400   (brain)\n"
@@ -8970,8 +8970,7 @@ TEST(list_prints_c13_lines_and_filters)
                           "remember.search.candidate_pool = 400   (brain)\n");
     cmd_result_free(&got);
     got = get_at(brain, userdb, user, 4U);
-    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = (unset)   (user)\n"
-                          "remember.plugins.chain_budget = 2s   (user)\n"
+    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = 2s   (user)\n"
                           "remember.plugins.idle_timeout = (unset)   (user)\n"
                           "remember.search.candidate_pool = (unset)   (user)\n"
                           "remember.search.max_results = (unset)   (user)\n"
@@ -9063,16 +9062,16 @@ TEST(list_pages_with_a_cursor_that_keeps_its_filters)
     store_close(store);
     got = get_at(brain, userdb, first, 4U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = false   (default)\n"
-                          "remember.buckets.prefixes = project: status:   (default)\n");
+    ASSERT_STREQ(got.out, "remember.buckets.prefixes = project: status:   (default)\n"
+                          "remember.plugins.chain_budget = 1.5s   (default)\n");
     ASSERT_TRUE(strncmp(got.err, "remember: more settings. Run 'remember settings list --cursor ",
                         62) == 0);
     ASSERT_STR_CONTAINS(got.err, "' to see them.\n");
     take_cursor(got.err, "--cursor ", cursor, sizeof(cursor));
     cmd_result_free(&got);
     got = get_at(brain, userdb, next, 6U);
-    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = 1.5s   (default)\n"
-                          "remember.plugins.idle_timeout = 10m   (default)\n");
+    ASSERT_STREQ(got.out, "remember.plugins.idle_timeout = 10m   (default)\n"
+                          "remember.search.candidate_pool = 200   (default)\n");
     ASSERT_STR_CONTAINS(got.err, "remember: more settings.");
     cmd_result_free(&got);
     got = get_at(brain, userdb, other, 6U);
@@ -9094,11 +9093,11 @@ TEST(list_pages_with_a_cursor_that_keeps_its_filters)
         cmd_result_free(&got);
     }
     got = get_at(brain, userdb, user_first, 6U);
-    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = (unset)   (user)\n");
+    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = (unset)   (user)\n");
     take_cursor(got.err, "--cursor ", scoped, sizeof(scoped));
     cmd_result_free(&got);
     got = get_at(brain, userdb, user_next, 6U);
-    ASSERT_STREQ(got.out, "remember.plugins.chain_budget = (unset)   (user)\n");
+    ASSERT_STREQ(got.out, "remember.plugins.idle_timeout = (unset)   (user)\n");
     cmd_result_free(&got);
     got = get_at(brain, userdb, zero, 4U);
     ASSERT_EQ_INT(got.exit_code, 1);
@@ -9440,11 +9439,6 @@ TEST(explain_prints_the_block_and_the_entry)
     cmd_result_free(&got);
     got = get_at(brain, userdb, all, 3U);
     ASSERT_TRUE(snprintf(want, sizeof(want), "%s",
-                         "plugin.hybrid.enabled  (boolean, default false)\n"
-                         "  Turns the \"hybrid\" plugin on or off.\n"
-                         "  Can be set for: user, brain\n"
-                         "  Now: false, from default\n"
-                         "\n"
                          "remember.buckets.prefixes  (string_list, default project: status:)\n"
                          "  The tag prefixes that group memories into buckets.\n"
                          "  Can be set for: brain\n"
@@ -10218,8 +10212,7 @@ TEST(list_and_explain_go_on_past_a_refused_stored_value)
                                 "\"default\":3}");
     got = get_at(pair.brain, pair.userdb, list, 3U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STREQ(got.out, "plugin.hybrid.enabled = false   (default)\n"
-                          "plugin.q.enabled = false   (default)\n"
+    ASSERT_STREQ(got.out, "plugin.q.enabled = false   (default)\n"
                           "plugin.q.label = 3   (default)\n");
     ASSERT_STR_CONTAINS(got.err, "ignored the stored \"plugin.q.label\": \"hello\" isn't a valid "
                                  "value, so the next layer's value is used.");
@@ -10310,7 +10303,6 @@ TEST(list_shows_plugin_keys_in_byte_order_before_the_remember_keys)
     got = run_plugin_cmd(list, 3U);
     ASSERT_EQ_INT(got.exit_code, 0);
     ASSERT_STREQ(got.out, "plugin.alpha.enabled = false   (default)\n"
-                          "plugin.hybrid.enabled = false   (default)\n"
                           "plugin.zed.enabled = false   (default)\n");
     cmd_result_free(&got);
 }
@@ -10328,7 +10320,7 @@ TEST(list_pages_through_more_plugin_keys_than_the_old_fixed_cap)
     }
     got = run_plugin_cmd(list, 5U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STR_CONTAINS(got.out, "\"count\":87,");
+    ASSERT_STR_CONTAINS(got.out, "\"count\":86,");
     ASSERT_STR_CONTAINS(got.out, "\"key\":\"plugin.p79.enabled\"");
     cmd_result_free(&got);
 }
@@ -10341,7 +10333,7 @@ TEST(explain_all_lists_the_plugin_keys_too)
     given_installed_plugin("p", k_p30_all_types);
     got = run_plugin_cmd(explain, 4U);
     ASSERT_EQ_INT(got.exit_code, 0);
-    ASSERT_STR_CONTAINS(got.out, "\"count\":12,");
+    ASSERT_STR_CONTAINS(got.out, "\"count\":11,");
     ASSERT_STR_CONTAINS(got.out, "\"key\":\"plugin.p.cap\"");
     cmd_result_free(&got);
 }

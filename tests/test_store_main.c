@@ -1,3 +1,4 @@
+#include "harness.h"
 #include "register.h"
 #include "test.h"
 
@@ -12,6 +13,7 @@
  */
 int main(void)
 {
+    harness_pin_environment();
     register_store_tests();
     register_normalize_tests();
     register_schema_v5_tests();

@@ -11,7 +11,7 @@ One function decides the next recipient state. It does not spawn a process and i
 ## Source
 
 - `decision:2026-11-12-hook-delivery-retry` (X3 A): failed deliveries retry with backoff starting at 1 second, doubling, capped at 1 hour, then the recipient is `failed`. This supersedes the "no automatic retry loop" text of `decision:2026-11-11-hook-delivery` and `decision:s-15`.
-- `decision:2026-11-12-e1-preflight-hook-failures-fail-at-once` (E1 A): a pre-flight failure (the command is missing, not executable, or untrusted) sets `failed` at once. It is not retried and it takes no backoff step. The backoff of X3 A applies only to a run that started and failed. This amends the pre-flight text of plans 27a and 35 and design log 010 H-6.2.
+- `decision:2026-11-12-e1-preflight-hook-failures-fail-at-once` (E1 A): a pre-flight failure (the command is missing, not executable, or untrusted) sets `failed` at once. It is not retried and it takes no backoff step. The backoff of X3 A applies only to a run that started and failed. This amends the pre-flight text of plans 27a and 35 and design log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-6.2.
 - `decision:2026-11-11-hooks-at-least-once-contract` (Q7 A): acknowledge only after the handler succeeds; handlers must be idempotent.
 - `decision:2026-11-08-sync-record-order-hooks-delivery` (ordered, durable, at least once)
 - `decision:s-15` (superseded; the 7-day `plugin rerun` window and the rule that a hook result does not change the user command's exit are restated in `decision:2026-11-12-hook-delivery-retry`)

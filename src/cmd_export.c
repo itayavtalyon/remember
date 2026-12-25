@@ -395,7 +395,11 @@ static int refuse_existing(const OutFile *f, size_t n, const ExportArgs *a, cons
 
     for (i = 0; i < n; i++) {
         if (is_brain_file(f[i].path, brain)) {
-            err_fmt(DIAG_USAGE, "--out is the brain file: %s", f[i].path);
+            err_fmt(
+                DIAG_USAGE,
+                "\"%s\" is the brain, one of its -wal, -shm or -journal files, or a link to one. "
+                "Export to another path.",
+                f[i].path);
             return -1;
         }
     }
@@ -411,7 +415,9 @@ static int refuse_existing(const OutFile *f, size_t n, const ExportArgs *a, cons
             return -1;
         }
         if (a->fmt == EXPORT_MD && fileio_exists(f[i].path) && !is_export_folder(f[i].path)) {
-            err_fmt(DIAG_USAGE, "--force replaces only a remember export folder: %s", f[i].path);
+            err_fmt(DIAG_USAGE,
+                    "--force replaces only a remember export folder, and \"%s\" isn't one",
+                    f[i].path);
             return -1;
         }
     }

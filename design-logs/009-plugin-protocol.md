@@ -6,8 +6,8 @@
 **Author:** Itay (+ agent facilitation)
 **Created:** 2026-10-18
 
-Cross-refs: [007](007-settings.md) (budgets, plugin settings), [008](008-json-envelope.md) (envelope, ids),
-[010](010-plugins-and-hooks.md) (plugin and hook runtime, commands, trust).
+Cross-refs: 007 (removed from the repo, Remember `archive:design-log-007-settings`) (budgets, plugin settings), [008](008-json-envelope.md) (envelope, ids),
+010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`) (plugin and hook runtime, commands, trust).
 **Spec:** [`specs/PLUGIN-PROTOCOL.md`](../specs/PLUGIN-PROTOCOL.md) (moved from `docs/` on 2026-10-31) (proposed path; today the box draft
 `fk-review/drafts/remember/PLUGIN-PROTOCOL.md`; revision 6 since 2026-10-22, M-06) with its changelog `docs/PLUGIN-PROTOCOL-CHANGES.md`
 and its validator.
@@ -19,7 +19,7 @@ and its validator.
 
 ## Background
 
-- Remember gets plugins (log 010): search filters, actions on events, and backfill for derived indexes (hybrid search, URL expansion).
+- Remember gets plugins (log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`)): search filters, actions on events, and backfill for derived indexes (hybrid search, URL expansion).
 - Hooks and plugins share one runtime and one message format `[decision:hooks-plugins-one-mechanism]` (#452), `principle:protocol-one-shape` (#465).
 - Third parties write plugins. They need a fixed wire contract, schemas and examples, not C headers.
 - On phones, built-in plugins run in process through an adapter with the same JSON messages `[decision:plugins-open-core-adapters]` (#459). One conformance suite tests both forms.
