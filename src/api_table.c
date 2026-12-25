@@ -341,6 +341,48 @@ bool api_row_is_built(const ApiRow *row)
     return row->command != CLI_CMD_NONE;
 }
 
+/* Handle-API file and directory path members: a relative path is refused
+   (decision:2026-12-25-plan29-relative-path-members). */
+static bool is_handle_path_member(const char *request, const char *name)
+{
+    if (request == NULL || name == NULL) {
+        return false;
+    }
+    if (strcmp(request, "memory.export") == 0) {
+        return strcmp(name, "out") == 0;
+    }
+    if (strcmp(request, "memory.import") == 0) {
+        return strcmp(name, "from_json") == 0 || strcmp(name, "from_md") == 0 ||
+               strcmp(name, "from_csv") == 0 || strcmp(name, "from_db") == 0;
+    }
+    if (strcmp(request, "setting.import") == 0) {
+        return strcmp(name, "file") == 0;
+    }
+    if (strcmp(request, "plugin.add") == 0) {
+        return strcmp(name, "dir") == 0;
+    }
+    return false;
+}
+
+const char *api_relative_path_member(const ApiRow *row, const JsonValue *data)
+{
+    size_t i = 0;
+
+    if (row == NULL || row->request == NULL || data == NULL || data->type != JSON_OBJECT) {
+        return NULL;
+    }
+    for (i = 0; i < data->u.object.n; i++) {
+        const char *name = data->u.object.members[i].key;
+        const JsonValue *v = data->u.object.members[i].value;
+        const char *path = v != NULL && v->type == JSON_STRING ? v->u.string.bytes : NULL;
+
+        if (is_handle_path_member(row->request, name) && path != NULL && path[0] != '/') {
+            return name;
+        }
+    }
+    return NULL;
+}
+
 /* ---- request data to CLI arguments ------------------------------------------------------- */
 
 /* The wording of the failures below is draft, not approved copy:

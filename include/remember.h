@@ -25,7 +25,7 @@ typedef bool (*remember_confirm_fn)(void *ctx, const char *kind, const char *nam
 typedef void (*remember_dispatch_fn)(void *ctx, const char *brain_path);
 /* Fill buf with the secret that helper_id names; 0 on success. */
 typedef int (*remember_token_fn)(void *ctx, const char *helper_id, char *buf, size_t buflen);
-/* A call reports its phase. A non-zero return cancels the call. */
+/* Called just before a write transaction commits. A non-zero return cancels that write. */
 typedef int (*remember_progress_fn)(void *ctx, const char *phase, uint64_t done, uint64_t total);
 
 /* RememberEnv::flags */

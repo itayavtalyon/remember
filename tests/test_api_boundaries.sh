@@ -72,4 +72,8 @@ expect_pass "a static in a test block" src/util.c '#ifdef REMEMBER_TEST_HOOKS
 static int g_t;
 #endif'
 expect_pass "a static function" src/util.c 'static int h(int v) { return v; }'
+expect_pass "the process-wide SQLite pthread_once" src/store_sqlite.c \
+  'static pthread_once_t g_sqlite_library_once = PTHREAD_ONCE_INIT;'
+expect_pass "the process-wide SQLite init rc" src/store_sqlite.c \
+  'static int g_sqlite_library_init_rc = 0;'
 echo "ok: the boundary check passes here and fails on every injected violation"

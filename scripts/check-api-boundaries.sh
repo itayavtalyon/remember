@@ -5,6 +5,8 @@
 #   3. include/remember.h does not declare remember_run or remember_main.
 #   4. Every mutable static in src/ (file or function scope) is _Thread_local: two handles run on two
 #      threads. Test-only state is exempt: src/test_*.c and #if/#ifdef blocks on REMEMBER_TEST_*.
+#      The process-wide SQLite init (g_sqlite_library_once, g_sqlite_library_init_rc) is exempt:
+#      pthread_once must run once for the process, not once per thread.
 # usage: check-api-boundaries.sh [ROOT]   (default: the repository this script is in)
 set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -47,6 +49,7 @@ mutables="$(awk '
   {
     for (i = 1; i <= depth; i++) if (test_block[i]) next
     if ($0 !~ /^[ \t]*static[ \t]/ || $0 ~ /_Thread_local/) next
+    if ($0 ~ /g_sqlite_library_once/ || $0 ~ /g_sqlite_library_init_rc/) next
     decl = $0
     sub(/[=;\[].*/, "", decl)
     if (decl ~ /\(/) next

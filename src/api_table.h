@@ -80,4 +80,9 @@ const ApiRow *api_row_for_request(const char *request);
 /* True when the verb of row is on main: a request of its type runs. */
 bool api_row_is_built(const ApiRow *row);
 
+/* The name of a file or directory path member of row whose string value does not start with
+   '/', or NULL when every such member is absent or absolute
+   (decision:2026-12-25-plan29-relative-path-members). */
+const char *api_relative_path_member(const ApiRow *row, const JsonValue *data);
+
 #endif /* REMEMBER_API_TABLE_H */

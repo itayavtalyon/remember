@@ -169,9 +169,9 @@ TEST(util_resolve_rejects_dash)
 {
     char buf[32];
     char err[128];
-    ASSERT_EQ_INT(util_resolve_db_path("-", buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path("-", buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "database path cannot be \"-\".");
-    ASSERT_EQ_INT(util_resolve_db_path("-x", buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_db_path("-x", buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "-x");
 }
 
@@ -183,11 +183,11 @@ TEST(util_resolve_rejects_dash_from_env_and_default_db)
     char err[128];
 
     given_home(&h, "-\n");
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "database path cannot be \"-\".");
     ASSERT_EQ_INT(setenv("REMEMBER_DB", "-", 1), 0);
     err[0] = '\0';
-    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_EQ_INT(process_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
     ASSERT_STREQ(err, "database path cannot be \"-\".");
     given_home_release(&h);
 }

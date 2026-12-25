@@ -2105,7 +2105,8 @@ TEST(a_held_lock_makes_the_write_busy_and_leaves_the_file_alone)
 }
 
 /* POSIX record locks belong to the process, so a second open in the same process must still be
-   excluded (a per-description flock): the same lock taken twice is busy until the first closes. */
+   excluded (Linux: an open-file-description lock, F_OFD_SETLK; macOS: a per-description flock):
+   the same lock taken twice is busy until the first closes. */
 TEST(a_lock_held_in_this_process_excludes_a_second_open_here)
 {
     char *data = given_data_dir();
@@ -2126,8 +2127,8 @@ TEST(a_lock_held_in_this_process_excludes_a_second_open_here)
 }
 
 /* An older remember takes only the record lock: a child holds just that, and the lock stays
-   busy until it lets go (on Linux the flock is taken and given back; on macOS the flock itself
-   conflicts). */
+   busy until it lets go (on Linux the open-file-description lock is taken and given back; on
+   macOS the flock itself conflicts). */
 TEST(a_record_lock_alone_held_by_another_process_makes_the_lock_busy)
 {
     char *data = given_data_dir();

@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,37 @@
 #include <sys/types.h> // IWYU pragma: keep (ssize_t; IWYU 0.23 wants it, 0.21 calls it unused)
 #include <time.h>
 #include <unistd.h>
+
+/* Process-wide SQLite library init (decision:open-2026-12-19-pr94-sqlite-init-race). Not
+   _Thread_local: every thread must share one sqlite3_initialize. */
+static pthread_once_t g_sqlite_library_once = PTHREAD_ONCE_INIT;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static int g_sqlite_library_init_rc = SQLITE_OK;
+#ifdef REMEMBER_TEST_HOOKS
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static int g_fail_sqlite_library_init = 0;
+#endif
+
+static void sqlite_library_init_once(void)
+{
+    g_sqlite_library_init_rc = sqlite3_initialize();
+}
+
+int store_sqlite_library_init(void)
+{
+#ifdef REMEMBER_TEST_HOOKS
+    if (g_fail_sqlite_library_init > 0) {
+        return -1;
+    }
+#endif
+    if (pthread_once(&g_sqlite_library_once, sqlite_library_init_once) != 0) {
+        return -1;
+    }
+    if (g_sqlite_library_init_rc != SQLITE_OK) {
+        return -1;
+    }
+    return 0;
+}
 
 /* change_seq state of the open write transaction (stamp_change_seq). It sits on
    the connection under k_change_seq_tx (sqlite3_set_clientdata) so helpers that
@@ -150,6 +182,11 @@ static int g_fail_sidecar_rename = 0;
 void store_test_fail_sidecar_rename(int n)
 {
     g_fail_sidecar_rename = n;
+}
+
+void store_test_fail_sqlite_library_init(int n)
+{
+    g_fail_sqlite_library_init = n;
 }
 
 /* Capture libc allocators before macros redirect malloc/calloc/realloc. */

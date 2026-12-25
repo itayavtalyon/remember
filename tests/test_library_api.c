@@ -147,6 +147,25 @@ static void assert_open_fails(const RememberEnv *env, const char *brain, const c
     remember_free(error_json);
 }
 
+TEST(open_fails_when_sqlite_cannot_start)
+{
+    Fixture f;
+    RememberHandle *h = (RememberHandle *)&h;
+    char *error_json = NULL;
+
+    given_fixture(&f);
+    store_test_fail_sqlite_library_init(1);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 1);
+    ASSERT_TRUE(h == NULL);
+    ASSERT_TRUE(error_json != NULL);
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "", "\"code\":\"internal\"");
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "",
+                        "\"message\":\"SQLite could not start.\"");
+    remember_free(error_json);
+    store_test_fail_sqlite_library_init(0);
+    fixture_free(&f);
+}
+
 TEST(open_null_env_fails_invalid_argument)
 {
     Fixture f;
@@ -1416,6 +1435,50 @@ TEST(memory_export_writes_file_and_replies_format_path_count)
     ASSERT_STR_CONTAINS(reply, "\"error\":");
     free(reply);
     free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+TEST(relative_file_path_request_members_fail_invalid_argument)
+{
+    static const struct {
+        const char *type;
+        const char *data;
+        const char *message;
+    } k_cases[] = {
+        {"memory.export", "{\"format\":\"json\",\"out\":\"out.json\"}",
+         "\\\"out\\\" must be an absolute path."},
+        {"memory.import", "{\"from_json\":\"in.json\"}",
+         "\\\"from_json\\\" must be an absolute path."},
+        {"memory.import", "{\"from_md\":\"in.md\"}", "\\\"from_md\\\" must be an absolute path."},
+        {"memory.import", "{\"from_csv\":\"in.csv\"}",
+         "\\\"from_csv\\\" must be an absolute path."},
+        {"memory.import", "{\"from_db\":\"other.db\"}",
+         "\\\"from_db\\\" must be an absolute path."},
+        {"setting.import", "{\"file\":\"settings.json\"}",
+         "\\\"file\\\" must be an absolute path."},
+        {"plugin.add", "{\"dir\":\"demo-plugin\"}", "\\\"dir\\\" must be an absolute path."},
+        {"memory.export", "{\"format\":\"json\",\"out\":\"./out.json\"}",
+         "\\\"out\\\" must be an absolute path."},
+        {"memory.export", "{\"format\":\"json\",\"out\":\"\"}",
+         "\\\"out\\\" must be an absolute path."},
+    };
+    static const char k_fix[] = "Send the full path, starting with /.";
+    Fixture f;
+    RememberHandle *h = NULL;
+    size_t i = 0;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    for (i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+        char request[256];
+
+        (void)snprintf(
+            request, sizeof(request),
+            "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":%s}",
+            k_cases[i].type, k_cases[i].data);
+        assert_invalid(h, request, k_cases[i].type, k_cases[i].message, k_fix);
+    }
     remember_close(h);
     fixture_free(&f);
 }
@@ -3040,6 +3103,7 @@ TEST(a_request_with_many_members_is_checked_in_n_log_n)
 
 void register_library_api_tests(void)
 {
+    RUN_TEST(open_fails_when_sqlite_cannot_start);
     RUN_TEST(open_null_env_fails_invalid_argument);
     RUN_TEST(open_small_struct_size_fails);
     RUN_TEST(open_relative_data_dir_fails);
@@ -3071,6 +3135,7 @@ void register_library_api_tests(void)
     RUN_TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists);
     RUN_TEST(archive_unarchive_sync_rows_answer_unknown_request_type);
     RUN_TEST(memory_export_writes_file_and_replies_format_path_count);
+    RUN_TEST(relative_file_path_request_members_fail_invalid_argument);
     RUN_TEST(call_malformed_json_is_invalid_argument);
     RUN_TEST(open_no_create_flag_missing_brain_fails_like_cli_and_default_creates);
     RUN_TEST(busy_timeout_ms_zero_means_2000);

@@ -41,7 +41,7 @@ Header. `include/remember.h` (new, installed by `install(FILES include/remember.
 
 - `typedef struct RememberHandle RememberHandle;` (opaque).
 - The three callback typedefs, moved unchanged from `src/remember_env.h`: `remember_confirm_fn`, `remember_dispatch_fn`, `remember_token_fn`.
-- `typedef int (*remember_progress_fn)(void *ctx, const char *phase, uint64_t done, uint64_t total);` A non-zero return cancels the call.
+- `typedef int (*remember_progress_fn)(void *ctx, const char *phase, uint64_t done, uint64_t total);` Called just before a write transaction commits. A non-zero return cancels that write.
 - `typedef struct RememberEnv { uint32_t struct_size; const char *data_dir; const char *user_db_path; const char *runtime_dir; const char *plugins_dir; uint32_t capabilities; uint32_t flags; uint32_t busy_timeout_ms; remember_confirm_fn confirm; remember_dispatch_fn dispatch; remember_token_fn token; remember_progress_fn progress; void *callback_ctx; } RememberEnv;`
 - Flag bits for `flags`: `REMEMBER_FLAG_NO_CREATE 0x1u`.
 - Capability bits: `REMEMBER_CAP_PROCESSES 0x1u`, `REMEMBER_CAP_SOCKETS 0x2u`, `REMEMBER_CAP_HOOKS 0x4u`, `REMEMBER_CAP_DAEMON 0x8u`.
@@ -219,7 +219,7 @@ Mutants (one clause each, build checked, `--only library_api`):
 - `name_twice` from index 2, never set, and `n < 3`: each killed by `call_member_types_are_checked_and_null_is_absent`.
 - Rule 4 of the boundary check (`tests/test_api_boundaries.sh`): no `_Thread_local` skip, no const-tail skip, no function skip and no test-block skip each fail on this tree; `#else` kept as a test block and "file scope only" each let a fixture case through. "`const` anywhere in the text" survived the first fixture; two cases with a name that starts with `const` (`constant_n`, `*constp`) now kill it and its pointer twin.
 
-Grills (sent to Itay through the orchestrator, `plan-29-review-grills.md`): G1 relative file paths in request members resolve against the host's cwd (`decision:open-2026-11-23-plan29-relative-path-members`, copy `decision:open-2026-11-23-plan29-relative-path-member-copy` for Story Weaver); G2 carried from the coder, expired memories are purgeable though the answer says only the Trash.
+Grills (sent to Itay through the orchestrator, `plan-29-review-grills.md`): G1 relative file paths in request members are refused (`decision:2026-12-25-plan29-relative-path-members`; copy `decision:2026-12-24-plan29-relative-path-member-copy`: `"<member>" must be an absolute path.` / `Send the full path, starting with /.`). Members: `memory.export` `out`, `memory.import` `from_json`/`from_md`/`from_csv`/`from_db`, `setting.import` `file`, `plugin.add` `dir`. G2 carried from the coder, expired memories are purgeable though the answer says only the Trash.
 
 (S) Simplicity:
 1. Done: `run_row`'s own save and restore of the processes flag went (about 5 lines); `api_call_rc` restores it with the rest.

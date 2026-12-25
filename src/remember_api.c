@@ -11,6 +11,7 @@
 #include "remember.h"
 #include "remember_app.h"
 #include "remember_env.h"
+#include "store.h"
 #include "util.h"
 
 #include <stdatomic.h>
@@ -216,7 +217,15 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
 
     *out = NULL;
     engine_save(&saved);
-    rc = open_handle(env, brain_path, out, &failure);
+    /* Initialize SQLite once, before any handle can open it on another thread
+       (decision:open-2026-12-19-pr94-sqlite-init-race, option A). */
+    if (store_sqlite_library_init() != 0) {
+        failure = app_failure_reply("brain.open", DIAG_INTERNAL, "SQLite could not start.",
+                                    diag_code_fix(DIAG_INTERNAL));
+        rc = 1;
+    } else {
+        rc = open_handle(env, brain_path, out, &failure);
+    }
     engine_restore(&saved);
     if (error_json != NULL) {
         *error_json = failure;
@@ -588,10 +597,22 @@ static char *dispatch_request(RememberHandle *h, Replier r)
                       "this handle is already running another call.",
                       diag_code_fix(DIAG_HANDLE_BUSY));
     }
-    if (api_row_is_built(row)) {
-        reply = call_row(h, r, row);
-    } else {
-        reply = call_stub(h, r, row);
+    {
+        const char *rel = api_relative_path_member(row, r.req->data);
+
+        if (rel != NULL) {
+            /* decision:2026-12-24-plan29-relative-path-member-copy */
+            char *message = str_fmt("\"%s\" must be an absolute path.", rel);
+
+            reply = message != NULL ? reject(r, row->request, DIAG_INVALID_ARGUMENT, message,
+                                             "Send the full path, starting with /.")
+                                    : NULL;
+            free(message);
+        } else if (api_row_is_built(row)) {
+            reply = call_row(h, r, row);
+        } else {
+            reply = call_stub(h, r, row);
+        }
     }
     atomic_store(&h->busy, 0);
     return reply;
