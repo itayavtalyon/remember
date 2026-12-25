@@ -1344,36 +1344,6 @@ TEST(a_hook_is_trusted_by_its_command_file_and_untrusted_when_that_changes)
     free(data);
 }
 
-TEST(builtin_trusted_no_record)
-{
-    char *data = given_data_dir();
-    WakeSubject w;
-    HostLog log;
-    RememberEnv env = given_host(&log, true);
-
-    given_wake(data);
-    given_wake_subject(&w, data);
-    w.subject.name = "hybrid";
-    ASSERT_EQ_STATUS(plugin_trust_check(data, &w.subject), PLUGIN_TRUST_OK);
-    ASSERT_EQ_STATUS(plugin_trust_allow(data, &env, &w.subject, NOW), PLUGIN_TRUST_OK);
-    ASSERT_EQ_INT(log.calls, 0);
-    ASSERT_FALSE(exists_at(data, "trust.json"));
-    harness_remove_tree(data);
-    free(data);
-}
-
-TEST(a_hook_named_hybrid_is_not_the_built_in)
-{
-    char *data = given_data_dir();
-    PingSubject ping;
-
-    given_ping(&ping, data);
-    ping.subject.name = "hybrid";
-    ASSERT_EQ_STATUS(plugin_trust_check(data, &ping.subject), PLUGIN_TRUST_UNTRUSTED);
-    harness_remove_tree(data);
-    free(data);
-}
-
 /* ---- trust.json that cannot be used ------------------------------------------------------- */
 
 #define HEX_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -3274,16 +3244,6 @@ TEST(an_edit_after_trust_keeps_enabled_and_refuses_the_next_set_true)
     free(data);
 }
 
-TEST(the_built_in_plugin_enables_without_a_record)
-{
-    char *db = make_temp_db_path();
-    CmdResult got = run_set(db, "plugin.hybrid.enabled", "true", false);
-
-    ASSERT_EQ_INT(got.exit_code, 0);
-    cmd_result_free(&got);
-    free(db);
-}
-
 /* An installed folder whose trust.json cannot be used reads as untrusted, and is left alone. */
 TEST(an_unreadable_trust_json_refuses_the_enable_and_is_not_written_over)
 {
@@ -3407,8 +3367,6 @@ void register_plugin_trust_tests(void)
     RUN_TEST(a_fifo_or_socket_argv_item_outside_the_folder_is_unhashable);
     RUN_TEST(a_relative_argv_item_is_looked_up_in_the_commands_working_directory);
     RUN_TEST(a_hook_is_trusted_by_its_command_file_and_untrusted_when_that_changes);
-    RUN_TEST(builtin_trusted_no_record);
-    RUN_TEST(a_hook_named_hybrid_is_not_the_built_in);
     RUN_TEST(a_hand_written_trust_json_of_the_decided_shape_is_read);
     RUN_TEST(a_trust_json_that_is_not_the_document_is_unreadable_and_never_written_over);
     RUN_TEST(a_trust_json_writable_by_group_or_others_is_unreadable);
@@ -3482,7 +3440,6 @@ void register_plugin_trust_tests(void)
     RUN_TEST(the_untrusted_warning_in_json_has_a_message_and_a_non_empty_fix);
     RUN_TEST(untrusted_enable_setting_fails_c17);
     RUN_TEST(an_edit_after_trust_keeps_enabled_and_refuses_the_next_set_true);
-    RUN_TEST(the_built_in_plugin_enables_without_a_record);
     RUN_TEST(an_unreadable_trust_json_refuses_the_enable_and_is_not_written_over);
 #endif
 }

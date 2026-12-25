@@ -989,14 +989,24 @@ TEST(the_c35_line_escapes_a_hostile_unknown_root_field)
 }
 #endif
 
-TEST(working_directory_is_an_unknown_action_field)
+TEST(working_directory_is_kept_on_the_action)
+{
+    PluginManifest *man =
+        given_parse(HEAD "\"actions\":[" ACTION_BODY ",\"working_directory\":\"/tmp/work\"}]}",
+                    PLUGIN_PARSE_OK);
+
+    ASSERT_EQ_INT(man->nwarnings, 0);
+    ASSERT_EQ_INT(man->nerrors, 0);
+    ASSERT_STREQ(man->entries[0].working_directory, "/tmp/work");
+    plugin_manifest_free(man);
+}
+
+TEST(working_directory_that_is_not_a_path_is_invalid)
 {
     PluginManifest *man = given_parse(
-        HEAD "\"actions\":[" ACTION_BODY ",\"working_directory\":\"../../..\"}]}", PLUGIN_PARSE_OK);
+        HEAD "\"actions\":[" ACTION_BODY ",\"working_directory\":1}]}", PLUGIN_PARSE_INVALID);
 
-    ASSERT_EQ_INT(man->nwarnings, 1);
-    ASSERT_STREQ(warning_at(man, 0)->path, "/actions/0");
-    ASSERT_STREQ(warning_at(man, 0)->field, "working_directory");
+    ASSERT_TRUE(man->nerrors > 0U);
     plugin_manifest_free(man);
 }
 
@@ -3267,7 +3277,8 @@ void register_plugins_tests(void)
     RUN_TEST(an_unknown_root_field_prints_the_c35_file_line_and_the_rest_parses);
     RUN_TEST(the_c35_line_escapes_a_hostile_unknown_root_field);
 #endif
-    RUN_TEST(working_directory_is_an_unknown_action_field);
+    RUN_TEST(working_directory_is_kept_on_the_action);
+    RUN_TEST(working_directory_that_is_not_a_path_is_invalid);
     RUN_TEST(an_unknown_field_in_open_tags_is_a_warning);
     RUN_TEST(an_unknown_field_in_a_setting_range_is_a_warning);
     RUN_TEST(unknown_field_pointer_escapes_slash_and_tilde);
@@ -3421,6 +3432,9 @@ void register_plugins_tests(void)
     RUN_TEST(backfill_with_a_persistent_entry_whose_command_is_broken_names_only_the_command);
     register_plugin_settings_tests();
     register_plugin_trust_tests();
+#ifdef REMEMBER_PLUGINS_DIAG_TEST
+    register_plugin_cli_tests();
+#endif
     register_events_tests();
     register_sweep_tests();
 }

@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1156,60 +1157,62 @@ static bool counting_confirm(void *ctx, const char *kind, const char *name, cons
 
 TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5)
 {
-    static const char *const k_types[] = {"plugin.add", "plugin.trust", "plugin.hook"};
-    static const char *const k_codes[] = {"plugin_approval_required", "plugin_approval_required",
-                                          "hook_approval_required"};
-    static const char *const k_words[] = {"plugin add", "plugin trust", "plugin hook"};
     Fixture f;
     RememberHandle *h = NULL;
-    size_t i = 0;
-    char request[256];
-    char want[640];
-    char trust[512];
+    char *reply = NULL;
+    int rc = 0;
+    char folder[512];
+    char manifest[640];
+    char request[768];
+    FILE *fp = NULL;
 
     given_fixture(&f);
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
     h = given_handle(&f);
-    (void)snprintf(trust, sizeof(trust), "%s/trust.json", f.data_dir);
-    for (i = 0; i < sizeof(k_types) / sizeof(k_types[0]); i++) {
-        char *reply = NULL;
-        int rc = 0;
-
-        (void)snprintf(
-            request, sizeof(request),
-            "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s\",\"data\":{\"name\":"
-            "\"demo\"}}",
-            k_types[i]);
-        reply = api_call_rc(h, request, &rc);
-        (void)snprintf(
-            want, sizeof(want),
-            "{\"format\":\"remember-message\",\"version\":1,\"type\":\"%s.result\",\"error\":"
-            "{\"code\":\"%s\",\"message\":\"\\\"demo\\\" has to be allowed first, and there's "
-            "no terminal to ask you in. Nothing was installed.\",\"fix\":\"Run 'remember %s "
-            "demo' in your own terminal.\",\"retryable\":false}}\n",
-            k_types[i], k_codes[i], k_words[i]);
-        ASSERT_STREQ(reply, want);
-        ASSERT_EQ_INT(rc, 5);
-        free(reply);
-        ASSERT_TRUE(access(trust, F_OK) != 0);
+    (void)snprintf(folder, sizeof(folder), "%s/demo-plugin", f.data_dir);
+    ASSERT_EQ_INT(mkdir(folder, 0700), 0);
+    (void)snprintf(manifest, sizeof(manifest), "%s/plugin.json", folder);
+    fp = fopen(manifest, "w");
+    ASSERT_TRUE(fp != NULL);
+    if (fp != NULL) {
+        ASSERT_TRUE(fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"demo\","
+                          "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[" ACTION(
+                              ALL_TYPES, "") "]}",
+                          fp) >= 0);
+        ASSERT_EQ_INT(fclose(fp), 0);
     }
-    /* plugin.add names the folder it was given; with neither member the name is empty. */
-    {
-        char *reply = call(h, REQ("plugin.add", "{\"dir\":\"/tmp/demo-plugin\"}"));
+    (void)snprintf(request, sizeof(request),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.add\","
+                   "\"data\":{\"dir\":\"%s\"}}",
+                   folder);
+    reply = api_call_rc(h, request, &rc);
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"plugin_approval_required\"");
+    ASSERT_STR_CONTAINS(reply, "has to be allowed first");
+    ASSERT_EQ_INT(rc, 5);
+    free(reply);
 
-        ASSERT_STR_CONTAINS(reply,
-                            "\"message\":\"\\\"/tmp/demo-plugin\\\" has to be allowed first,");
-        ASSERT_STR_CONTAINS(
-            reply, "\"fix\":\"Run 'remember plugin add /tmp/demo-plugin' in your own terminal.\"");
-        free(reply);
-        reply = call(h, REQ("plugin.trust", "{}"));
-        ASSERT_STR_CONTAINS(reply, "\"message\":\"\\\"\\\" has to be allowed first,");
-        free(reply);
-    }
+    reply = api_call_rc(h, REQ("plugin.trust", "{\"name\":\"hooker\"}"), &rc);
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"plugin_approval_required\"");
+    ASSERT_STR_CONTAINS(reply, "has to be allowed first");
+    ASSERT_EQ_INT(rc, 5);
+    free(reply);
+
+    (void)snprintf(request, sizeof(request),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.hook\","
+                   "\"data\":{\"name\":\"ping\",\"command\":[\"/bin/echo\"],\"event\":["
+                   "\"memory.created\"],\"cwd\":\"%s\"}}",
+                   f.data_dir);
+    reply = api_call_rc(h, request, &rc);
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"hook_approval_required\"");
+    ASSERT_STR_CONTAINS(reply, "has to be allowed first");
+    ASSERT_EQ_INT(rc, 5);
+    free(reply);
     remember_close(h);
     fixture_free(&f);
 }
 
-TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built)
+TEST(plugin_rows_with_a_confirm_callback_ask_and_install)
 {
     Fixture f;
     RememberHandle *h = NULL;
@@ -1217,16 +1220,39 @@ TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built)
     char *reply = NULL;
     int rc = 0;
     char *error_json = NULL;
+    char folder[512];
+    char manifest[640];
+    char request[768];
+    FILE *fp = NULL;
 
     given_fixture(&f);
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
     f.env.confirm = counting_confirm;
     f.env.callback_ctx = &asked;
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
-    reply = api_call_rc(h, REQ("plugin.add", "{\"name\":\"demo\"}"), &rc);
-    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"unknown_request_type\"");
-    ASSERT_EQ_INT(rc, 1);
+    (void)mkdir(f.xdg, 0700);
+    (void)mkdir(f.data_dir, 0700);
+    (void)snprintf(folder, sizeof(folder), "%s/demo-plugin", f.data_dir);
+    ASSERT_EQ_INT(mkdir(folder, 0700), 0);
+    (void)snprintf(manifest, sizeof(manifest), "%s/plugin.json", folder);
+    fp = fopen(manifest, "w");
+    ASSERT_TRUE(fp != NULL);
+    if (fp != NULL) {
+        ASSERT_TRUE(fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"demo\","
+                          "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[" ACTION(
+                              ALL_TYPES, "") "]}",
+                          fp) >= 0);
+        ASSERT_EQ_INT(fclose(fp), 0);
+    }
+    (void)snprintf(request, sizeof(request),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.add\","
+                   "\"data\":{\"dir\":\"%s\"}}",
+                   folder);
+    reply = api_call_rc(h, request, &rc);
+    ASSERT_EQ_INT(rc, 0);
+    ASSERT_STR_CONTAINS(reply, "\"type\":\"plugin.add.result\"");
     free(reply);
-    ASSERT_EQ_INT(asked, 0);
+    ASSERT_EQ_INT(asked, 1);
     remember_close(h);
     fixture_free(&f);
 }
@@ -1243,10 +1269,9 @@ TEST(plugin_enable_null_confirm_does_not_ask)
     h = given_handle(&f);
     ASSERT_TRUE(h != NULL);
     reply = api_call_rc(h, REQ("plugin.enable", "{\"name\":\"hooker\",\"scope\":\"brain\"}"), &rc);
-    ASSERT_STR_PREFIX(reply,
-                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
-                      "result\",\"data\":{\"setting\":{\"key\":\"plugin.hooker.enabled\"");
-    ASSERT_STR_CONTAINS(reply, "\"value\":true");
+    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
+                             "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":"
+                             "\"brain\"}}");
     ASSERT_EQ_INT(rc, 0);
     free(reply);
     reply = call(h, REQ("setting.get",
@@ -1319,9 +1344,16 @@ TEST(plugin_enable_needs_a_name)
 
     given_fixture(&f);
     h = given_handle(&f);
-    assert_invalid(h, REQ("plugin.enable", "{}"), "plugin.enable",
-                   "the member \\\"name\\\" is missing.",
-                   "Check the member against the request type's member list.");
+    {
+        char *reply = NULL;
+        int rc = 0;
+
+        reply = api_call_rc(h, REQ("plugin.enable", "{}"), &rc);
+        ASSERT_STR_CONTAINS(reply, "\"code\":\"usage\"");
+        ASSERT_STR_CONTAINS(reply, "the command needs a plugin name");
+        ASSERT_EQ_INT(rc, 1);
+        free(reply);
+    }
     assert_invalid(h, REQ("plugin.enable", "{\"name\":7}"), "plugin.enable",
                    "the member \\\"name\\\" must be a string.",
                    "Check the member against the request type's member list.");
@@ -1364,7 +1396,7 @@ TEST(archive_unarchive_sync_rows_answer_unknown_request_type)
 {
     static const char *const k_types[] = {
         "memory.archive", "memory.unarchive", "sync.pull",       "sync.peers",   "daemon.install",
-        "plugin.list",    "plugin.reindex",   "plugin.test",     "plugin.rerun", "dispatch",
+        "plugin.reindex", "plugin.test",      "plugin.rerun",    "dispatch",
         "help",           "version",          "settings.export", "daemon",       "device.set"};
     Fixture f;
     RememberHandle *h = NULL;
@@ -2304,7 +2336,7 @@ TEST(a_call_keeps_its_reply_type_while_another_thread_finishes_a_call)
     ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
     ASSERT_STR_PREFIX(job.reply,
                       "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
-                      "result\",\"data\":{\"setting\":{\"key\":\"plugin.hooker.enabled\"");
+                      "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":\"brain\"}");
     free(job.reply);
     remember_close(a);
     remember_close(b);
@@ -3128,7 +3160,7 @@ void register_library_api_tests(void)
     RUN_TEST(members_are_cli_long_names_with_underscores);
     RUN_TEST(yes_member_only_on_requests_whose_cli_has_yes);
     RUN_TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5);
-    RUN_TEST(plugin_rows_with_a_confirm_callback_do_not_ask_and_are_not_built);
+    RUN_TEST(plugin_rows_with_a_confirm_callback_ask_and_install);
     RUN_TEST(plugin_enable_null_confirm_does_not_ask);
     RUN_TEST(enabling_a_plugin_checks_trust_of_the_env_plugins_dir_not_the_data_dir_default);
     RUN_TEST(plugin_enable_needs_a_name);

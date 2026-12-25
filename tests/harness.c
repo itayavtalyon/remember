@@ -432,6 +432,30 @@ char *make_temp_db_path(void)
     return path;
 }
 
+/* No suite may reach this machine's own brain or home: REMEMBER_DB is cleared, and HOME and
+   XDG_DATA_HOME point at a fresh temp folder, before any suite runs (a run on a box that has
+   REMEMBER_DB set wrote to the shared brain). A test that needs another value sets it and
+   puts this one back. */
+void harness_pin_environment(void)
+{
+    char *db = make_temp_db_path();
+    char *dir = db != NULL ? dir_of_path(db) : NULL;
+    int bad = dir == NULL;
+
+    if (!bad) {
+        // NOLINTBEGIN(concurrency-mt-unsafe) single-threaded test process
+        bad = unsetenv("REMEMBER_DB") != 0 || setenv("HOME", dir, 1) != 0 ||
+              setenv("XDG_DATA_HOME", dir, 1) != 0;
+        // NOLINTEND(concurrency-mt-unsafe)
+    }
+    if (bad) {
+        (void)fprintf(stderr, "cannot pin the test environment\n");
+        exit(2); // NOLINT(concurrency-mt-unsafe) single-threaded test process
+    }
+    free(dir);
+    free(db);
+}
+
 void trim_trailing_newlines(char *s)
 {
     size_t n = 0;

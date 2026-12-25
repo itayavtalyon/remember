@@ -49,6 +49,10 @@ CmdResult run_remember(const char *db_path, const char *const *args, size_t narg
 
 /* Convenience: run with a freshly created temp db path (caller frees db_path). */
 char *make_temp_db_path(void);
+/* Clears REMEMBER_DB and points HOME and XDG_DATA_HOME at a fresh temp folder; exits 2 when it
+   cannot. Every test runner calls it before its first suite, so no suite reaches this
+   machine's own brain or home. */
+void harness_pin_environment(void);
 
 /* Trim trailing newline(s) in place for comparing single-line stdout. */
 void trim_trailing_newlines(char *s);

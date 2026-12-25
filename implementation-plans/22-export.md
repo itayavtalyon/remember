@@ -20,7 +20,7 @@ DESIGN-PENDING D-04 is answered (2026-10-25, 007 ST-8.3). The settings stage may
 
 - [`design-logs/006-ui-overhaul-engine.md`](../design-logs/006-ui-overhaul-engine.md) §5, except where this plan names an amendment.
 - [`design-logs/008-json-envelope.md`](../design-logs/008-json-envelope.md) JE-1.5, JE-3.5, JE-8.2, JE-8.3.
-- [`design-logs/007-settings.md`](../design-logs/007-settings.md) ST-8.3 (the brain settings document, D-04).
+- Log 007 (removed from the repo, Remember `archive:design-log-007-settings`) ST-8.3 (the brain settings document, D-04).
 - Locked decisions D7, D12, D17, D18, D19, D25, D29, D30, P5, and P6 from the old export plan, restated below. They still apply.
 
 006 E12.9 is dead. 006 E6.2's `sync_id` and `source` are replaced by JE-8.3.
@@ -218,7 +218,7 @@ Do these in order.
 
 1. **Bring in main (7244fa4).** `git merge-tree --write-tree origin/main HEAD` shows 7 conflicts: `CMakeLists.txt`, `implementation-plans/COPY-PENDING.md`, `src/cli.c`, `src/cli.h`, `src/commands.h`, `src/commands_common.h`, `src/remember_app.c`. Each is two sides adding to the same list: the `export` and `settings` commands, their help blocks, test sources, and the C-44 drafts next to plan 20's drafts. Keep both sides. In `commands_common.h`, keep this branch's `REMEMBER_VERSION` fallback (gcc `-fanalyzer` needs it). `store.h`, `store_sqlite.c`, `diag.c/.h`, the specs and the engineering notes merge cleanly. Rerun the full gate before going further.
 
-2. **Stage 6: settings (007 ST-8.3, the example bytes are at `design-logs/007-settings.md` line 367).**
+2. **Stage 6: settings (007 ST-8.3, log 007 is archived as Remember `archive:design-log-007-settings`; the byte example is not kept, the plan 22 tests assert the bytes).**
    - Read: `store_setting_export(brain, NULL, SETTING_LAYER_BRAIN, &rows, &n, err, errlen)` (main, `store_sqlite.c`). Brain layer only, tombstones included, sorted by key, version-vector keys sorted in SQL, and it never opens `user.db`. It runs outside the `store_export_snapshot` transaction. Put the brain settings read inside that transaction: `export_layer` is static in the same file, so add `rows`/`nrows` to `StoreExportSnapshot` and free them in `store_export_snapshot_free`. If you choose not to, record the gap under known limits.
    - Format: the plan says no settings-specific module; the document goes in `export_format.c`. Move `export_ms`, `write_export_row` and `write_export` out of `src/cmd_settings.c` (all static there) into `export_format.c`. Make `cmd_settings_export` call the moved writer, so the ST-8.2 bytes have one owner. `write_export` ends in `"]}\n"`. Split it so the nested JSON member gets no newline, and the file writers (`settings export`, Markdown `settings.json`, CSV settings file) add one. `export_ms` needs `setting_by_key`, `quoted_plain` (static in cmd_settings.c) and `norm_duration_canonical`. Move `quoted_plain` with it or expose it; keep `export_format.c` free of I/O. `value_bytes` is not needed: main has no size setting type yet.
    - JSON: `"settings":<document>` always, last member after `links`. No rows writes `{"format":"remember-settings-export","version":1,"exported_at":"<export exported_at>","settings":[]}`. The inner `exported_at` is the export's `exported_at`.

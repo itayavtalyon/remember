@@ -68,15 +68,13 @@ The reply is the envelope the CLI prints with `--json` for the same command, byt
 - **Transactions.** Each call opens and ends its own read or write transaction. No handle keeps a read snapshot between calls.
 - **`brain.list` and `brain.prune`** are requests too (they have reply types, X1-3 A). They read and write `brains.json` in the env's data dir.
 
-### The five stubs
+### Plugin requests
 
-`decision:2026-11-22-plan29-stop-and-ask`: these rows exist now, and each does only what its plan's text already says. Plans 33 to 36 give them their behavior.
+Plan 34's plugin commands are on `main`, so `remember_call` runs the same CLI pipeline as `remember plugin …`. With no confirm callback, `plugin.add`, `plugin.trust` and `plugin.hook` fail with `plugin_approval_required` (`hook_approval_required` for `plugin.hook`) and exit code 5, and record nothing. With a callback they ask the host.
 
-- `plugin.add`, `plugin.trust`, `plugin.hook`: with no confirm callback they fail with `plugin_approval_required` (`hook_approval_required` for `plugin.hook`) and exit code 5, and record nothing. With a callback they answer `unknown_request_type` and do not call it.
-- `plugin.enable` (`name`, `scope`) is `settings set plugin.NAME.enabled true` with reply type `plugin.enable.result`. It asks nothing (`decision:2026-11-20-plugin-enable-asks-nothing`). The trust check is plan 33's.
-- `plugin.warm` (`plugin`, `wait_ms`) replies `{"started":[],"running":[],"skipped":[]}`. Plan 36 starts the plugins; `wait_ms` is a whole number of milliseconds and waits for nothing yet.
+`plugin.warm` (`plugin`, `wait_ms`) is still a stub: it replies `{"started":[],"running":[],"skipped":[]}`. Plan 36 starts the plugins; `wait_ms` is a whole number of milliseconds and waits for nothing yet.
 
-Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, the rest of `plugin.*`) and answers `unknown_request_type`. `dispatch`, `help`, `version`, `daemon` and `settings export` have no request.
+Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, `plugin.rerun`, `plugin.reindex`, `plugin.test`) and answers `unknown_request_type`. `dispatch`, `help`, `version`, `daemon` and `settings export` have no request.
 
 ## Errors
 

@@ -2,7 +2,7 @@
 
 Status: what a write that changes a memory does for plugins: the events it makes, the filter that picks the plugin actions that get each one, and the outbox row it writes in the same transaction. The code is `src/events.c` (rules, filter, planning, payload, `hooks.log`), `src/events.h`, the temp triggers and the outbox insert in `src/store_sqlite.c`, and the wiring in `src/remember_app.c`. Nothing here starts a process. Delivery is [OUTBOX-DELIVERY.md](OUTBOX-DELIVERY.md) (the state machine) and plan 35 (the dispatcher).
 
-Decisions are `decision:…` entries tagged `subject:plugins-and-hooks`. Log 010 H-1, H-3, H-4 and H-7 and [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) R3 are the sources; where this spec and they differ, this spec says what the engine does.
+Decisions are `decision:…` entries tagged `subject:plugins-and-hooks`. Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-1, H-3, H-4 and H-7 and [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) R3 are the sources; where this spec and they differ, this spec says what the engine does.
 
 ## When an event is made
 

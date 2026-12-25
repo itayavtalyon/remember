@@ -4,6 +4,7 @@
 #include "brain_note.h"
 #include "cli.h"
 #include "cli_env.h"
+#include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -11,6 +12,7 @@
 #include "exit_codes.h"
 #include "output.h"
 #include "plugin_settings.h"
+#include "plugin_trust.h"
 #include "remember_env.h"
 #include "settings.h"
 #include "store.h"
@@ -64,6 +66,7 @@ static void print_general_help(void)
         "  brain       Replace the brain id\n"
         "  export      Write the brain to a JSON, Markdown, or CSV file\n"
         "  settings    Show or change a setting\n"
+        "  plugin      Install, list, trust, and turn plugins and hooks on or off\n"
         "  help        Show this help (help <command> for a command)\n"
         "  version     Show version\n"
         "\n"
@@ -419,6 +422,20 @@ static void print_command_help(CliCommand topic)
         (void)fprintf(out, "--scope shows only that layer. --value prints only the value.\n");
         (void)fprintf(out, "An empty layer prints (unset).\n");
         (void)fprintf(out, "\n");
+    } else if (topic == CLI_CMD_PLUGIN) {
+        /* The plan 34 synopsis. Help lines for new verbs stay a draft
+           (decision:open-2026-11-20-help-text-new-verbs). */
+        (void)fprintf(out, "  remember plugin hook NAME --command PATH [ARG...] --event EVENT\n");
+        (void)fprintf(out, "  remember plugin add DIR [--dev]\n");
+        (void)fprintf(out, "  remember plugin list\n");
+        (void)fprintf(out, "  remember plugin show NAME\n");
+        (void)fprintf(out, "  remember plugin status [NAME] [--ack NAME]\n");
+        (void)fprintf(out, "  remember plugin enable NAME [--scope brain]\n");
+        (void)fprintf(out, "  remember plugin disable NAME [--scope brain]\n");
+        (void)fprintf(out, "  remember plugin trust NAME\n");
+        (void)fprintf(out, "  remember plugin remove NAME [--delete-data]\n");
+        (void)fprintf(out, "  remember plugin log NAME [--follow] [--since DURATION]\n");
+        (void)fprintf(out, "\n");
     }
     (void)fprintf(out, "Global options: --db PATH, --json, --strict, "
                        "--color=auto|always|never, --quiet, "
@@ -632,6 +649,7 @@ static const AppCommandClass k_command_class[] = {
     [CLI_CMD_CONFLICT] = APP_CMD_WRITE,   [CLI_CMD_DEVICE] = APP_CMD_READ,
     [CLI_CMD_REPAIR] = APP_CMD_WRITE,     [CLI_CMD_BRAIN] = APP_CMD_WRITE,
     [CLI_CMD_EXPORT] = APP_CMD_READ,      [CLI_CMD_SETTINGS] = APP_CMD_READ,
+    [CLI_CMD_PLUGIN] = APP_CMD_WRITE,
 };
 
 /* settings: set, reset and import change settings; every other verb reads. */
@@ -660,6 +678,15 @@ AppCommandClass app_command_class(CliCommand command, int rest_argc, const char 
         return sub == CLI_SUB_BRAIN_NEW_ID || sub == CLI_SUB_BRAIN_SWEEP ? APP_CMD_WRITE
                                                                          : APP_CMD_NO_STORE;
     }
+    /* list, show and log read. status is read-write because --ack clears a halt. */
+    if (command == CLI_CMD_PLUGIN) {
+        CliSub sub = cli_subcommand(CLI_CMD_PLUGIN, rest_argc, rest_argv);
+
+        if (sub == CLI_SUB_PLUGIN_LIST || sub == CLI_SUB_PLUGIN_SHOW || sub == CLI_SUB_PLUGIN_LOG) {
+            return APP_CMD_READ;
+        }
+        return APP_CMD_WRITE;
+    }
     return k_command_class[command];
 }
 
@@ -684,25 +711,63 @@ static int meet_newer_brain(const Store *s, const CliArgs *args)
     return 0;
 }
 
-/* The keys the brain's settings calls know: the compiled-in rows, plugin.hybrid.enabled, and
-   the keys of each plugin in the env's plugins dir (plan 30). With no plugins dir (the CLI with
-   HOME and XDG_DATA_HOME unset) no plugin is installed, as far as anyone can tell. mans gets the
+/* The keys the brain's settings calls know: the compiled-in rows and the keys of each plugin
+   in the env's plugins dir (plan 30). With no plugins dir (the CLI with HOME and XDG_DATA_HOME
+   unset) no plugin is installed, as far as anyone can tell. mans gets the
    manifests behind those keys (plan 31). 0, or the exit code. */
+static int load_dev_plugins(const char *data_dir, SettingsRegistry *reg, PluginManifestList *mans)
+{
+    char **folders = NULL;
+    size_t n = plugin_trust_dev_folders(data_dir, &folders);
+    size_t i = 0;
+    int rc = 0;
+
+    if (n == (size_t)-1) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    for (i = 0; i < n; i++) {
+        if (plugin_settings_load_dev(folders[i], reg, mans) == PLUGIN_SETTINGS_OOM) {
+            err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+            rc = REMEMBER_ERR;
+            break; /* folders[i] and the rest are freed below */
+        }
+        free(folders[i]);
+        folders[i] = NULL;
+    }
+    for (; i < n; i++) {
+        free(folders[i]);
+    }
+    free((void *)folders);
+    return rc;
+}
+
 static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
 {
-    const EngineEnv *env = app_env();
-    const char *dir = env != NULL ? env->pub.plugins_dir : NULL;
+    char dir[REMEMBER_PATH_MAX];
+    char data[REMEMBER_PATH_MAX];
+    char err[ERR_TEXT_CAP];
     int sys_errno = 0;
     PluginSettingsStatus st = PLUGIN_SETTINGS_OK;
     SettingsRegistry *reg = settings_registry_new();
 
     *out = reg;
-    if (reg == NULL || plugin_settings_register_hybrid(reg) != PLUGIN_SETTINGS_OK) {
+    if (reg == NULL) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
-    if (dir == NULL) {
-        return 0;
+    /* Dev folders append after load_manifests, which replaces mans. The install folder is
+       RememberEnv.plugins_dir, or <data dir>/plugins when that is unset. */
+    {
+        int resolved = plugin_resolve_plugins_dir(dir, sizeof(dir));
+
+        if (resolved < 0) {
+            err_msg(DIAG_INVALID_ARGUMENT, "the plugins folder path is too long");
+            return REMEMBER_ERR;
+        }
+        if (resolved > 0) {
+            return 0;
+        }
     }
     st = plugin_settings_load_manifests(dir, reg, mans, &sys_errno);
     if (st == PLUGIN_SETTINGS_OOM) {
@@ -722,7 +787,10 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
         free(msg);
         return REMEMBER_ERR;
     }
-    return 0;
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
+        return 0;
+    }
+    return load_dev_plugins(data, reg, mans);
 }
 
 /* ---- memory events (plan 31) ------------------------------------------------------------ */
@@ -1095,6 +1163,11 @@ static int run(const CliArgs *args)
         return run_with_store(args, cmd_brain);
     case CLI_CMD_SETTINGS:
         return run_with_store(args, cmd_settings);
+    case CLI_CMD_PLUGIN:
+        if (cmd_plugin_reject_args(args->rest_argc, args->rest_argv) != 0) {
+            return REMEMBER_ERR;
+        }
+        return run_with_store(args, cmd_plugin);
     case CLI_CMD_NONE:
         /* Defensive: parse should set CLI_ERR_MISSING_COMMAND first. */
         err_msg(DIAG_USAGE, cli_error_message(CLI_ERR_MISSING_COMMAND));
@@ -1161,6 +1234,8 @@ static const char *reply_noun_verb(const CliArgs *args)
         return cmd_brain_reply(args->rest_argc, args->rest_argv);
     case CLI_CMD_SETTINGS:
         return cmd_settings_reply(args->rest_argc, args->rest_argv);
+    case CLI_CMD_PLUGIN:
+        return cmd_plugin_reply(args->rest_argc, args->rest_argv);
     case CLI_CMD_NONE:
     case CLI_CMD_HELP:
     case CLI_CMD_VERSION:

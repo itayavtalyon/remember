@@ -117,6 +117,7 @@ int main(int argc, char **argv)
         return 2;
     }
     g_remember_bin = argv[1];
+    harness_pin_environment();
     tst_set_setup(isolate_data_dir);
 
     for (arg = 2; arg < argc; arg++) {

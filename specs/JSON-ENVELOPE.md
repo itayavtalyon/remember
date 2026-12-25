@@ -185,7 +185,7 @@ When `REMEMBER_HOOK_DEPTH` is a whole integer of 1 or more, passing `--as` or `-
 
 ## Hook flags
 
-No `decision:json-*` key. The rule is 010 H-16.11.
+No `decision:json-*` key. The rule is log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-16.11.
 
 Every write (`add`, `update`, `delete`, `purge`, `link`, `unlink`, `rekey`, `import`, `conflict accept`) accepts `--hooks` and `--no-hooks`, and its help prints these two lines after the actor lines:
 

@@ -182,8 +182,6 @@ static const ApiMember k_setting_import[] = {
 static const ApiMember k_brain_sweep[] = {{.name = "all", .flag = "--all", .kind = API_BOOL},
                                           END_MEMBERS};
 
-/* What the approval stub of plan 29 reads; plans 33 and 34 give these requests the rest of their
-   options. */
 static const ApiMember k_plugin_add[] = {{.name = "dir", .flag = NULL, .kind = API_POS},
                                          {.name = "dev", .flag = "--dev", .kind = API_BOOL},
                                          END_MEMBERS};
@@ -191,9 +189,39 @@ static const ApiMember k_plugin_add[] = {{.name = "dir", .flag = NULL, .kind = A
 static const ApiMember k_plugin_named[] = {{.name = "name", .flag = NULL, .kind = API_POS},
                                            END_MEMBERS};
 
+static const ApiMember k_plugin_hook[] = {
+    {.name = "name", .flag = NULL, .kind = API_POS},
+    {.name = "command", .flag = "--command", .kind = API_ARR},
+    {.name = "event", .flag = "--event", .kind = API_ARR},
+    {.name = "tag_any", .flag = "--tag-any", .kind = API_ARR},
+    {.name = "tag_all", .flag = "--tag-all", .kind = API_ARR},
+    {.name = "created_by", .flag = "--created-by", .kind = API_STR},
+    {.name = "updated_by", .flag = "--updated-by", .kind = API_STR},
+    {.name = "bin", .flag = "--bin", .kind = API_STR},
+    {.name = "origin", .flag = "--origin", .kind = API_ARR},
+    {.name = "not_caused_by", .flag = "--not-caused-by", .kind = API_ARR},
+    {.name = "timeout", .flag = "--timeout", .kind = API_STR},
+    {.name = "cwd", .flag = "--cwd", .kind = API_STR},
+    {.name = "disabled", .flag = "--disabled", .kind = API_BOOL},
+    END_MEMBERS};
+
 static const ApiMember k_enable[] = {{.name = "name", .flag = NULL, .kind = API_POS},
                                      {.name = "scope", .flag = "--scope", .kind = API_STR},
                                      END_MEMBERS};
+
+static const ApiMember k_plugin_status[] = {{.name = "name", .flag = NULL, .kind = API_POS},
+                                            {.name = "ack", .flag = "--ack", .kind = API_STR},
+                                            END_MEMBERS};
+
+static const ApiMember k_plugin_remove[] = {
+    {.name = "name", .flag = NULL, .kind = API_POS},
+    {.name = "delete_data", .flag = "--delete-data", .kind = API_BOOL},
+    END_MEMBERS};
+
+static const ApiMember k_plugin_log[] = {{.name = "name", .flag = NULL, .kind = API_POS},
+                                         {.name = "follow", .flag = "--follow", .kind = API_BOOL},
+                                         {.name = "since", .flag = "--since", .kind = API_STR},
+                                         END_MEMBERS};
 
 static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_POS},
                                    {.name = "wait_ms", .flag = "--wait-ms", .kind = API_SCALAR},
@@ -282,23 +310,26 @@ static const ApiRow k_rows[] = {
     ROW("brain sweep", "brain.sweep", k_brain_sweep, "read-write", "-", "-", "main", CLI_CMD_BRAIN,
         CLI_SUB_BRAIN_SWEEP),
     ROW("dispatch", NULL, NULL, "read-write", "-", "-", "35", CLI_CMD_NONE, CLI_SUB_NONE),
-    ROW("plugin add", "plugin.add", k_plugin_add, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin hook", "plugin.hook", k_plugin_named, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin list", "plugin.list", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
-    ROW("plugin show", "plugin.show", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
-    ROW("plugin status", "plugin.status", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin enable", "plugin.enable", k_enable, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin disable", "plugin.disable", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin trust", "plugin.trust", k_plugin_named, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin remove", "plugin.remove", NULL, "read-write", "-", "-", "34", CLI_CMD_NONE,
-        CLI_SUB_NONE),
-    ROW("plugin log", "plugin.log", NULL, "read", "-", "-", "34", CLI_CMD_NONE, CLI_SUB_NONE),
+    ROW("plugin add", "plugin.add", k_plugin_add, "read-write", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_ADD),
+    ROW("plugin hook", "plugin.hook", k_plugin_hook, "read-write", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_HOOK),
+    ROW("plugin list", "plugin.list", NULL, "read", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_LIST),
+    ROW("plugin show", "plugin.show", k_plugin_named, "read", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_SHOW),
+    ROW("plugin status", "plugin.status", k_plugin_status, "read-write", "-", "-", "main",
+        CLI_CMD_PLUGIN, CLI_SUB_PLUGIN_STATUS),
+    ROW("plugin enable", "plugin.enable", k_enable, "read-write", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_ENABLE),
+    ROW("plugin disable", "plugin.disable", k_enable, "read-write", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_DISABLE),
+    ROW("plugin trust", "plugin.trust", k_plugin_named, "read-write", "-", "-", "main",
+        CLI_CMD_PLUGIN, CLI_SUB_PLUGIN_TRUST),
+    ROW("plugin remove", "plugin.remove", k_plugin_remove, "read-write", "-", "-", "main",
+        CLI_CMD_PLUGIN, CLI_SUB_PLUGIN_REMOVE),
+    ROW("plugin log", "plugin.log", k_plugin_log, "read", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_LOG),
     ROW("plugin rerun", "plugin.rerun", NULL, "read-write", "-", "-", "35", CLI_CMD_NONE,
         CLI_SUB_NONE),
     ROW("plugin reindex", "plugin.reindex", NULL, "read-write", "-", "-", "36", CLI_CMD_NONE,

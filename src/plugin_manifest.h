@@ -42,6 +42,9 @@ enum {
     PLUGIN_ORIGIN_CAP = 8,
     PLUGIN_POINT_CAP = 32,
     PLUGIN_DEFAULT_CAP = 512,
+    /* A hook's working_directory (plan 34, decision:s-01). A longer path is
+       plugin_manifest_invalid. */
+    PLUGIN_CWD_CAP = 4096,
     /* Explicit tail padding, so the structs stay -Wpadded clean. */
     PLUGIN_ENTRY_TAIL = 11,
     PLUGIN_DECL_TAIL = 13,
@@ -122,6 +125,8 @@ typedef struct PluginEntry {
     char bins[PLUGIN_BINS_MAX][PLUGIN_BIN_CAP];
     char not_caused_by[PLUGIN_CAUSE_MAX][PLUGIN_CAUSE_CAP];
     char origins[PLUGIN_ORIGINS_MAX][PLUGIN_ORIGIN_CAP];
+    /* Empty when the action omits it. A hook writes an absolute path (plan 34). */
+    char working_directory[PLUGIN_CWD_CAP];
     char tail_[PLUGIN_ENTRY_TAIL];
 } PluginEntry;
 
