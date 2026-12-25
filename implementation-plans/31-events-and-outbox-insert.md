@@ -10,7 +10,7 @@ Every write that changes a memory creates its events in the same transaction, an
 
 ## Source
 
-- Log 010 H-3 (event message), H-4.1 to H-4.3 (insert), H-7 (origins, `skipped_source`), the event list.
+- Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-3 (event message), H-4.1 to H-4.3 (insert), H-7 (origins, `skipped_source`), the event list.
 - Old plan 25 sections "Events" (first two paragraphs), "Delivery" (first two paragraphs), "Event message".
 - `decision:2026-11-08-sync-record-order-hooks-delivery` (ordered, durable, at least once).
 - `decision:s-14`: `--hooks` and `--no-hooks` are global write flags (log 010 H-Q16 says `--hooks` does not exist; that line is stale against `decision:s-14` and H-4.3, and the spec drops it). Help lines H-16.11.

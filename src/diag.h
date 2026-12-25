@@ -57,6 +57,9 @@ typedef enum {
     DIAG_HOOK_APPROVAL_REQUIRED,   /* exit 5; no approved wording yet, C-15's words are printed */
     DIAG_PLUGIN_APPROVAL_DENIED,   /* C-16, exit 1 */
     DIAG_PLUGIN_UNTRUSTED,         /* C-17 as an error: settings set enabled true, exit 1 */
+    /* Plan 34. */
+    DIAG_PLUGIN_MANIFEST_INVALID, /* the parser's sentence */
+    DIAG_PLUGIN_UNSUPPORTED,      /* C-23 as an error: plugin hook and folder plugin add */
     DIAG_CODE_COUNT
 } DiagCode;
 
@@ -86,6 +89,9 @@ typedef enum {
     DIAG_WARN_SWEEP_FAILED,             /* plan 32: the expiry sweep after a command failed */
     DIAG_WARN_BRAINS_JSON_UNREADABLE,   /* plan 26: an open could not read brains.json */
     DIAG_WARN_PLUGIN_UNTRUSTED,         /* C-17, plan 33: the code changed, so it did not run */
+    DIAG_WARN_PLUGIN_MISSING,           /* C-19, plan 34 */
+    DIAG_WARN_PLUGIN_LOOP_HALTED,       /* H-5.6, plan 34 clears it; plan 35 raises it */
+    DIAG_WARN_PLUGIN_NOT_INSTALLED,     /* plan 34: plugin remove of a name that is not installed */
     DIAG_WARN_COUNT
 } DiagWarning;
 
@@ -254,6 +260,35 @@ int diag_plugin_approval(PluginTrustStatus status, PluginTrustKind kind, const c
  */
 int diag_plugin_untrusted_warning(const char *name);
 int diag_plugin_untrusted_error(const char *name);
+
+/* C-19 (plan 34). message: plugin "<name>" is turned on for this brain but isn't installed.
+   The brain's setting "plugin.<name>.enabled" is still there.
+   fix: Install it with 'remember plugin add <folder>'. */
+int diag_plugin_missing(const char *name);
+
+/* no plugin "<name>", fix: Run 'remember plugin list' to see installed plugins. (Story Weaver,
+   2026-12-20, item 11). Exit code is the caller's. */
+int diag_plugin_not_found(const char *name);
+
+/* `plugin hook` of a name that is installed, as a plugin or a hook
+   (decision:open-2026-12-20-pr92-hook-replaces-plugin, A; settled copy).
+   message: "<name>" is already installed, so this hook didn't replace it.
+   fix: To replace it, run 'remember plugin remove <name>' to uninstall it, then run this command
+   again. */
+int diag_plugin_hook_exists(const char *name);
+
+/* plugin hook NAME when plugins/NAME exists but is not a plugin folder (P34-21;
+   decision:2026-12-24-pr92-stray-entry-wording).
+   message: "plugins/<name>" is there, but it isn't a plugin folder.
+   fix: Move or delete "plugins/<name>", then try again.
+   Code invalid_argument. */
+int diag_plugin_hook_stray(const char *name);
+
+/* H-5.6, the locked line. event_id is the rerun id in the fix. -1 when it cannot be written. */
+int diag_plugin_loop_halted(const char *name, const char *event_id);
+
+/* P34-01. Exit 0; --strict makes it 4. */
+int diag_plugin_not_installed(const char *name);
 
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it
    (decision:open-2026-11-18-plan32-sweep-failed-copy). path is the brain's path. */

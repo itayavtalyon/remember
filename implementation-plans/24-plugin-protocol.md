@@ -16,7 +16,7 @@ The spec, the changelog, `specs/JSON-STYLE.md`, and `scripts/validate_plugin_spe
 - [`specs/PLUGIN-PROTOCOL.md`](../specs/PLUGIN-PROTOCOL.md) revision 6. The spec is the only normative wire text. Cite rule ids. Do not copy rules into comments.
 - [`specs/PLUGIN-PROTOCOL-CHANGES.md`](../specs/PLUGIN-PROTOCOL-CHANGES.md).
 
-Log 010 is the engine. It is plan 25. This plan does not implement the engine.
+Log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) is the engine. It is plan 25. This plan does not implement the engine.
 
 ## Context
 

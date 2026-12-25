@@ -17,6 +17,8 @@ typedef struct RememberEnv {
     remember_dispatch_fn dispatch;
     remember_token_fn token;
     void *callback_ctx;
+    /* NULL or empty means <data dir>/plugins. A set path is the install folder. */
+    const char *plugins_dir;
 } RememberEnv;
 
 #endif /* REMEMBER_ENV_H */

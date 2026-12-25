@@ -8,7 +8,7 @@
 
 Numbering: the roadmap names its feature logs R 011 (archive, amends, export), R 012 (API surface), R 013 (daemon, local MCP, bots), R 014 (sync), R 015 (hybrid search), R 016 (URL expansion) and R 017 (packaging). Those numbers stay reserved for them, so this log is 018.
 
-Cross-refs: [001](001-foundations.md), [003](003-ttl.md), [005](005-sync-foundations.md), [006](006-ui-overhaul-engine.md), [007](007-settings.md), [008](008-json-envelope.md), [009](009-plugin-protocol.md), [010](010-plugins-and-hooks.md).
+Cross-refs: [001](001-foundations.md), [003](003-ttl.md), [005](005-sync-foundations.md), [006](006-ui-overhaul-engine.md), 007 (removed from the repo, Remember `archive:design-log-007-settings`), [008](008-json-envelope.md), [009](009-plugin-protocol.md), 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`).
 Other repos (not edited by this log): remember-mac logs 010-013, fortkeeps-cloud log 001 and its amendments file, fortkeeps-markdown log 001.
 Source: `fk-review/QUESTIONS-2026-10-26-v1-roadmap-ANSWERED.md` (Itay's answers to the trimmed sheet of 2026-10-26; question IDs are those of the 2026-10-22 sheet).
 

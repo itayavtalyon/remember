@@ -22,8 +22,8 @@ Markdown and CSV moved to [plan 23a](23a-import-md-csv.md) on 2026-11-12 (`decis
 
 - 006 §6, amended by this plan. The old plan 21 decisions D3, D20, D21, D23, D25, D31, D32, D35, D37, P7, P8, P9, and P10 still apply and are restated below.
 - [`design-logs/008-json-envelope.md`](../design-logs/008-json-envelope.md) JE-4.1, JE-4.4, JE-5.1, JE-8.1, JE-8.2.
-- [`design-logs/007-settings.md`](../design-logs/007-settings.md) ST-8.3, ST-8.3a, ST-8.4 to ST-8.7, ST-10.4.
-- [`design-logs/010-plugins-and-hooks.md`](../design-logs/010-plugins-and-hooks.md) H-17.1.
+- Log 007 (removed from the repo, Remember `archive:design-log-007-settings`) ST-8.3, ST-8.3a, ST-8.4 to ST-8.7, ST-10.4.
+- Log 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`) H-17.1.
 
 D22, D33, and D34 are amended below. Do not implement the old text. E12.6 is deleted. Do not merge prefixes with add-wins.
 

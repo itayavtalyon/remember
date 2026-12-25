@@ -2,7 +2,7 @@
 
 Plans 25 and 26 were split on 2026-11-11. The sentences stay in this file. The new plans quote the lines they print. A row that still says "Plan 25" or "Plan 26" means the sentence, not the deleted file.
 
-Nothing in this file is pending. Itay approved `ANSWERS-FINAL.md` (25 Oct 2026, 20:50 UTC+2), including the Story Weaver wording (K-1). An implementer prints these lines and does not invent another.
+Nothing in this file is pending, except the one "Still a draft" size-bound line under Plan 30. Itay approved `ANSWERS-FINAL.md` (25 Oct 2026, 20:50 UTC+2), including the Story Weaver wording (K-1). An implementer prints these lines and does not invent another. Plan 34's P34-01 through P34-21 are approved.
 
 A plain line includes the printer prefix. JSON `message` is the text after that prefix, up to the fix. `fix` is the last next-action sentence. A warning has no `fix`. Keys and values go in double quotes. Commands go in single quotes.
 
@@ -180,13 +180,9 @@ Sync apply, Cloud, migration, and import. Warning, no fix: `remember: warning: s
 
 `plugin_untrusted`. `remember: warning: "<name>" changed since you allowed it, so it didn't run. Run 'remember plugin trust <name>' to review the changes and allow it again.` Plan 25.
 
-## C-18
-
-`plugin_exists`. Message: `"<name>" is built in, so you can't add a plugin with that name.` Fix: `Give your plugin another name in its plugin.json.` Plan 25.
-
 ## C-19
 
-`plugin_missing`. `remember: warning: plugin "<name>" is turned on for this brain but isn't installed. The brain's setting "plugin.<name>.enabled" is still there.` Plan 25.
+`plugin_missing`. `remember: warning: plugin "<name>" is turned on for this brain but isn't installed. The brain's setting "plugin.<name>.enabled" is still there. Install it with 'remember plugin add <folder>'.` Plan 25. Fix line decided by Itay 2026-12-16 (A): `Install it with 'remember plugin add <folder>'.`
 
 ## C-20
 
@@ -391,3 +387,31 @@ Still a draft:
 ## usage, database path of "-" (approved)
 
 **C-46. APPROVED 2026-12-20** (Story Weaver, `decision:open-2026-12-19-pr98-db-dash-scope`, section "Story Weaver settled copy (2026-12-20)"; Itay chose A: one message for `--db -`, `REMEMBER_DB=-` and a `-` line in `~/.remember/default-db`). Code `usage`. Message `database path cannot be "-".` Fix `Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.` Plain: `remember: database path cannot be "-". Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.`
+
+## Plan 34
+
+Approved. `remember: ` is the printer prefix. `warning:` marks P34-01 as a warning. Message and fix are printed together.
+
+| Id | Where | Plain line | message | fix |
+|---|---|---|---|---|
+| P34-01 | `plugin remove` of a name with no install folder and no trust record. Stderr. Code `plugin_not_installed`. Exit 0; exit 4 under `--strict`. | `remember: warning: "<name>" isn't installed, so there was nothing to remove. Run 'remember plugin list' to see installed plugins.` | `"<name>" isn't installed, so there was nothing to remove.` | `Run 'remember plugin list' to see installed plugins.` |
+| P34-02 | `plugin list`, plain stdout, one line per plugin. JSON is not this line. | `<name>  <version or ->  <enabled or disabled>  <index><  dev><  missing>` | The plain index word is `no index` when the plugin is enabled and installed, and `index off` otherwise. `  dev` is appended for a dev plugin. `  missing` is appended when the folder is absent. Example: `wake  0.1.0  enabled  no index`. JSON `index` stays `missing` or `disabled`. | |
+| P34-03 | `plugin show NAME`, plain stdout, one line. | `<name>  <version or ->  <trusted or untrusted>  <index>` | The index word is the same rule as P34-02. Example: `wake  0.1.0  trusted  no index`. JSON `index` stays `missing` or `disabled`. | |
+| P34-04 | `plugin status`, plain stdout. | No summary line. Warnings only (`plugin_missing`, `plugin_loop_halted`). `--json` is `plugin.status.result`. | | |
+| P34-05 | `plugin log`, plain stdout, a record whose event is not `skipped_source`. The `skipped_source` line is the approved D-14 text. | `<when>  <event> <plugin>/<action>` | `<when>` is the human date. An empty field is an empty word. Example: `2026-11-29 15:04  memory.created wake/run` | |
+| P34-06 | `plugin add`, `plugin trust`, `plugin remove`, when `trust.json` is locked. Stderr. Code `busy`. | `remember: trust.json is locked by another process. Wait a moment and try again.` | `trust.json is locked by another process.` | `Wait a moment and try again.` |
+| P34-07 | Same commands, when `trust.json` cannot be read. Stderr. Code `cannot_open`. | `remember: can't read trust.json. Fix the file or delete it so remember can start a new one.` | `can't read trust.json.` | `Fix the file or delete it so remember can start a new one.` |
+| P34-08 | Same commands, when `trust.json` cannot be written. Stderr. Code `io_error`. | `remember: can't write trust.json. Check the disk or drive, then try again.` | `can't write trust.json.` | `Check the disk or drive, then try again.` |
+| P34-09 | Same commands, when the plugin folder cannot be hashed. Stderr. Code `invalid_argument`. | `remember: the plugin's code can't be checked. Check that the plugin folder and its command can be read.` | `the plugin's code can't be checked.` | `Check that the plugin folder and its command can be read.` |
+| P34-10 | `plugin add`, when the copy into the plugins folder fails. Stderr. Code `io_error`. | `remember: can't copy the plugin folder. Check the disk or drive, then try again.` | `can't copy the plugin folder.` | `Check the disk or drive, then try again.` |
+| P34-11 | `plugin add` and `plugin hook`, when the plugins folder cannot be created. Stderr. Code `io_error`. | `remember: can't create the plugins folder. Check the disk or drive, then try again.` | `can't create the plugins folder.` | `Check the disk or drive, then try again.` |
+| P34-12 | `plugin add --dev`, when the source directory cannot be read. Stderr. Code `cannot_open`. | `remember: can't read the plugin folder. Check that the folder exists and that you can read and write it.` | `can't read the plugin folder.` | `Check that the folder exists and that you can read and write it.` |
+| P34-13 | `plugin add`, when `plugin.json` cannot be read. Stderr. Code `cannot_open`. | `remember: can't read plugin.json. Check that the folder exists and that you can read and write it.` | `can't read plugin.json.` | `Check that the folder exists and that you can read and write it.` |
+| P34-14 | `plugin hook`, when `plugin.json` cannot be written. Stderr. Code `io_error`. | `remember: can't write plugin.json. Check the disk or drive, then try again.` | `can't write plugin.json.` | `Check the disk or drive, then try again.` |
+| P34-15 | `plugin enable`, when `<brain>.d/plugins/<name>/index.json` cannot be updated. Stderr. Code `io_error`. | `remember: can't update index.json. Check the disk or drive, then try again.` | `can't update index.json.` | `Check the disk or drive, then try again.` |
+| P34-16 | `plugin status --ack`, when `<brain>.d/loop-halted.json` cannot be updated. Stderr. Code `io_error`. | `remember: can't update the halt record. Check the disk or drive, then try again.` | `can't update the halt record.` | `Check the disk or drive, then try again.` |
+| P34-17 | `plugin hook`, when `<name>` is already installed as a plugin or a hook. Stderr. Code `invalid_argument`. Exit 1. Settled by Story Weaver 2026-12-20 for Itay's decision A (`decision:open-2026-12-20-pr92-hook-replaces-plugin`). | `remember: "<name>" is already installed, so this hook didn't replace it. To replace it, run 'remember plugin remove <name>' to uninstall it, then run this command again.` | `"<name>" is already installed, so this hook didn't replace it.` | `To replace it, run 'remember plugin remove <name>' to uninstall it, then run this command again.` |
+| P34-18 | `plugin show`, `plugin status` and `plugin trust` of a name that is not installed. Stderr. Code `not_found`. Exit 2. Settled by Story Weaver 2026-12-20 (`decision:open-2026-12-18-pr92-story-weaver-copy`, item 11). `plugin enable` and `plugin disable` do not print this: they print the `setting_unknown` line `unknown setting "plugin.<name>.enabled": plugin <name> isn't installed.` with the fix `Run 'remember settings list' to see all settings.`, exit 2 (Itay decided on 2026-12-22 to keep the settings wording). | `remember: no plugin "<name>" Run 'remember plugin list' to see installed plugins.` | `no plugin "<name>"` | `Run 'remember plugin list' to see installed plugins.` |
+| P34-19 | `plugin add`, `hook`, `remove`, `log`, `enable`, `disable`, `status`, `show` and `trust`, given an option they do not know (same source, item 2). Stderr. Code `usage`. Exit 1. The plain line has no fix, as every usage error; the fix is only in `--json` (`Run 'remember plugin --help' to see how to use it.`). `plugin hook` also prints it for an option in the place of the name (`plugin hook --bogus`); a stray word after the name prints `plugin hook takes one name`, with the same usage fix. APPROVED by Story Weaver 2026-12-22 (`decision:open-2026-12-22-pr92-hook-one-name-copy`). Still unsettled: `plugin hook -- x` prints `unknown option '--'`. `plugin list` takes no arguments: any argument prints `plugin list takes no arguments` instead. | `remember: unknown option '<arg>'` | `unknown option '<arg>'` | `Run 'remember plugin --help' to see how to use it.` |
+| P34-20 | `plugin hook`, when the plugins folder does not let this user create the plugin's folder (EACCES or EPERM). Stderr. Code `cannot_open`. Exit 1. Settled by Story Weaver 2026-12-24 (`decision:2026-12-24-pr92-permission-copy-wording`). | `remember: can't create the plugin's folder because you don't have permission to write in the plugins folder. Give yourself write permission on the plugins folder, then try again.` | `can't create the plugin's folder because you don't have permission to write in the plugins folder.` | `Give yourself write permission on the plugins folder, then try again.` |
+| P34-21 | `plugin hook NAME`, when `plugins/NAME` exists but is not a plugin folder (a stray file, a dangling symlink, a link to a file). Stderr. Code `invalid_argument`. Exit 1. Nothing is touched. Settled by Story Weaver 2026-12-24 (`decision:2026-12-24-pr92-stray-entry-wording`; Itay chose to name the entry, `decision:2026-12-23-pr92-stray-entry-name-it`). | `remember: "plugins/<name>" is there, but it isn't a plugin folder. Move or delete "plugins/<name>", then try again.` | `"plugins/<name>" is there, but it isn't a plugin folder.` | `Move or delete "plugins/<name>", then try again.` |

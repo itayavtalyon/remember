@@ -2,11 +2,11 @@
 
 > **Frozen 2026-10-31.** This log is history. Its answers are Remember entries `decision:2026-10-31-domains`, `decision:2026-10-31-no-sweep-agent` and `decision:2026-10-31-daemon-two-labels`, and the living roadmap is `roadmap:remember`. Where they disagree with this log, they win.
 
-**Status:** Decisions recorded (2026-10-31). Corrects log 018 and log 010 H-18.1. Logs 018, 019 and 010 are not edited.
+**Status:** Decisions recorded (2026-10-31). Corrects log 018 and log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-18.1. Logs 018, 019 and 010 are not edited.
 **Author:** Itay (answers) + Chief Architect (recording)
 **Created:** 2026-10-31
 
-Cross-refs: [010](010-plugins-and-hooks.md), [018](018-v1-roadmap-decisions.md), [019](019-v1-roadmap-round3-decisions.md); remember-mac log 020 (Mac app updates); fortkeeps-markdown log 003 (Scroll distribution).
+Cross-refs: 010 (removed from the repo, Remember `archive:design-log-010-plugins-and-hooks`), [018](018-v1-roadmap-decisions.md), [019](019-v1-roadmap-round3-decisions.md); remember-mac log 020 (Mac app updates); fortkeeps-markdown log 003 (Scroll distribution).
 
 ## Background
 

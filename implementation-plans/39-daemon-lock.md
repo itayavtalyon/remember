@@ -36,7 +36,7 @@ Decisions built (all `state:accepted`, subject:daemon):
 
 Not built here, for context only: decision:2026-11-01-daemon-restart-policy (the `KeepAlive` half; plans 40 and 41 and Mac plans M29 and M30 write the plists), decision:2026-11-01-loser-label-disabled (the callers run `launchctl disable`; plans 40 and 41 and Mac plans M29 and M30), decision:2026-10-31-http-port (moves to the first REST/MCP plan), decision:2026-10-31-daemon-subscribe-protocol and decision:2026-10-31-daemon-event-subscribe (a future plan, see Out of scope).
 
-Legacy context (frozen; a decision wins over a log): design-logs/008 §1–§2 (envelope), design-logs/010 H-Q20, H-Q25, G-07, design-logs/018 V1-18, V1-19, design-logs/020 Q5–Q6.
+Legacy context (frozen; a decision wins over a log): design-logs/008 §1–§2 (envelope), log 010 (archived in Remember: `archive:design-log-010-plugins-and-hooks`) H-Q20, H-Q25, G-07, design-logs/018 V1-18, V1-19, design-logs/020 Q5–Q6.
 
 Spec sections this plan changes:
 
