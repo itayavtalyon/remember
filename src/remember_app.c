@@ -1187,9 +1187,6 @@ static int run(const CliArgs *args)
    cannot tell the command. */
 static const char *reply_noun_verb(const CliArgs *args)
 {
-    if (app_call() != NULL && app_call()->reply_type != NULL) {
-        return app_call()->reply_type;
-    }
     switch (args->command) {
     case CLI_CMD_ADD:
         return "memory.add";

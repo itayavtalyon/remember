@@ -2718,6 +2718,7 @@ TEST(check_installed_is_ok_after_allow_and_untrusted_after_an_edit)
                      PLUGIN_TRUST_OK);
     ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
                      PLUGIN_TRUST_OK);
+    ASSERT_EQ_STATUS(plugin_trust_check_installed(data, NULL, "wake", NULL), PLUGIN_TRUST_OK);
     given_file(data, "plugins/wake/run.sh", "#!/bin/sh\necho changed\n", 0755);
     ASSERT_EQ_STATUS(plugin_trust_check_installed(data, plugins_of(data).p, "wake", NULL),
                      PLUGIN_TRUST_UNTRUSTED);

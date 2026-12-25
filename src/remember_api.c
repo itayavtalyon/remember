@@ -351,8 +351,7 @@ static char *reject(Replier r, const char *noun_verb, DiagCode code, const char 
 }
 
 /* The call the engine runs for row: the CLI's own pipeline over a hand-built CliArgs. */
-static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiBuild *build,
-                     const char *reply_type)
+static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiBuild *build)
 {
     CliArgs args;
     AppCall call;
@@ -375,7 +374,6 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     args.globals.busy_timeout_ms = (int)h->env.pub.busy_timeout_ms;
     args.globals.busy_timeout_set = true;
     args.globals.no_create = (h->env.pub.flags & REMEMBER_FLAG_NO_CREATE) != 0U;
-    call.reply_type = reply_type;
     call.progress = h->env.pub.progress;
     call.progress_ctx = h->env.pub.callback_ctx;
     call.keep_by_authorship = row->command == CLI_CMD_CONFLICT;
@@ -399,8 +397,8 @@ static char *run_row(RememberHandle *h, Replier r, const ApiRow *row, const ApiB
     if (call.cancelled) {
         /* R29-1: the host cancelled, and the write it cancelled was rolled back whole. */
         free(out_buf);
-        return reject(r, reply_type != NULL ? reply_type : row->request, DIAG_CANCELLED,
-                      "the call was cancelled before it finished.", diag_code_fix(DIAG_CANCELLED));
+        return reject(r, row->request, DIAG_CANCELLED, "the call was cancelled before it finished.",
+                      diag_code_fix(DIAG_CANCELLED));
     }
     reply = out_len > 0U ? out_buf : NULL;
     if (reply == NULL) {
@@ -430,7 +428,7 @@ static char *call_row(RememberHandle *h, Replier r, const ApiRow *row)
     if (api_build(row, r.req->data, &build) != 0) {
         return reject_build(r, row->request, &build);
     }
-    reply = run_row(h, r, row, &build, NULL);
+    reply = run_row(h, r, row, &build);
     api_build_free(&build);
     return reply;
 }
