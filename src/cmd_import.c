@@ -6,6 +6,7 @@
 #include "appio.h"
 #include "brain_note.h"
 #include "exit_codes.h"
+#include "fileio.h"
 #include "import_read.h"
 #include "normalize.h"
 #include "output.h"
@@ -112,6 +113,10 @@ static int import_report_io(const char *path, int sys_errno)
 
     if (sys_errno == ENOMEM) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    if (sys_errno == EINVAL) { /* fileio_read_regular: not a regular file */
+        (void)diag_import_not_regular();
         return REMEMBER_ERR;
     }
     errno = sys_errno;
@@ -329,6 +334,10 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
     }
     if (a.from_json != NULL) {
         return import_from_json(s, json, &a, now);
+    }
+    if (fileio_is_not_regular(a.from_db)) { /* SQLite needs a seekable file: not even a FIFO */
+        (void)diag_import_not_regular();
+        return REMEMBER_ERR;
     }
     memset(&result, 0, sizeof(result));
     st = store_import(s, a.from_db, now, import_origin(&a, a.from_db), &result);

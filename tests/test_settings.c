@@ -348,6 +348,7 @@ TEST(user_db_path_follows_remember_user_db_then_xdg_then_home)
     char saved_xdg[REMEMBER_PATH_MAX] = {0};
     char saved_home[REMEMBER_PATH_MAX] = {0};
     char expect[REMEMBER_PATH_MAX];
+    int home_fits = 0;
     const char *home = NULL;
     bool had_user = false;
     bool had_xdg = false;
@@ -393,7 +394,13 @@ TEST(user_db_path_follows_remember_user_db_then_xdg_then_home)
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("XDG_DATA_HOME", "", 1), 0);
     ASSERT_EQ_INT(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
-    (void)snprintf(expect, sizeof(expect), "%s/.remember/user.db", saved_home);
+    home_fits = (strlen(saved_home) + sizeof("/.remember/user.db") <= sizeof(expect)) ? 1 : 0;
+    ASSERT_EQ_INT(home_fits, 1);
+    expect[0] = '\0';
+    if (home_fits == 1) {
+        memcpy(expect, saved_home, strlen(saved_home) + 1U);
+        memcpy(expect + strlen(saved_home), "/.remember/user.db", sizeof("/.remember/user.db"));
+    }
     ASSERT_STREQ(buf, expect);
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)

@@ -266,7 +266,14 @@ static int chain_fill(const JsonValue *array, const Hop *hop, EventCause *out, c
         return -1;
     }
     (void)snprintf(text + len, (size_t)CHAIN_TEXT_CAP - len, "]");
-    (void)snprintf(out->chain_hooks[i], EVENT_HOOK_CAP, "%s", hop->hook);
+    /* hop->hook can point into out->hook, so gcc's -Wrestrict rejects snprintf here; copy the
+       bytes instead (the hook is far shorter than EVENT_HOOK_CAP). */
+    {
+        size_t keep = strnlen(hop->hook, (size_t)EVENT_HOOK_CAP - 1U);
+
+        memcpy(out->chain_hooks[i], hop->hook, keep);
+        out->chain_hooks[i][keep] = '\0';
+    }
     out->nchain = i + 1U;
     return 0;
 }

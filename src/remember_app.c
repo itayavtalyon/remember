@@ -564,7 +564,11 @@ static Store *open_store(const CliArgs *args, int *out_rc)
                              sizeof(err)) != 0) {
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
-        err_msg(code_for_store_text(msg), msg);
+        if (strcmp(msg, REMEMBER_DB_DASH_ERR) == 0) {
+            (void)diag_db_path_dash(msg);
+        } else {
+            err_msg(code_for_store_text(msg), msg);
+        }
         *out_rc = REMEMBER_ERR;
         return NULL;
     }

@@ -3,7 +3,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -333,71 +336,6 @@ void fileio_remove_tree(const char *path)
     (void)nftw(path, remove_one, FTW_FDS, FTW_DEPTH | FTW_PHYS);
 }
 
-int fileio_read_all(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)
-{
-    FILE *f = NULL;
-    char *buf = NULL;
-    size_t cap = 0;
-    size_t n = 0;
-    int closed = 0;
-
-    if (out_bytes == NULL || out_len == NULL || sys_errno == NULL) {
-        return -1;
-    }
-    *out_bytes = NULL;
-    *out_len = 0;
-    errno = 0;
-    /* macOS fopen has no 'e' (O_CLOEXEC) mode; CLI is short-lived. */
-    // NOLINTNEXTLINE(android-cloexec-fopen)
-    f = fopen(path, "rb");
-    if (f == NULL) {
-        goto fail;
-    }
-    for (;;) {
-        size_t want = 0;
-        size_t got = 0;
-
-        if (n + 1U >= cap) {
-            size_t next = (cap == 0U) ? (size_t)READ_FIRST_CAP : (cap * 2U);
-            char *grown = (char *)realloc(buf, next);
-
-            if (grown == NULL) {
-                goto fail; /* realloc sets ENOMEM */
-            }
-            buf = grown;
-            cap = next;
-        }
-        want = cap - n - 1U; /* keep one byte for the NUL */
-        got = fread(buf + n, 1U, want, f);
-        n += got;
-        if (got < want) {
-            break; /* end of file or an error: never read the stream again */
-        }
-    }
-    if (ferror(f) != 0) {
-        goto fail;
-    }
-    closed = fclose(f);
-    f = NULL;
-    if (closed != 0) {
-        goto fail;
-    }
-    buf[n] = '\0';
-    *out_bytes = buf;
-    *out_len = n;
-    return 0;
-
-fail:
-    /* errno was 0 before fopen; a failure that leaves it 0 (a stream error) is EIO. */
-    // NOLINTNEXTLINE(clang-analyzer-unix.Errno)
-    *sys_errno = (errno != 0) ? errno : EIO;
-    if (f != NULL) {
-        (void)fclose(f);
-    }
-    free(buf);
-    return -1;
-}
-
 /* realloc, or NULL at the test fault site "read" (its errno is the seam's). Out of
    fileio_read_regular to keep it under the complexity limit. */
 static char *grow_read_buffer(char *buf, size_t next)
@@ -405,14 +343,44 @@ static char *grow_read_buffer(char *buf, size_t next)
     return FAULT("read") ? NULL : (char *)realloc(buf, next);
 }
 
-/* 0 when the file at fd may be read: a regular file and, when owner_only, owned by the effective
-   user and not writable by group or others. Else the errno to fail with. */
-static int refused_errno(int fd, bool owner_only)
+/* Double the buffer (first call: READ_FIRST_CAP). -1 with errno on overflow or no memory. */
+static int grow_buffer(char **buf, size_t *cap)
+{
+    /* Past SIZE_MAX / 2 the doubling would wrap, so ask for SIZE_MAX: realloc fails with ENOMEM. */
+    size_t doubled = (*cap > SIZE_MAX / 2U) ? SIZE_MAX : (*cap * 2U);
+    size_t next = (*cap == 0U) ? (size_t)READ_FIRST_CAP : doubled;
+    char *grown = grow_read_buffer(*buf, next);
+
+    if (grown == NULL) {
+        return -1; /* realloc sets ENOMEM */
+    }
+    *buf = grown;
+    *cap = next;
+    return 0;
+}
+
+/* True for a FIFO that this process holds non-blocking, so its reads need the poll wait. A pipe
+   reached as /dev/fd/N (a macOS dup) is blocking: its reads wait by themselves and 0 is the end. */
+static bool fd_needs_poll(int fd)
+{
+    struct stat st;
+    int flags = fcntl(fd, F_GETFL);
+
+    if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode) || flags < 0) {
+        return false;
+    }
+    return ((unsigned)flags & (unsigned)O_NONBLOCK) != 0U;
+}
+
+/* 0 when the file at fd may be read: a regular file (or, when allow_pipe, a FIFO) and, when
+   owner_only, owned by the effective user and not writable by group or others. Else the errno to
+   fail with. */
+static int refused_errno(int fd, bool owner_only, bool allow_pipe)
 {
     struct stat st;
     unsigned others_write = (unsigned)S_IWGRP | (unsigned)S_IWOTH;
 
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || (allow_pipe && S_ISFIFO(st.st_mode)))) {
         return EINVAL;
     }
     if (owner_only && (st.st_uid != geteuid() || ((unsigned)st.st_mode & others_write) != 0U)) {
@@ -421,37 +389,122 @@ static int refused_errno(int fd, bool owner_only)
     return 0;
 }
 
-static int read_regular(const char *path, size_t max_bytes, bool owner_only, char **out_bytes,
+/* A FIFO was opened O_NONBLOCK, so a read of 0 bytes is the end only when a writer has been and
+   gone. Wait until there is data or the writer has gone. 1: read again. 0: end of input. -1: error.
+   Linux reports POLLHUP once a writer has come and gone, and not before one came, so a named FIFO
+   with no writer yet waits. macOS never reports POLLHUP on a FIFO: a read of 0 after data is the
+   end, but a writer that connects and sends nothing is not seen, and the wait does not end. */
+enum { FIFO_POLL_MS = 100 };
+
+static int fifo_wait(int fd)
+{
+    struct pollfd watch = {.fd = fd, .events = POLLIN, .revents = 0};
+    int ready = 0;
+
+    /* A bounded wait, not forever: on macOS a wake-up can be missed, and the caller reads again. */
+    ready = poll(&watch, 1, FIFO_POLL_MS);
+    if (ready <= 0) {
+        return (ready < 0 && errno != EINTR) ? -1 : 1; /* a timeout or a signal: read again */
+    }
+    if (((unsigned)watch.revents & (unsigned)POLLIN) == 0U &&
+        ((unsigned)watch.revents & (unsigned)POLLHUP) != 0U) {
+        return 0;
+    }
+    return 1;
+}
+
+enum { READ_AGAIN = -2 };
+
+/* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0
+   bytes before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is
+   as read. */
+static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
+{
+    bool none_yet = false;
+    int waited = 0;
+
+    if (got < 0 && errno == EAGAIN) {
+        none_yet = true;
+    }
+    if (!fifo || !(none_yet || (got == 0 && first))) {
+        return got;
+    }
+    waited = fifo_wait(fd);
+    if (waited < 0) {
+        return -1;
+    }
+    return (waited > 0) ? READ_AGAIN : 0;
+}
+
+/* True when path names a socket: open() on one fails with a system-specific errno, and the
+   caller reports it as a source that cannot be read, like a device. */
+static bool is_socket(const char *path)
+{
+    struct stat st;
+
+    if (stat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISSOCK(st.st_mode) != 0;
+}
+
+bool fileio_is_not_regular(const char *path)
+{
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    bool refused = false;
+
+    if (fd < 0) {
+        return is_socket(path);
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        refused = true;
+    }
+    (void)close(fd);
+    return refused;
+}
+
+typedef struct {
+    bool owner_only;
+    bool allow_pipe;
+} ReadRule;
+
+static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char **out_bytes,
                         size_t *out_len, int *sys_errno)
 {
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    bool fifo = false;
 
     *out_bytes = NULL;
     *out_len = 0;
     if (fd < 0) {
+        int open_errno = errno;
+
+        errno = open_errno;
+        if (is_socket(path)) {
+            errno = EINVAL;
+        }
         goto fail;
     }
-    errno = refused_errno(fd, owner_only);
+    errno = refused_errno(fd, rule.owner_only, rule.allow_pipe);
     if (errno != 0) {
         goto fail;
     }
+    fifo = fd_needs_poll(fd);
     for (;;) {
         ssize_t got = 0;
 
-        if (n + 1U >= cap) {
-            size_t next = (cap == 0U) ? (size_t)READ_FIRST_CAP : (cap * 2U);
-            char *grown = grow_read_buffer(buf, next);
-
-            if (grown == NULL) {
-                goto fail; /* realloc sets ENOMEM */
-            }
-            buf = grown;
-            cap = next;
+        if (n + 1U >= cap && grow_buffer(&buf, &cap) != 0) {
+            goto fail; /* errno is set */
         }
-        got = read(fd, buf + n, cap - n - 1U);
+        got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
+        got = settle_fifo_read(fd, fifo, n == 0U, got);
+        if (got == READ_AGAIN) {
+            continue;
+        }
         if (got < 0) {
             goto fail;
         }
@@ -484,13 +537,19 @@ fail:
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, false, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){false, false}, out_bytes, out_len, sys_errno);
 }
 
 int fileio_read_private(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, true, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){true, false}, out_bytes, out_len, sys_errno);
+}
+
+int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
+                       int *sys_errno)
+{
+    return read_regular(path, max_bytes, (ReadRule){false, true}, out_bytes, out_len, sys_errno);
 }
 
 int fileio_mkdir_parents(char *file_path, int *sys_errno)

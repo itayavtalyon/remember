@@ -1040,6 +1040,7 @@ TEST(store_text_codes_follow_the_locked_split)
     expect_diag(
         code_for_store_text("database path must be a regular file (not :memory: or file: URI)"),
         DIAG_USAGE);
+    expect_diag(code_for_store_text("database path cannot be \"-\"."), DIAG_USAGE);
     expect_diag(code_for_store_text("out of memory"), DIAG_OUT_OF_MEMORY);
     expect_diag(code_for_store_text("database is newer than this remember"), DIAG_NEWER_DATABASE);
     expect_diag(code_for_store_text("unsupported database version"), DIAG_UNSUPPORTED_DATABASE);
