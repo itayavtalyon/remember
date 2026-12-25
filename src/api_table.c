@@ -383,8 +383,12 @@ static bool is_handle_path_member(const char *request, const char *name)
         return strcmp(name, "out") == 0;
     }
     if (strcmp(request, "memory.import") == 0) {
-        return strcmp(name, "from_json") == 0 || strcmp(name, "from_md") == 0 ||
-               strcmp(name, "from_csv") == 0 || strcmp(name, "from_db") == 0;
+        bool from_json = strcmp(name, "from_json") == 0;
+        bool from_md = strcmp(name, "from_md") == 0;
+        bool from_csv = strcmp(name, "from_csv") == 0;
+        bool from_db = strcmp(name, "from_db") == 0;
+
+        return (from_json || from_md || from_csv || from_db) != 0;
     }
     if (strcmp(request, "setting.import") == 0) {
         return strcmp(name, "file") == 0;
