@@ -163,7 +163,7 @@ A memory is found by the positional argument or by `--key KEY`.
 - A string of digits matches `local_id`. The value is the integer, so leading zeros are the number. A value below 1 does not match.
 - Any other positional is `invalid_argument` with the C-01 message and fix in the table above.
 
-There is no memory-locator `--id`, `--local-id`, or `--sync-id`. `conflict accept --id` is the conflict-row id in § Payloads. This binary does not read `REMEMBER_SYNC_ID` or `REMEMBER_ID`, and it does not write a `sync_id` field.
+There is no memory-locator `--id`, `--local-id`, or `--sync-id`. `conflict accept --id` is the conflict-row id in § Payloads. This binary does not read `REMEMBER_SYNC_ID`, and it does not write a `sync_id` field. `REMEMBER_ID` is the hook environment variable in [EVENTS.md](EVENTS.md), not a memory locator.
 
 `local_id` is the integer row id. It appears in CLI memory objects and link stubs.
 

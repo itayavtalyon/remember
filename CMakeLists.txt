@@ -175,8 +175,12 @@ endfunction()
 
 function(remember_apply_coverage target)
     if(REMEMBER_ENABLE_COVERAGE)
-        target_compile_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping)
-        target_link_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping)
+        # atomic counters: threaded tests (plan 29) lose plain increments, and llvm-cov then reads a
+        # branch side that did run as missed
+        target_compile_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping
+                                                 -fprofile-update=atomic)
+        target_link_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping
+                                              -fprofile-update=atomic)
     endif()
 endfunction()
 

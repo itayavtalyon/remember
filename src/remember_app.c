@@ -353,12 +353,15 @@ static void print_command_help(CliCommand topic)
         (void)fprintf(out, "  --include-expired   Also export expired memories\n");
         (void)fprintf(out, "  --include-trash     Also export memories in the Trash\n");
         (void)fprintf(out, "  --exclude-archived  Accepted; no effect until archiving exists\n");
-        (void)fprintf(out,
-                      "  --force             Replace PATH when it exists (md: an export only)\n");
+        (void)fprintf(
+            out,
+            "  --force             Replace PATH if it exists (for md, only an earlier export)\n");
         (void)fprintf(out, "\n");
         (void)fprintf(out, "Live memories by default. A link is exported when both ends are.\n");
-        (void)fprintf(out, "csv also writes <name>.manifest.json beside the file.\n");
-        (void)fprintf(out, "A missing brain fails with cannot_open. Export creates nothing.\n");
+        (void)fprintf(out,
+                      "CSV also writes <name>.manifest.json beside the file. <name> is the file\n"
+                      "name without a final \".csv\".\n");
+        (void)fprintf(out, "If the brain is missing, export fails and doesn't create it.\n");
         (void)fprintf(out, "Human stdout: exported N memories, M links to PATH\n");
         (void)fprintf(out, "JSON: type memory.export.result, data {\"action\":\"exported\","
                            "\"format\":F,\"path\":P,\"count\":N,\"links\":M}\n");
@@ -548,7 +551,11 @@ static Store *open_store(const CliArgs *args, int *out_rc)
     if (util_resolve_db_path(args->globals.db_path, path, sizeof(path), err, sizeof(err)) != 0) {
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
-        err_msg(code_for_store_text(msg), msg);
+        if (strcmp(msg, REMEMBER_DB_DASH_ERR) == 0) {
+            (void)diag_db_path_dash(msg);
+        } else {
+            err_msg(code_for_store_text(msg), msg);
+        }
         *out_rc = REMEMBER_ERR;
         return NULL;
     }

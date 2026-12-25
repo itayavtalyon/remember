@@ -297,6 +297,19 @@ TEST(db_rejects_file_uri)
     free(db);
 }
 
+TEST(db_rejects_dash)
+{
+    CmdResult r;
+    const char *args[] = {"add", "should not store"};
+    r = run_remember("-", args, sizeof(args) / sizeof(args[0]), NULL);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STREQ(r.err, "remember: database path cannot be \"-\". Give a file path for the brain "
+                        "instead, because remember does not read or write a brain through stdin "
+                        "or stdout.\n");
+    ASSERT_TRUE(str_is_blank(r.out));
+    cmd_result_free(&r);
+}
+
 void register_json_db_config_tests(void)
 {
     RUN_TEST(db_flag_isolates_stores);
@@ -306,4 +319,5 @@ void register_json_db_config_tests(void)
     RUN_TEST(second_add_gets_id_two);
     RUN_TEST(db_rejects_memory_uri);
     RUN_TEST(db_rejects_file_uri);
+    RUN_TEST(db_rejects_dash);
 }

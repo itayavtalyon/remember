@@ -7000,7 +7000,7 @@ StoreStatus store_soft_delete_expired(Store *s, const char *actor, const char *n
     }
     rows = (Entry *)calloc(n + 1U, sizeof(*rows));
     if (rows == NULL) {
-        st = STORE_ERR_SQLITE; /* out of memory: the caller maps it like any failed write */
+        st = STORE_ERR_OOM;
         goto fail;
     }
     for (i = 0; i < n; i++) {
@@ -10533,14 +10533,9 @@ static char *import_alias(const char *s)
 {
     char *out = NULL;
 
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wcast-qual"
-#endif
-    out = (char *)s;
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
+    /* The view only reads through the alias and never frees it. Copying the pointer bytes
+       drops the const without a cast, so no compiler needs a warning switched off. */
+    memcpy((void *)&out, (const void *)&s, sizeof out);
     return out;
 }
 

@@ -1957,8 +1957,11 @@ static int hook_stage(const HookSpec *spec, const char *plugins, Slot *slot, cha
     if (made == 2) {
         free(text);
         free(file);
-        (void)diag_error_fix(DIAG_CANNOT_OPEN, "can't create the plugin's folder.",
-                             "Check that the folder exists and that you can read and write it.");
+        (void)diag_error_fix(
+            DIAG_CANNOT_OPEN,
+            "can't create the plugin's folder because you don't have permission to write in the "
+            "plugins folder.",
+            "Give yourself write permission on the plugins folder, then try again.");
         return REMEMBER_ERR;
     }
     if (made != 0 || write_text(file, text) != 0) {

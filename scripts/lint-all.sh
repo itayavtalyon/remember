@@ -318,7 +318,7 @@ if [[ -n "$CLANG_TIDY" ]] && [[ -f "$BUILD_DIR/compile_commands.json" ]]; then
   fi
   for f in "$SRC_DIR"/*.c tests/*.c; do
     [[ -f "$f" ]] || continue
-    if ! "$CLANG_TIDY" -p "$BUILD_DIR" "${EXTRA_ARGS[@]}" "$f" >>"$REPORT_DIR/clang-tidy.txt" 2>&1; then
+    if ! "$CLANG_TIDY" -p "$BUILD_DIR" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} "$f" >>"$REPORT_DIR/clang-tidy.txt" 2>&1; then
       tidy_fail=1
     fi
     if [[ -n "$CLEANER_TIDY" ]] &&
@@ -370,8 +370,8 @@ if [[ "$run_iwyu" -eq 1 ]]; then
       if ! python3 "$IWYU_TOOL" -p "$BUILD_DIR" \
           $(find "$SRC_DIR" -name '*.c' | sort) \
           -- -Xiwyu --error=1 -Xiwyu --no_fwd_decls \
-          "${IWYU_VENDOR_INCLUDES[@]}" \
-          "${IWYU_POSIX_FLAGS[@]}" \
+          ${IWYU_VENDOR_INCLUDES[@]+"${IWYU_VENDOR_INCLUDES[@]}"} \
+          ${IWYU_POSIX_FLAGS[@]+"${IWYU_POSIX_FLAGS[@]}"} \
           >>"$REPORT_DIR/iwyu.txt" 2>&1; then
         iwyu_fail=1
       fi
@@ -379,7 +379,7 @@ if [[ "$run_iwyu" -eq 1 ]]; then
       for f in "$SRC_DIR"/*.c; do
         [[ -f "$f" ]] || continue
         if ! include-what-you-use -Xiwyu --error=1 -Xiwyu --no_fwd_decls \
-            -I"$SRC_DIR" "${IWYU_VENDOR_INCLUDES[@]}" "${IWYU_POSIX_FLAGS[@]}" \
+            -I"$SRC_DIR" ${IWYU_VENDOR_INCLUDES[@]+"${IWYU_VENDOR_INCLUDES[@]}"} ${IWYU_POSIX_FLAGS[@]+"${IWYU_POSIX_FLAGS[@]}"} \
             -std=c11 "$f" \
             >>"$REPORT_DIR/iwyu.txt" 2>&1; then
           iwyu_fail=1

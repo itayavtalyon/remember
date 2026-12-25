@@ -376,7 +376,7 @@ DiagCode code_for_store_text(const char *msg)
     if (strcmp(msg, "invalid database path") == 0 ||
         strcmp(msg, "database path is too long") == 0 || strcmp(msg, "empty database path") == 0 ||
         strcmp(msg, "HOME is not set; pass --db PATH") == 0 ||
-        strcmp(msg, "HOME is not set") == 0 ||
+        strcmp(msg, "HOME is not set") == 0 || strcmp(msg, REMEMBER_DB_DASH_ERR) == 0 ||
         strcmp(msg, "database path must be a regular file (not :memory: or file: URI)") == 0) {
         return DIAG_USAGE;
     }

@@ -3664,7 +3664,7 @@ TEST(plugin_not_found_and_hook_exists_report_out_of_memory)
     free(text);
     text = refusal_output(2, -1);
     ASSERT_TRUE(text != NULL);
-    ASSERT_STR_CONTAINS(text, "plugins/wake is not a plugin folder.");
+    ASSERT_STR_CONTAINS(text, "\"plugins/wake\" is there, but it isn't a plugin folder.");
     free(text);
     home_end(&home);
 }
@@ -3731,10 +3731,16 @@ TEST(plugin_hook_refuses_a_stray_entry_at_the_plugin_path)
     for (i = 0; i < 3; i++) {
         char *out = NULL;
         char *err = NULL;
+        char expect_msg[80];
+        char expect_fix[80];
 
+        (void)snprintf(expect_msg, sizeof(expect_msg),
+                       "\"plugins/%s\" is there, but it isn't a plugin folder.", names[i]);
+        (void)snprintf(expect_fix, sizeof(expect_fix),
+                       "Move or delete \"plugins/%s\", then try again.", names[i]);
         ASSERT_EQ_INT(run_at(&home, false, hook[i], 7, &out, &err), 1);
-        ASSERT_STR_CONTAINS(err, "is not a plugin folder.");
-        ASSERT_STR_CONTAINS(err, "Move or delete it, then try again.");
+        ASSERT_STR_CONTAINS(err, expect_msg);
+        ASSERT_STR_CONTAINS(err, expect_fix);
         ASSERT_TRUE(strstr(err, "already installed") == NULL);
         drop_run(&out, &err);
         (void)snprintf(path, sizeof(path), "%s/%s", plugins, names[i]);
@@ -4251,7 +4257,10 @@ TEST(plugin_hook_in_a_plugins_folder_it_cannot_write_names_the_permission)
     ASSERT_EQ_INT(mkdir(plugins, 0500), 0);
     allow_yes();
     ASSERT_EQ_INT(run_at(&home, false, hook, 7, &out, &err), 1);
-    ASSERT_STR_CONTAINS(err, "can't create the plugin's folder.");
+    ASSERT_STR_CONTAINS(err, "can't create the plugin's folder because you don't have permission "
+                             "to write in the plugins folder.");
+    ASSERT_STR_CONTAINS(err,
+                        "Give yourself write permission on the plugins folder, then try again.");
     ASSERT_STR_NOT_CONTAINS(err, "can't write plugin.json.");
     ASSERT_EQ_INT(chmod(plugins, 0700), 0);
     drop_run(&out, &err);

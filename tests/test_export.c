@@ -29,6 +29,24 @@ enum {
     FAULT_PAD = 7,
 };
 
+/* Join a directory and a name with "/" by copying bytes: snprintf's %s can trip gcc's
+   -Wformat-truncation because it cannot bound the inputs. The test asserts both fit; when they
+   do not, the result is the empty string and the assert has already failed the test. */
+static void join_path(char *dst, size_t cap, const char *dir, const char *name)
+{
+    size_t used = strlen(dir);
+    size_t rest = strlen(name);
+
+    ASSERT_TRUE(used + 1U + rest < cap);
+    if (used + 1U + rest >= cap) {
+        dst[0] = '\0';
+        return;
+    }
+    memcpy(dst, dir, used + 1U);
+    dst[used] = '/';
+    memcpy(dst + used + 1U, name, rest + 1U);
+}
+
 /* The test CLI's fixed ids stop the clock, so exported_at is FIXTURE_AT. */
 static CmdResult export_run(const char *db, const char *const *args, size_t nargs)
 {
@@ -665,9 +683,9 @@ static void list_tree(const char *dir, char *buf, size_t cap)
             struct stat st;
 
             /* d_type is not in the POSIX dirent this tree builds with. */
-            (void)snprintf(file, sizeof file, "%s/%s", path, ent->d_name);
+            join_path(file, sizeof file, path, ent->d_name);
             if (stat(file, &st) == 0 && S_ISREG(st.st_mode)) {
-                (void)snprintf(names[n++], sizeof names[0], "%s/%s", subs[i], ent->d_name);
+                join_path(names[n++], sizeof names[0], subs[i], ent->d_name);
             }
         }
         (void)closedir(d);
@@ -953,8 +971,10 @@ TEST(export_md_force_replaces_only_an_export)
                        "--from-md <folder>.\n");
         }
         r = export_run(g.db, args, sizeof args / sizeof args[0]);
-        (void)snprintf(want, sizeof want,
-                       "remember: --force replaces only a remember export folder: %s\n", paths[i]);
+        (void)snprintf(
+            want, sizeof want,
+            "remember: --force replaces only a remember export folder, and \"%s\" isn't one\n",
+            paths[i]);
         ASSERT_EQ_INT(r.exit_code, 1);
         ASSERT_STREQ(r.err, want);
         cmd_result_free(&r);
@@ -1022,8 +1042,11 @@ TEST(export_out_is_never_the_brain)
             char want[TEXT_BUF];
             CmdResult r = export_run(g.db, args, sizeof args / sizeof args[0]);
 
-            (void)snprintf(want, sizeof want, "remember: --out is the brain file: %s\n",
-                           cases[i].named);
+            (void)snprintf(
+                want, sizeof want,
+                "remember: \"%s\" is the brain, one of its -wal, -shm or -journal files, or a link "
+                "to one. Export to another path.\n",
+                cases[i].named);
             ASSERT_EQ_INT(r.exit_code, 1);
             ASSERT_STREQ(r.err, want);
             cmd_result_free(&r);
@@ -1445,7 +1468,7 @@ TEST(export_help)
         "--include-expired",
         "--include-trash",
         "--exclude-archived",
-        "--force             Replace PATH when it exists (md: an export only)",
+        "--force             Replace PATH if it exists (for md, only an earlier export)",
         "memory.export.result"};
     size_t i = 0;
     CmdResult r = run_remember(db, general, sizeof general / sizeof general[0], NULL);

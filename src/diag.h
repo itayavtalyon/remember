@@ -277,8 +277,10 @@ int diag_plugin_not_found(const char *name);
    again. */
 int diag_plugin_hook_exists(const char *name);
 
-/* plugin hook NAME when plugins/NAME exists but is not a plugin folder (P34-21, draft).
-   message: plugins/<name> is not a plugin folder.   fix: Move or delete it, then try again.
+/* plugin hook NAME when plugins/NAME exists but is not a plugin folder (P34-21;
+   decision:2026-12-24-pr92-stray-entry-wording).
+   message: "plugins/<name>" is there, but it isn't a plugin folder.
+   fix: Move or delete "plugins/<name>", then try again.
    Code invalid_argument. */
 int diag_plugin_hook_stray(const char *name);
 
@@ -297,6 +299,19 @@ typedef struct {
     const char *path;
     const char *name;
 } DiagUnknownField;
+
+/*
+ * A database path of "-" (--db, REMEMBER_DB or default-db): usage error with message as given
+ * (REMEMBER_DB_DASH_ERR) and the settled fix. Returns 0, or -1 when the error cannot be written.
+ */
+int diag_db_path_dash(const char *message);
+
+/*
+ * An import source remember cannot import: a device such as /dev/zero, a folder or a socket for
+ * --from-json; anything but a regular file for --from-db. Error code import_parse; wording C-45
+ * (COPY-PENDING.md). Returns 0, or -1 when the error cannot be written.
+ */
+int diag_import_not_regular(void);
 
 /*
  * C-35. Warn once for this path, or once for stdin. The caller keeps reading.

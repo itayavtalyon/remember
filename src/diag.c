@@ -818,13 +818,17 @@ int diag_plugin_hook_exists(const char *name)
 
 int diag_plugin_hook_stray(const char *name)
 {
-    char *message = str_fmt("plugins/%s is not a plugin folder.", name);
+    char *message = str_fmt("\"plugins/%s\" is there, but it isn't a plugin folder.", name);
+    char *fix = str_fmt("Move or delete \"plugins/%s\", then try again.", name);
 
-    if (message == NULL) {
+    if (message == NULL || fix == NULL) {
+        free(message);
+        free(fix);
         return diag_error(DIAG_OUT_OF_MEMORY, "out of memory");
     }
-    (void)diag_error_fix(DIAG_INVALID_ARGUMENT, message, "Move or delete it, then try again.");
+    (void)diag_error_fix(DIAG_INVALID_ARGUMENT, message, fix);
     free(message);
+    free(fix);
     return 0;
 }
 
@@ -965,6 +969,21 @@ int diag_schema_too_new_error(StoreSchemaGap gap, const char *cli_version)
     schema_too_new_text(&gap, cli_version, &text);
     return diag_error_detail(DIAG_SCHEMA_TOO_NEW, text.message, k_fix[DIAG_SCHEMA_TOO_NEW],
                              text.fields, text.nfields);
+}
+
+int diag_db_path_dash(const char *message)
+{
+    return diag_error_split(
+        DIAG_USAGE,
+        (DiagSplit){.message = message,
+                    .fix = "Give a file path for the brain instead, because remember does not "
+                           "read or write a brain through stdin or stdout."});
+}
+
+int diag_import_not_regular(void)
+{
+    return diag_error_fix(DIAG_IMPORT_PARSE, "the import source isn't a file remember can import.",
+                          "Pass a file. --from-json can also read a pipe.");
 }
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); used by tests and later readers */

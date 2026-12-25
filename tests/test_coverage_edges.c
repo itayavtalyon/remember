@@ -164,6 +164,33 @@ TEST(util_resolve_path_too_long)
     ASSERT_STR_CONTAINS(err, "too long");
 }
 
+TEST(util_resolve_rejects_dash)
+{
+    char buf[32];
+    char err[128];
+    ASSERT_EQ_INT(util_resolve_db_path("-", buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path cannot be \"-\".");
+    ASSERT_EQ_INT(util_resolve_db_path("-x", buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_STREQ(buf, "-x");
+}
+
+/* The same refusal for REMEMBER_DB=- and a "-" line in default-db (decision 2026-12-20). */
+TEST(util_resolve_rejects_dash_from_env_and_default_db)
+{
+    GivenHome h;
+    char buf[REMEMBER_PATH_MAX];
+    char err[128];
+
+    given_home(&h, "-\n");
+    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path cannot be \"-\".");
+    ASSERT_EQ_INT(setenv("REMEMBER_DB", "-", 1), 0);
+    err[0] = '\0';
+    ASSERT_EQ_INT(util_resolve_db_path(NULL, buf, sizeof(buf), err, sizeof(err)), -1);
+    ASSERT_STREQ(err, "database path cannot be \"-\".");
+    given_home_release(&h);
+}
+
 TEST(util_resolve_home_missing)
 {
     char buf[REMEMBER_PATH_MAX];
@@ -1363,6 +1390,8 @@ void register_coverage_edges_tests(void)
     RUN_TEST(util_resolve_zero_buflen_fails);
     RUN_TEST(util_resolve_empty_env_falls_through_to_home);
     RUN_TEST(util_resolve_path_too_long);
+    RUN_TEST(util_resolve_rejects_dash);
+    RUN_TEST(util_resolve_rejects_dash_from_env_and_default_db);
     RUN_TEST(util_resolve_home_missing);
     RUN_TEST(util_resolve_home_empty);
     RUN_TEST(util_resolve_default_path_buffer_too_small);
