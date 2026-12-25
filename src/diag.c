@@ -863,6 +863,21 @@ int diag_schema_too_new_error(StoreSchemaGap gap, const char *cli_version)
                              text.fields, text.nfields);
 }
 
+int diag_db_path_dash(const char *message)
+{
+    return diag_error_split(
+        DIAG_USAGE,
+        (DiagSplit){.message = message,
+                    .fix = "Give a file path for the brain instead, because remember does not "
+                           "read or write a brain through stdin or stdout."});
+}
+
+int diag_import_not_regular(void)
+{
+    return diag_error_fix(DIAG_IMPORT_PARSE, "the import source isn't a file remember can import.",
+                          "Pass a file. --from-json can also read a pipe.");
+}
+
 /* cppcheck-suppress staticFunction ; public API (diag.h); used by tests and later readers */
 int diag_unknown_field(DiagUnknownField field)
 {

@@ -383,3 +383,11 @@ Plan 30 approved 2026-11-22 (`decision:open-2026-11-17-plan30-plugin-keys-copy`,
 Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
+
+## import_parse, source is not a file remember can import (approved)
+
+**C-45. APPROVED 2026-12-22** (Story Weaver, `decision:open-2026-12-20-pr98-story-weaver-copy`, section "Story Weaver settled copy (2026-12-22)"). Code `import_parse`, one message for both flags, no path. Message `the import source isn't a file remember can import.` Fix `Pass a file. --from-json can also read a pipe.` Plain: `remember: the import source isn't a file remember can import. Pass a file. --from-json can also read a pipe.` `import --from-json` refuses a device, a folder or a socket, and reads a regular file or a pipe. `import --from-db` refuses everything but a regular file, a FIFO included, because SQLite needs a seekable file.
+
+## usage, database path of "-" (approved)
+
+**C-46. APPROVED 2026-12-20** (Story Weaver, `decision:open-2026-12-19-pr98-db-dash-scope`, section "Story Weaver settled copy (2026-12-20)"; Itay chose A: one message for `--db -`, `REMEMBER_DB=-` and a `-` line in `~/.remember/default-db`). Code `usage`. Message `database path cannot be "-".` Fix `Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.` Plain: `remember: database path cannot be "-". Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.`

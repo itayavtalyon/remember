@@ -111,10 +111,20 @@ static void given_repeated(char *buf, size_t cap, const char *unit, const char *
     }
 }
 
-/* a, then b, into buf. */
+/* a, then b, into buf, which must not overlap a or b. When they do not fit, buf is the empty
+   string and the assert has already failed the test. */
 static void given_join(char *buf, size_t cap, const char *a, const char *b)
 {
-    (void)snprintf(buf, cap, "%s%s", a, b);
+    size_t used = strlen(a);
+    size_t rest = strlen(b);
+
+    ASSERT_TRUE(used + rest < cap);
+    if (used + rest >= cap) {
+        buf[0] = '\0';
+        return;
+    }
+    memcpy(buf, a, used + 1U);
+    memcpy(buf + used, b, rest + 1U);
 }
 
 /* ---- tokens (E2.2 steps 1-3) ------------------------------------------- */
@@ -251,11 +261,13 @@ TEST(search_tokens_cap_before_the_fold)
     /* Samekh + 63 tsere fill the 64 code points, so the pe after them is cut;
        then the fold removes the marks (E2.2 step 2 before step 3). */
     char query[QUERY_CAP];
+    char head[QUERY_CAP];
     char marks[QUERY_CAP];
     static const char *const want[] = {"\xd7\xa1"};
 
     given_repeated(marks, sizeof marks, "\xd6\xb5", "", SEARCH_TOKEN_CPS_MAX - 1);
-    (void)snprintf(query, sizeof query, "\xd7\xa1%s\xd7\xa4", marks);
+    given_join(head, sizeof head, "\xd7\xa1", marks);
+    given_join(query, sizeof query, head, "\xd7\xa4");
     assert_tokens(query, want, COUNT_OF(want));
 }
 

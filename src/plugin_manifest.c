@@ -1236,6 +1236,7 @@ static void fold_tag_patterns(PluginManifest *man, const char *path, char *rows,
     for (i = 0; i < count; i++) {
         char *pattern = rows + (i * (size_t)PLUGIN_TAG_CAP);
         char folded[REMEMBER_TOKEN_MAX + 1];
+        size_t keep = 0;
 
         if (normalize_tag(pattern, folded, sizeof(folded)) != NORM_OK) {
             char child[PLUGIN_PATH_CAP];
@@ -1244,7 +1245,9 @@ static void fold_tag_patterns(PluginManifest *man, const char *path, char *rows,
             err_must_be(man, "R2.21", child, k_tag_pattern_what);
             continue;
         }
-        (void)snprintf(pattern, (size_t)PLUGIN_TAG_CAP, "%s", folded);
+        keep = strnlen(folded, (size_t)PLUGIN_TAG_CAP - 1U);
+        memcpy(pattern, folded, keep);
+        pattern[keep] = '\0';
     }
 }
 
@@ -1824,7 +1827,7 @@ static void check_persistent(PluginManifest *man, size_t nactions)
             first = &man->entries[i].run;
             entry_pointer(first_path, man, i, nactions);
         } else if (!commands_equal(first, &man->entries[i].run)) {
-            char path[PLUGIN_PATH_CAP];
+            char path[PLUGIN_PATH_CAP + sizeof("/run/command")]; /* entry + suffix, no truncation */
             char entry[PLUGIN_PATH_CAP];
 
             entry_pointer(entry, man, i, nactions);
