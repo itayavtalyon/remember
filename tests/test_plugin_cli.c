@@ -8,6 +8,7 @@
 #include "plugin_settings.h"
 #include "plugin_trust.h"
 #include "register.h"
+#include "remember.h"
 #include "remember_app.h"
 #include "remember_env.h"
 #include "settings.h"

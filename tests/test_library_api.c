@@ -1155,6 +1155,17 @@ static bool counting_confirm(void *ctx, const char *kind, const char *name, cons
     return true;
 }
 
+static void write_demo_plugin(const char *folder)
+{
+    char manifest[640];
+
+    ASSERT_EQ_INT(mkdir(folder, 0700), 0);
+    (void)snprintf(manifest, sizeof(manifest), "%s/plugin.json", folder);
+    harness_write_file(manifest, "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"demo\","
+                                 "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[" ACTION(
+                                     ALL_TYPES, "") "]}");
+}
+
 TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5)
 {
     Fixture f;
@@ -1162,26 +1173,14 @@ TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5)
     char *reply = NULL;
     int rc = 0;
     char folder[512];
-    char manifest[640];
     char request[768];
-    FILE *fp = NULL;
 
     given_fixture(&f);
     f.env.capabilities = REMEMBER_CAP_PROCESSES;
     harness_install_hooker(ACTION(ALL_TYPES, ""));
     h = given_handle(&f);
     (void)snprintf(folder, sizeof(folder), "%s/demo-plugin", f.data_dir);
-    ASSERT_EQ_INT(mkdir(folder, 0700), 0);
-    (void)snprintf(manifest, sizeof(manifest), "%s/plugin.json", folder);
-    fp = fopen(manifest, "w");
-    ASSERT_TRUE(fp != NULL);
-    if (fp != NULL) {
-        ASSERT_TRUE(fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"demo\","
-                          "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[" ACTION(
-                              ALL_TYPES, "") "]}",
-                          fp) >= 0);
-        ASSERT_EQ_INT(fclose(fp), 0);
-    }
+    write_demo_plugin(folder);
     (void)snprintf(request, sizeof(request),
                    "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.add\","
                    "\"data\":{\"dir\":\"%s\"}}",
@@ -1221,9 +1220,7 @@ TEST(plugin_rows_with_a_confirm_callback_ask_and_install)
     int rc = 0;
     char *error_json = NULL;
     char folder[512];
-    char manifest[640];
     char request[768];
-    FILE *fp = NULL;
 
     given_fixture(&f);
     f.env.capabilities = REMEMBER_CAP_PROCESSES;
@@ -1233,17 +1230,7 @@ TEST(plugin_rows_with_a_confirm_callback_ask_and_install)
     (void)mkdir(f.xdg, 0700);
     (void)mkdir(f.data_dir, 0700);
     (void)snprintf(folder, sizeof(folder), "%s/demo-plugin", f.data_dir);
-    ASSERT_EQ_INT(mkdir(folder, 0700), 0);
-    (void)snprintf(manifest, sizeof(manifest), "%s/plugin.json", folder);
-    fp = fopen(manifest, "w");
-    ASSERT_TRUE(fp != NULL);
-    if (fp != NULL) {
-        ASSERT_TRUE(fputs("{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"demo\","
-                          "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[" ACTION(
-                              ALL_TYPES, "") "]}",
-                          fp) >= 0);
-        ASSERT_EQ_INT(fclose(fp), 0);
-    }
+    write_demo_plugin(folder);
     (void)snprintf(request, sizeof(request),
                    "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.add\","
                    "\"data\":{\"dir\":\"%s\"}}",
@@ -1269,9 +1256,10 @@ TEST(plugin_enable_null_confirm_does_not_ask)
     h = given_handle(&f);
     ASSERT_TRUE(h != NULL);
     reply = api_call_rc(h, REQ("plugin.enable", "{\"name\":\"hooker\",\"scope\":\"brain\"}"), &rc);
-    ASSERT_STR_PREFIX(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
-                             "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":"
-                             "\"brain\"}}");
+    ASSERT_STR_PREFIX(reply,
+                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
+                      "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":"
+                      "\"brain\"}}");
     ASSERT_EQ_INT(rc, 0);
     free(reply);
     reply = call(h, REQ("setting.get",
@@ -1395,9 +1383,9 @@ TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists)
 TEST(archive_unarchive_sync_rows_answer_unknown_request_type)
 {
     static const char *const k_types[] = {
-        "memory.archive", "memory.unarchive", "sync.pull",       "sync.peers",   "daemon.install",
-        "plugin.reindex", "plugin.test",      "plugin.rerun",    "dispatch",
-        "help",           "version",          "settings.export", "daemon",       "device.set"};
+        "memory.archive", "memory.unarchive", "sync.pull",    "sync.peers", "daemon.install",
+        "plugin.reindex", "plugin.test",      "plugin.rerun", "dispatch",   "help",
+        "version",        "settings.export",  "daemon",       "device.set"};
     Fixture f;
     RememberHandle *h = NULL;
     size_t i = 0;
@@ -2339,9 +2327,9 @@ TEST(a_call_keeps_its_reply_type_while_another_thread_finishes_a_call)
     free(reply);
     atomic_store(&gate.release, 1);
     ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
-    ASSERT_STR_PREFIX(job.reply,
-                      "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
-                      "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":\"brain\"}");
+    ASSERT_STR_PREFIX(
+        job.reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"plugin.enable."
+                   "result\",\"data\":{\"name\":\"hooker\",\"enabled\":true,\"scope\":\"brain\"}");
     free(job.reply);
     remember_close(a);
     remember_close(b);

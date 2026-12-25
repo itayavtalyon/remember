@@ -2410,9 +2410,8 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
         if (util_resolve_data_dir(app_env(), dir, sizeof(dir), err, sizeof(err)) == 0) {
             resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
         }
-        status = resolved != 0
-                     ? PLUGIN_TRUST_UNTRUSTED
-                     : plugin_trust_check_installed(dir, plugins, name, search_path);
+        status = resolved != 0 ? PLUGIN_TRUST_UNTRUSTED
+                               : plugin_trust_check_installed(dir, plugins, name, search_path);
     }
     if (status == PLUGIN_TRUST_OK) {
         return 0;

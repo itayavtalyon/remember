@@ -15,6 +15,7 @@
 #include "plugin_manifest.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
+#include "remember.h"
 #include "remember_env.h"
 #include "settings.h"
 #include "store.h"
