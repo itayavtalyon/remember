@@ -24,6 +24,7 @@
 
 /* Process-wide SQLite library init (decision:open-2026-12-19-pr94-sqlite-init-race). Not
    _Thread_local: every thread must share one sqlite3_initialize. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static pthread_once_t g_sqlite_library_once = PTHREAD_ONCE_INIT;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static int g_sqlite_library_init_rc = SQLITE_OK;
