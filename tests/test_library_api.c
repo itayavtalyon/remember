@@ -2183,7 +2183,8 @@ TEST(two_handles_keep_their_own_state_across_interleaved_calls)
                          "\"request_id\":\"req-b2\",\"data\":{\"body\":\"from b\",\"bbb\":2}}");
     ASSERT_STR_CONTAINS(reply, "\"request_id\":\"req-b2\",\"data\":{\"action\":\"created\"");
     ASSERT_STR_CONTAINS(reply, "\"detail\":{\"field\":\"bbb\"}");
-    ASSERT_STR_NOT_CONTAINS(reply, "aaa");
+    /* the field name, not bare letters: a random hex id can contain "aaa" */
+    ASSERT_STR_NOT_CONTAINS(reply, "\"field\":\"aaa\"");
     remember_free(reply);
     atomic_store(&gate.release, 1);
     ASSERT_EQ_INT(pthread_join(thread, NULL), 0);
@@ -2192,7 +2193,7 @@ TEST(two_handles_keep_their_own_state_across_interleaved_calls)
                       "result\",\"request_id\":\"req-a\",\"data\":{\"setting\":{");
     ASSERT_STR_CONTAINS(job.reply, "\"warnings\":[{\"code\":\"unknown_field\"");
     ASSERT_STR_CONTAINS(job.reply, "\"detail\":{\"field\":\"aaa\"}");
-    ASSERT_STR_NOT_CONTAINS(job.reply, "bbb");
+    ASSERT_STR_NOT_CONTAINS(job.reply, "\"field\":\"bbb\"");
     ASSERT_STR_NOT_CONTAINS(job.reply, "not_found");
     free(job.reply);
     remember_close(a);
