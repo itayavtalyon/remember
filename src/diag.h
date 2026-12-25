@@ -277,6 +277,19 @@ typedef struct {
 } DiagUnknownField;
 
 /*
+ * A database path of "-" (--db, REMEMBER_DB or default-db): usage error with message as given
+ * (REMEMBER_DB_DASH_ERR) and the settled fix. Returns 0, or -1 when the error cannot be written.
+ */
+int diag_db_path_dash(const char *message);
+
+/*
+ * An import source remember cannot import: a device such as /dev/zero, a folder or a socket for
+ * --from-json; anything but a regular file for --from-db. Error code import_parse; wording C-45
+ * (COPY-PENDING.md). Returns 0, or -1 when the error cannot be written.
+ */
+int diag_import_not_regular(void);
+
+/*
  * C-35. Warn once for this path, or once for stdin. The caller keeps reading.
  * Plain is the file line or the stdin line. JSON code is unknown_field.
  * detail is field, then where (the path, or stdin). Returns -1 when name is

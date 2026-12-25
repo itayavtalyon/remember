@@ -384,11 +384,18 @@ Still a draft:
 
 - A size bound in the C-05 range line prints the largest exact unit among `B`, `KiB`, `MiB`: `can be 1KiB to 4MiB; you gave 5MiB.`
 
+## import_parse, source is not a file remember can import (approved)
+
+**C-45. APPROVED 2026-12-22** (Story Weaver, `decision:open-2026-12-20-pr98-story-weaver-copy`, section "Story Weaver settled copy (2026-12-22)"). Code `import_parse`, one message for both flags, no path. Message `the import source isn't a file remember can import.` Fix `Pass a file. --from-json can also read a pipe.` Plain: `remember: the import source isn't a file remember can import. Pass a file. --from-json can also read a pipe.` `import --from-json` refuses a device, a folder or a socket, and reads a regular file or a pipe. `import --from-db` refuses everything but a regular file, a FIFO included, because SQLite needs a seekable file.
+
+## usage, database path of "-" (approved)
+
+**C-46. APPROVED 2026-12-20** (Story Weaver, `decision:open-2026-12-19-pr98-db-dash-scope`, section "Story Weaver settled copy (2026-12-20)"; Itay chose A: one message for `--db -`, `REMEMBER_DB=-` and a `-` line in `~/.remember/default-db`). Code `usage`. Message `database path cannot be "-".` Fix `Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.` Plain: `remember: database path cannot be "-". Give a file path for the brain instead, because remember does not read or write a brain through stdin or stdout.`
+
 ## Plan 23a (approved)
 
 Settled by Story Weaver, 2026-12-20 (`decision:open-2026-12-15-plan-23a`): the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
 
 | Status | Code | Text | Where |
 |---|---|---|---|
-| APPROVED (Story Weaver, 2026-12-22, `decision:2026-12-22-pr96-skipped-entry-wording`) | `import_entry_skipped` (warning) | `"<entry>" was skipped because it is <what>.` with `<what>` per reason: `symlink` is `a symlink, and remember doesn't follow symlinks`; `directory` is `a folder`; `device` is `a device file` (also used for a socket, `decision:2026-12-23-pr96-socket-reason-device`; "because it is a device file" reads a little odd for a socket, Story Weaver to confirm). Plain adds `remember: warning: `. No fix. JSON `detail` `{entry, reason}` keeps the bare reason code. | `diag_import_entry_skipped` in `src/diag.c`; `--from-md`. |
-| DRAFT (Itay, 2026-12-23; Story Weaver writes the final words: `decision:open-2026-12-23-pr96-not-text-wording`) | `import_entry_skipped` (warning), reason `not_text` | `"<entry>" was skipped because it is not text (it isn't valid UTF-8).` Same pattern as the other reasons. Detail `{entry, reason}` with reason `not_text`. Note: the socket case reuses the `device` sentence (`a device file`); check that it reads right for a socket. | `k_entry_skipped` in `src/diag.c`; `--from-md` (a folder file with bad UTF-8 and no NUL byte). |
+| APPROVED (Story Weaver, 2026-12-22, `decision:2026-12-22-pr96-skipped-entry-wording`; device and `not_text` settled 2026-12-24, `decision:2026-12-24-pr96-not-text-wording`) | `import_entry_skipped` (warning) | `"<entry>" was skipped because it is <what>.` with `<what>` per reason: `symlink` is `a symlink, and remember doesn't follow symlinks`; `directory` is `a folder`; `device` is `not a file, folder, or symlink that remember can import` (also used for a socket and a vanished entry, `decision:2026-12-23-pr96-socket-reason-device`); `not_text` is `not text that remember can read`. Plain adds `remember: warning: `. No fix. JSON `detail` `{entry, reason}` keeps the bare reason code. | `diag_import_entry_skipped` in `src/diag.c`; `--from-md`. |

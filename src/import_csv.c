@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -386,7 +387,7 @@ int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno)
         return -1;
     }
     memset(doc, 0, sizeof(*doc));
-    if (fileio_read_all(path, &bytes, &len, sys_errno) != 0) {
+    if (fileio_read_source(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
         return -1;
     }
     *sys_errno = ENOMEM; /* every later -1 is out of memory */

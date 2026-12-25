@@ -1,12 +1,21 @@
+#include "fileio.h"
 #include "fixture_roundtrip.h"
 #include "harness.h"
 #include "normalize.h"
 #include "register.h"
 #include "test.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 /*
  * Plan 23 import formats (suite import_formats). Stage 2: memories through
@@ -20,6 +29,7 @@ enum {
     LINE_BUF = 128,
     LABEL_BUF = 80,
     ORIGIN_MAX_LEN = 64,
+    SOCK_PATH_BUF = 64,
     WIDE_VV_DEVICES = 200,
     VV_MEMBER_BYTES = 48
 };
@@ -1952,6 +1962,312 @@ TEST(import_json_missing_file_names_the_path)
     free(dst);
 }
 
+/* Read the export document a FIFO test sends, from a file written by write_one_memory_json. */
+static void read_doc(const char *path, char *doc, size_t size)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = 0;
+
+    ASSERT_TRUE(fd >= 0);
+    n = read(fd, doc, size - 1U);
+    ASSERT_TRUE(n > 0);
+    (void)close(fd);
+}
+
+/* A source that is neither a regular file nor a pipe (a device, a folder) is refused before any
+   read, so an endless source cannot fill memory (decision 2026-12-20). */
+static void then_import_refuses(const char *dst, const char *const flag_and_src[2])
+{
+    const char *args[] = {"import", flag_and_src[0], flag_and_src[1]};
+    CmdResult r = run_remember(dst, args, 3, NULL);
+
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STREQ(r.err, "remember: the import source isn't a file remember can import. Pass a "
+                        "file. --from-json can also read a pipe.\n");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "0");
+}
+
+TEST(import_json_refuses_dev_zero)
+{
+    char *dst = open_empty_brain();
+    const char *json_args[] = {"--json", "import", "--from-json", "/dev/zero"};
+    CmdResult j = run_remember(dst, json_args, 4, NULL);
+
+    ASSERT_STR_CONTAINS(j.out, "\"message\":\"the import source isn't a file remember can "
+                               "import.\"");
+    ASSERT_STR_CONTAINS(j.out, "\"fix\":\"Pass a file. --from-json can also read a pipe.\"");
+    cmd_result_free(&j);
+
+    then_import_refuses(dst, (const char *const[]){"--from-json", "/dev/zero"});
+    free(dst);
+}
+
+/* The pipe allowance is the import's alone: fileio_read_regular still refuses a FIFO. */
+TEST(read_regular_still_refuses_a_fifo)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-fifo2.json");
+    char *bytes = NULL;
+    size_t len = 0;
+    int err = 0;
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    ASSERT_EQ_INT(fileio_read_regular(fifo, 16U, &bytes, &len, &err), -1);
+    ASSERT_EQ_INT(err, EINVAL);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+
+/* --from-db needs a seekable regular file, so it refuses a FIFO too. */
+TEST(import_db_refuses_a_fifo_a_device_and_a_folder)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-dbfifo.db");
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    then_import_refuses(dst, (const char *const[]){"--from-db", fifo});
+    then_import_refuses(dst, (const char *const[]){"--from-db", "/dev/zero"});
+    then_import_refuses(dst, (const char *const[]){"--from-db", "/"});
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+
+/* A socket is a source remember cannot import, with the same message as a device. */
+TEST(import_refuses_a_socket)
+{
+    char *dst = open_empty_brain();
+    char dir[] = "/tmp/rmbrXXXXXX";
+    char path[SOCK_PATH_BUF];
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    int fd = -1;
+
+    ASSERT_TRUE(mkdtemp(dir) != NULL);
+    ASSERT_TRUE(snprintf(path, sizeof path, "%s/s", dir) > 0);
+    ASSERT_TRUE(strlen(path) < sizeof addr.sun_path);
+    (void)strncpy(addr.sun_path, path, sizeof addr.sun_path - 1U);
+    /* NOLINTNEXTLINE(android-cloexec-socket) no SOCK_CLOEXEC on macOS */
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_TRUE(fd >= 0);
+    if (fd >= 0) {
+        ASSERT_EQ_INT(bind(fd, (const struct sockaddr *)&addr, sizeof addr), 0);
+        then_import_refuses(dst, (const char *const[]){"--from-json", path});
+        then_import_refuses(dst, (const char *const[]){"--from-db", path});
+        (void)close(fd);
+    }
+    (void)unlink(path);
+    (void)rmdir(dir);
+    free(dst);
+}
+
+TEST(import_json_refuses_a_folder)
+{
+    char *dst = open_empty_brain();
+
+    then_import_refuses(dst, (const char *const[]){"--from-json", "/"});
+    free(dst);
+}
+
+/* The writer end of a FIFO that sends doc in two writes with a pause between, after the
+   reader has had time to open and block. The parent holds a write end open first (O_RDWR), so
+   the reader never sees an early end of file. */
+typedef struct {
+    const char *fifo;
+    const char *doc;
+} SlowWriter;
+
+static pid_t start_slow_writer(const SlowWriter *w)
+{
+    const char *fifo = w->fifo;
+    const char *doc = w->doc;
+    enum { PAUSE_NS = 300000000 };
+    int fd = open(fifo, O_RDWR | O_CLOEXEC);
+    size_t half = strlen(doc) / 2U;
+    const struct timespec pause = {.tv_nsec = PAUSE_NS};
+    pid_t pid = 0;
+
+    ASSERT_TRUE(fd >= 0);
+    pid = fork();
+    if (pid == 0) {
+        (void)write(fd, doc, half);
+        (void)nanosleep(&pause, NULL);
+        (void)write(fd, doc + half, strlen(doc) - half);
+        (void)close(fd);
+        _exit(0);
+    }
+    (void)close(fd);
+    return pid;
+}
+
+TEST(import_json_reads_a_fifo_fed_by_a_slow_writer)
+{
+    char *dst = open_empty_brain();
+    char *src = harness_side_path(dst, "-in.json");
+    char *fifo = harness_side_path(dst, "-fifo.json");
+    char doc[TEXT_BUF] = {0};
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+
+    ASSERT_EQ_INT(write_one_memory_json(src), 0);
+    read_doc(src, doc, sizeof(doc));
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = start_slow_writer(&(SlowWriter){fifo, doc});
+    r = fixed_import(dst, args, 3);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "1");
+    (void)remove(fifo);
+    free(fifo);
+    free(src);
+    free(dst);
+}
+
+/* A named FIFO with no writer yet: the reader waits for the writer, and does not read an empty
+   document. The writer opens the FIFO late, in a child. */
+TEST(import_json_waits_for_a_writer_that_connects_late)
+{
+    char *dst = open_empty_brain();
+    char *src = harness_side_path(dst, "-late.json");
+    char *fifo = harness_side_path(dst, "-latefifo.json");
+    char doc[TEXT_BUF] = {0};
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+
+    ASSERT_EQ_INT(write_one_memory_json(src), 0);
+    read_doc(src, doc, sizeof(doc));
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = fork();
+    if (writer == 0) {
+        enum { PAUSE_NS = 300000000 };
+        const struct timespec pause = {.tv_nsec = PAUSE_NS};
+        int fd = -1;
+
+        (void)nanosleep(&pause, NULL);
+        fd = open(fifo, O_WRONLY | O_CLOEXEC);
+        (void)write(fd, doc, strlen(doc));
+        (void)close(fd);
+        _exit(0);
+    }
+    r = fixed_import(dst, args, 3);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "1");
+    (void)remove(fifo);
+    free(fifo);
+    free(src);
+    free(dst);
+}
+
+/* The writer is already blocked in open() when import starts, writes at once and closes. The
+   data must not be lost. A 20 s alarm bounds a hang. */
+TEST(import_json_reads_from_a_writer_already_waiting_in_open)
+{
+    char *dst = open_empty_brain();
+    char *src = harness_side_path(dst, "-wait.json");
+    char *fifo = harness_side_path(dst, "-waitfifo.json");
+    char doc[TEXT_BUF] = {0};
+    pid_t writer = 0;
+    CmdResult r;
+
+    ASSERT_EQ_INT(write_one_memory_json(src), 0);
+    read_doc(src, doc, sizeof(doc));
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = fork();
+    if (writer == 0) {
+        int fd = -1;
+
+        fd = open(fifo, O_WRONLY | O_CLOEXEC);
+        (void)write(fd, doc, strlen(doc));
+        (void)close(fd);
+        _exit(0);
+    }
+    {
+        enum { SETTLE_NS = 300000000, HANG_S = 20 };
+        const struct timespec settle = {.tv_nsec = SETTLE_NS};
+        const char *args[] = {"import", "--from-json", fifo};
+
+        (void)nanosleep(&settle, NULL); /* let the child block in open() first */
+        (void)alarm(HANG_S);
+        r = fixed_import(dst, args, 3);
+        (void)alarm(0);
+    }
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    then_query(dst, "SELECT COUNT(*) FROM entries;", "1");
+    (void)remove(fifo);
+    free(fifo);
+    free(src);
+    free(dst);
+}
+
+#ifdef __linux__
+/* A writer that connects and sends nothing: Linux reports the hang-up, so the import ends with an
+   error and does not wait. (macOS does not report it; its wait for such a writer does not end.) */
+TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux)
+{
+    char *dst = open_empty_brain();
+    char *fifo = harness_side_path(dst, "-emptyfifo.json");
+    pid_t writer = 0;
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", fifo};
+    enum { HANG_S = 20 };
+
+    ASSERT_EQ_INT(mkfifo(fifo, 0600), 0);
+    writer = fork();
+    if (writer == 0) {
+        int fd = open(fifo, O_WRONLY | O_CLOEXEC);
+
+        (void)close(fd);
+        _exit(0);
+    }
+    (void)alarm(HANG_S);
+    r = fixed_import(dst, args, 3);
+    (void)alarm(0);
+    (void)waitpid(writer, NULL, 0);
+    ASSERT_TRUE(r.exit_code != 0);
+    cmd_result_free(&r);
+    (void)remove(fifo);
+    free(fifo);
+    free(dst);
+}
+#endif
+
+/* An anonymous pipe whose writer is gone and sent nothing, reached as /dev/fd/N (what a shell's
+   <(cmd) is). On macOS that open is a blocking dup, and the read must end at once and not spin.
+   An alarm bounds a hang. */
+TEST(import_json_an_empty_anonymous_pipe_ends_with_an_error)
+{
+    char *dst = open_empty_brain();
+    enum { PATH_CAP = 64 };
+    char path[PATH_CAP] = {0};
+    int ends[2] = {-1, -1};
+    CmdResult r;
+    const char *args[] = {"import", "--from-json", path};
+    enum { HANG_S = 20 };
+
+    /* NOLINTNEXTLINE(android-cloexec-pipe) pipe2 is not on macOS; the fds close below */
+    ASSERT_EQ_INT(pipe(ends), 0);
+    (void)close(ends[1]);
+    (void)snprintf(path, sizeof path, "/dev/fd/%d", ends[0]);
+    (void)alarm(HANG_S);
+    r = fixed_import(dst, args, 3);
+    (void)alarm(0);
+    (void)close(ends[0]);
+    ASSERT_TRUE(r.exit_code != 0);
+    cmd_result_free(&r);
+    free(dst);
+}
+
 /* ---- Members of the wrong JSON type are bad records, not a failed import. ---- */
 
 TEST(import_json_bad_record_members_of_the_wrong_type)
@@ -2117,6 +2433,18 @@ void register_import_formats_tests(void)
     RUN_TEST(import_rejects_two_different_source_flags);
     RUN_TEST(import_rejects_a_repeated_origin);
     RUN_TEST(import_json_missing_file_names_the_path);
+    RUN_TEST(import_json_reads_a_fifo_fed_by_a_slow_writer);
+    RUN_TEST(import_json_waits_for_a_writer_that_connects_late);
+    RUN_TEST(import_json_reads_from_a_writer_already_waiting_in_open);
+    RUN_TEST(import_json_an_empty_anonymous_pipe_ends_with_an_error);
+#ifdef __linux__
+    RUN_TEST(import_json_a_writer_that_sends_nothing_ends_the_wait_on_linux);
+#endif
+    RUN_TEST(import_json_refuses_a_folder);
+    RUN_TEST(import_db_refuses_a_fifo_a_device_and_a_folder);
+    RUN_TEST(read_regular_still_refuses_a_fifo);
+    RUN_TEST(import_json_refuses_dev_zero);
+    RUN_TEST(import_refuses_a_socket);
     RUN_TEST(import_json_bad_record_members_of_the_wrong_type);
     RUN_TEST(import_json_actor_with_an_id_is_kept);
     RUN_TEST(import_json_wrong_format_or_version_is_import_parse);

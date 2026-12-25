@@ -1167,14 +1167,14 @@ TEST(import_md_a_source_that_is_not_a_folder_names_the_path)
 static void then_skipped(const CmdResult *r, const char *entry, const char *reason)
 {
     char want[WANT_BUF];
-    const char *because = "a device file";
+    const char *because = "not a file, folder, or symlink that remember can import";
 
     if (strcmp(reason, "symlink") == 0) {
         because = "a symlink, and remember doesn't follow symlinks";
     } else if (strcmp(reason, "directory") == 0) {
         because = "a folder";
     } else if (strcmp(reason, "not_text") == 0) {
-        because = "not text (it isn't valid UTF-8)";
+        because = "not text that remember can read";
     }
 
     (void)snprintf(want, sizeof want,
@@ -1234,7 +1234,7 @@ TEST(import_md_a_skipped_entry_is_a_warning_in_the_plain_output_too)
     free(dst);
 }
 
-/* A socket is no text, and no symlink, folder or device: reason other. */
+/* A socket is skipped with reason device (decision:2026-12-23-pr96-socket-reason-device). */
 TEST(import_md_skips_a_socket_as_other)
 {
     char *dst = given_brain();

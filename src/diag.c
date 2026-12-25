@@ -787,9 +787,10 @@ int diag_sweep_failed(const char *path)
     return rc;
 }
 
-/* The reason codes and their words (Story Weaver, decision:2026-12-22-pr96-skipped-entry-wording).
-   A reason that is not listed reads as a device file. not_text: Itay's draft, Story Weaver
-   writes the final words (decision:open-2026-12-23-pr96-not-text-wording). */
+/* The reason codes and their words (Story Weaver, decision:2026-12-22-pr96-skipped-entry-wording;
+   device and not_text settled 2026-12-24, decision:2026-12-24-pr96-not-text-wording).
+   A reason that is not listed reads as the device sentence, which also covers sockets and
+   vanished entries. */
 enum { ENTRY_SKIPPED_DEVICE = 2 }; /* the row for a reason that is not listed */
 
 static const struct {
@@ -798,8 +799,8 @@ static const struct {
 } k_entry_skipped[] = {
     {"symlink", "a symlink, and remember doesn't follow symlinks"},
     {"directory", "a folder"},
-    {"device", "a device file"},
-    {"not_text", "not text (it isn't valid UTF-8)"},
+    {"device", "not a file, folder, or symlink that remember can import"},
+    {"not_text", "not text that remember can read"},
 };
 
 int diag_import_entry_skipped(DiagEntrySkipped entry)
@@ -905,6 +906,21 @@ int diag_schema_too_new_error(StoreSchemaGap gap, const char *cli_version)
     schema_too_new_text(&gap, cli_version, &text);
     return diag_error_detail(DIAG_SCHEMA_TOO_NEW, text.message, k_fix[DIAG_SCHEMA_TOO_NEW],
                              text.fields, text.nfields);
+}
+
+int diag_db_path_dash(const char *message)
+{
+    return diag_error_split(
+        DIAG_USAGE,
+        (DiagSplit){.message = message,
+                    .fix = "Give a file path for the brain instead, because remember does not "
+                           "read or write a brain through stdin or stdout."});
+}
+
+int diag_import_not_regular(void)
+{
+    return diag_error_fix(DIAG_IMPORT_PARSE, "the import source isn't a file remember can import.",
+                          "Pass a file. --from-json can also read a pipe.");
 }
 
 /* cppcheck-suppress staticFunction ; public API (diag.h); used by tests and later readers */

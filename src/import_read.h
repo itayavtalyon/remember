@@ -71,7 +71,7 @@ typedef struct {
 /* A folder entry the Markdown reader did not read (warning import_entry_skipped). */
 typedef struct {
     char *name;         /* the entry's path inside the folder (heap) */
-    const char *reason; /* symlink, device, directory or other (static) */
+    const char *reason; /* symlink, device, directory or not_text (static) */
 } ImportSkipped;
 
 typedef struct {

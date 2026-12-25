@@ -6,6 +6,7 @@
 #include "appio.h"
 #include "brain_note.h"
 #include "exit_codes.h"
+#include "fileio.h"
 #include "import_read.h"
 #include "output.h"
 #include "settings.h"
@@ -106,12 +107,19 @@ static int import_report_parse(const ImportDoc *doc)
     return REMEMBER_ERR;
 }
 
-static int import_report_io(const char *path, int sys_errno)
+/* source_einval: map EINVAL from the --from-json / --from-csv source itself to the C-45
+   sentence. Settings-file and folder-entry reads keep "can't read \"<path>\": Invalid argument." */
+static int import_report_io(const char *path, int sys_errno, bool source_einval)
 {
     char *msg = NULL;
 
     if (sys_errno == ENOMEM) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    if (source_einval &&
+        sys_errno == EINVAL) { /* fileio_read_source: not a file remember can import */
+        (void)diag_import_not_regular();
         return REMEMBER_ERR;
     }
     errno = sys_errno;
@@ -208,7 +216,11 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
     memset(&doc, 0, sizeof(doc));
     memset(&result, 0, sizeof(result));
     if (read(path, &doc, &sys_errno) != 0) {
-        int rc = import_report_io(doc.io_path != NULL ? doc.io_path : path, sys_errno);
+        /* EINVAL on the JSON or CSV source is C-45. A settings file or a folder entry names the
+         * path. */
+        bool source_einval = doc.io_path == NULL && (a->from_json != NULL || a->from_csv != NULL);
+        int rc =
+            import_report_io(doc.io_path != NULL ? doc.io_path : path, sys_errno, source_einval);
 
         import_doc_free(&doc);
         return rc;
@@ -366,6 +378,10 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
     }
     if (a.from_csv != NULL) {
         return import_from_file(s, json, &a, a.from_csv, import_read_csv, now);
+    }
+    if (fileio_is_not_regular(a.from_db)) { /* SQLite needs a seekable file: not even a FIFO */
+        (void)diag_import_not_regular();
+        return REMEMBER_ERR;
     }
     memset(&result, 0, sizeof(result));
     label = import_origin(&a, a.from_db);

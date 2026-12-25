@@ -37,7 +37,7 @@ Keys and tags are stored normalized, a NUL is refused, and the `id` is lowercase
 - A NUL in any file, or a `\u0000` escape in a front-matter value, is `import_parse` for the whole import.
 - `conflicts.origin` is the folder's name (trailing slashes ignored), or `--origin`.
 
-**Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. A settings file that is no settings document reads as for CSV. The wording of `import_entry_skipped` is approved (COPY-PENDING.md). Still to come with the unified reader (`plan:remember:unified-read`): a single Markdown file as the source and `-` for stdin. The wording for `not_text` is a draft until Story Weaver answers (`decision:open-2026-12-23-pr96-not-text-wording`).
+**Open:** an unknown front-matter field gives the `unknown_field` warning (once) and the file still imports. CRLF files have no front matter (D32 read literally). The version in `remember_export:` is not checked. A settings file that is no settings document reads as for CSV. The wording of `import_entry_skipped` is approved (COPY-PENDING.md). Still to come with the unified reader (`plan:remember:unified-read`): a single Markdown file as the source and `-` for stdin. The wording of `device` (`not a file, folder, or symlink that remember can import`, also for a socket or a vanished entry) and of `not_text` (`not text that remember can read`) is approved (`decision:2026-12-24-pr96-not-text-wording`).
 
 ## `--from-db`
 
