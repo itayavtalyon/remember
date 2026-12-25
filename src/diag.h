@@ -92,6 +92,7 @@ typedef enum {
     DIAG_WARN_PLUGIN_MISSING,           /* C-19, plan 34 */
     DIAG_WARN_PLUGIN_LOOP_HALTED,       /* H-5.6, plan 34 clears it; plan 35 raises it */
     DIAG_WARN_PLUGIN_NOT_INSTALLED,     /* plan 34: plugin remove of a name that is not installed */
+    DIAG_WARN_IMPORT_ENTRY_SKIPPED,     /* plan 23a: a folder entry that is not read as text */
     DIAG_WARN_COUNT
 } DiagWarning;
 
@@ -293,6 +294,16 @@ int diag_plugin_not_installed(const char *name);
 /* The sweep of this brain failed (plan 32). The wording is a draft until Story Weaver words it
    (decision:open-2026-11-18-plan32-sweep-failed-copy). path is the brain's path. */
 int diag_sweep_failed(const char *path);
+
+/* An import folder entry that was not read (plan 23a, decision:2026-12-22-markdown-import-any-
+   readable-entry). name is the entry's path inside the folder; reason is symlink, device,
+   directory or other. The wording is approved (COPY-PENDING.md). */
+typedef struct {
+    const char *name;
+    const char *reason;
+} DiagEntrySkipped;
+
+int diag_import_entry_skipped(DiagEntrySkipped entry);
 
 /* path NULL is stdin. name is the unknown field. */
 typedef struct {

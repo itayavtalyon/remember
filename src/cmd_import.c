@@ -21,16 +21,17 @@
 
 enum { ORIGIN_MAX = 64 };
 
-/* Basename for conflicts.origin: last path component after the final '/'. */
-static const char *import_basename(const char *path)
+/* A heap copy of text[0..n) with a NUL, NULL out of memory. */
+static char *label_copy(const char *text, size_t n)
 {
-    const char *slash = NULL;
+    char *out = (char *)malloc(n + 1U);
 
-    if (path == NULL || path[0] == '\0') {
-        return "";
+    if (out == NULL) {
+        return NULL;
     }
-    slash = strrchr(path, '/');
-    return (slash != NULL) ? slash + 1 : path;
+    memcpy(out, text, n);
+    out[n] = '\0';
+    return out;
 }
 
 /* The import reply: the settings skip warnings (ST-8.3a, the same lines as
@@ -106,7 +107,9 @@ static int import_report_parse(const ImportDoc *doc)
     return REMEMBER_ERR;
 }
 
-static int import_report_io(const char *path, int sys_errno)
+/* source_einval: map EINVAL from the --from-json / --from-csv source itself to the C-45
+   sentence. Settings-file and folder-entry reads keep "can't read \"<path>\": Invalid argument." */
+static int import_report_io(const char *path, int sys_errno, bool source_einval)
 {
     char *msg = NULL;
 
@@ -114,7 +117,8 @@ static int import_report_io(const char *path, int sys_errno)
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
-    if (sys_errno == EINVAL) { /* fileio_read_regular: not a regular file */
+    if (source_einval &&
+        sys_errno == EINVAL) { /* fileio_read_source: not a file remember can import */
         (void)diag_import_not_regular();
         return REMEMBER_ERR;
     }
@@ -130,6 +134,27 @@ static int import_report_io(const char *path, int sys_errno)
     return REMEMBER_ERR;
 }
 
+/* The settings are not a settings document. A Markdown or CSV import names the settings file
+   it read (Story Weaver, 2026-12-20, item 1); a JSON file names its "settings" member. */
+static int import_report_settings_document(const ImportDoc *doc)
+{
+    char *msg = NULL;
+
+    if (doc->settings_path == NULL) {
+        (void)diag_error_fix(DIAG_IMPORT_PARSE, "\"settings\" isn't a settings document.",
+                             "Fix the settings object, then try again.");
+        return REMEMBER_ERR;
+    }
+    msg = str_fmt("\"%s\" isn't a remember settings file.", doc->settings_path);
+    if (msg == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    (void)diag_error_fix(DIAG_IMPORT_PARSE, msg, "Fix the settings file, then try again.");
+    free(msg);
+    return REMEMBER_ERR;
+}
+
 /* The parsed import flags: one --from-* path, and the --origin label or NULL. */
 typedef struct {
     const char *from_db;
@@ -141,9 +166,10 @@ typedef struct {
 } ImportArgs;
 
 /* --origin LABEL, else the source's basename (conflicts.origin). */
-static const char *import_origin(const ImportArgs *a, const char *path)
+static char *import_origin(const ImportArgs *a, const char *path)
 {
-    return (a->origin != NULL) ? a->origin : import_basename(path);
+    return (a->origin != NULL) ? label_copy(a->origin, strlen(a->origin))
+                               : import_source_name(path);
 }
 
 /* The store's status as the exit code, else the reply; frees the result. */
@@ -173,11 +199,15 @@ static int import_drop_taken_brain_id(const Store *s, ImportDoc *doc)
     return taken < 0 ? -1 : 0;
 }
 
-static int import_from_json(Store *s, bool json, const ImportArgs *a, const char *now)
+/* One file reader: fills doc from path. 0, or -1 with *sys_errno set. */
+typedef int (*ImportReader)(const char *path, ImportDoc *doc, int *sys_errno);
+
+static int import_from_file(Store *s, bool json, const ImportArgs *a, const char *path,
+                            ImportReader read, const char *now)
 {
-    const char *path = a->from_json;
     ImportDoc doc;
     StoreImportResult result;
+    char *label = NULL;
     char before[STORE_DEVICE_ID_LEN + 1] = {0};
     char after[STORE_DEVICE_ID_LEN + 1] = {0};
     int sys_errno = 0;
@@ -185,8 +215,16 @@ static int import_from_json(Store *s, bool json, const ImportArgs *a, const char
 
     memset(&doc, 0, sizeof(doc));
     memset(&result, 0, sizeof(result));
-    if (import_read_json(path, &doc, &sys_errno) != 0) {
-        return import_report_io(path, sys_errno);
+    if (read(path, &doc, &sys_errno) != 0) {
+        /* EINVAL on the JSON or CSV source is C-45. A settings file or a folder entry names the
+         * path. */
+        bool source_einval =
+            (doc.io_path == NULL && (a->from_json != NULL || a->from_csv != NULL)) != 0;
+        int rc =
+            import_report_io(doc.io_path != NULL ? doc.io_path : path, sys_errno, source_einval);
+
+        import_doc_free(&doc);
+        return rc;
     }
     if (doc.parse_message != NULL) {
         int rc = import_report_parse(&doc);
@@ -196,6 +234,10 @@ static int import_from_json(Store *s, bool json, const ImportArgs *a, const char
     }
     if (doc.unknown_field != NULL) {
         (void)diag_unknown_field((DiagUnknownField){.path = path, .name = doc.unknown_field});
+    }
+    for (size_t i = 0; i < doc.nskipped; i++) {
+        (void)diag_import_entry_skipped(
+            (DiagEntrySkipped){.name = doc.skipped[i].name, .reason = doc.skipped[i].reason});
     }
     if (doc.settings_doc != NULL) {
         SettingImportReport rep;
@@ -209,9 +251,8 @@ static int import_from_json(Store *s, bool json, const ImportArgs *a, const char
                                    true, &rep, err, sizeof(err));
         if (sst == SETTING_ERR_DOCUMENT) {
             store_setting_import_free(&rep);
+            (void)import_report_settings_document(&doc);
             import_doc_free(&doc);
-            (void)diag_error_fix(DIAG_IMPORT_PARSE, "\"settings\" isn't a settings document.",
-                                 "Fix the settings object, then try again.");
             return REMEMBER_ERR;
         }
         if (sst != SETTING_OK) {
@@ -228,7 +269,14 @@ static int import_from_json(Store *s, bool json, const ImportArgs *a, const char
     }
     /* A failed read leaves "", which can only cost one more record below. */
     (void)store_brain_id(s, before, sizeof(before));
-    st = store_import_doc(s, &doc, now, import_origin(a, path), &result);
+    label = import_origin(a, path);
+    if (label == NULL) {
+        import_doc_free(&doc);
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    st = store_import_doc(s, &doc, now, label, &result);
+    free(label);
     import_doc_free(&doc);
     if (st == STORE_OK) {
         (void)store_brain_id(s, after, sizeof(after));
@@ -311,6 +359,7 @@ static int import_parse_args(int argc, const char **argv, ImportArgs *a)
 int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
 {
     ImportArgs a = {NULL, NULL, NULL, NULL, NULL, {false, false, {0}}};
+    char *label = NULL;
     char now[ISO_TS_BUFSIZE];
     StoreImportResult result;
     StoreStatus st = STORE_OK;
@@ -318,28 +367,31 @@ int cmd_import(Store *s, bool json, int rest_argc, const char **rest_argv)
     if (import_parse_args(rest_argc, rest_argv, &a) != 0 || cmd_apply_hooks(s, &a.hooks) != 0) {
         return REMEMBER_ERR;
     }
-    if (a.from_md != NULL) {
-        /* Markdown and CSV land in plan 23a (decision:plan23-review-g1-md-csv-to-23a). */
-        err_msg(DIAG_USAGE, "--from-md is not implemented yet");
-        return REMEMBER_ERR;
-    }
-    if (a.from_csv != NULL) {
-        err_msg(DIAG_USAGE, "--from-csv is not implemented yet");
-        return REMEMBER_ERR;
-    }
     if (utc_now(now, sizeof(now)) != 0) {
         err_msg(DIAG_INTERNAL, "internal error");
         return REMEMBER_ERR;
     }
     if (a.from_json != NULL) {
-        return import_from_json(s, json, &a, now);
+        return import_from_file(s, json, &a, a.from_json, import_read_json, now);
+    }
+    if (a.from_md != NULL) {
+        return import_from_file(s, json, &a, a.from_md, import_read_md, now);
+    }
+    if (a.from_csv != NULL) {
+        return import_from_file(s, json, &a, a.from_csv, import_read_csv, now);
     }
     if (fileio_is_not_regular(a.from_db)) { /* SQLite needs a seekable file: not even a FIFO */
         (void)diag_import_not_regular();
         return REMEMBER_ERR;
     }
     memset(&result, 0, sizeof(result));
-    st = store_import(s, a.from_db, now, import_origin(&a, a.from_db), &result);
+    label = import_origin(&a, a.from_db);
+    if (label == NULL) {
+        err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
+        return REMEMBER_ERR;
+    }
+    st = store_import(s, a.from_db, now, label, &result);
+    free(label);
     if (st == STORE_ERR_SQLITE && store_last_error(s)->import_source) {
         /* The source failed, not the brain: name the --from-db file. */
         err_store_sqlite(store_last_error(s), a.from_db);

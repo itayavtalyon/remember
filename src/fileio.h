@@ -40,6 +40,13 @@ bool fileio_starts_with(const char *path, const char *prefix);
 /* True when path is a folder (stat follows a symlink). */
 bool fileio_is_dir(const char *path);
 
+/* Test seam: true when REMEMBER_TEST_EXPORT_FAIL names this site and its Nth call is due (errno
+   is set). Always false in a release build. */
+bool fileio_fault_hit(const char *site);
+
+/* True when path itself is a folder (lstat: a symlink to one is not). */
+bool fileio_is_real_dir(const char *path);
+
 /* rename(2). */
 int fileio_rename(const char *from, const char *to, int *sys_errno);
 
@@ -99,6 +106,14 @@ int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, siz
    or others may write it. */
 int fileio_read_private(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno);
+
+/*
+ * fileio_read_regular for a folder entry import reads (decision:2026-12-22-markdown-import-
+ * any-readable-entry): no size cap, a symlink is never followed (ELOOP), and a FIFO is read as a
+ * stream, waiting for a slow writer (a FIFO with no writer reads as empty). A device, socket or
+ * folder is EINVAL.
+ */
+int fileio_read_entry(const char *path, char **out_bytes, size_t *out_len, int *sys_errno);
 
 /* True when a failed stat's errno proves nothing is at the path (ENOENT, ENOTDIR, ELOOP,
    ENAMETOOLONG). Any other errno (EACCES, EIO) says nothing about what is there. Inline, so

@@ -195,6 +195,7 @@ static const char *const k_warning_codes[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_MISSING] = "plugin_missing",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "plugin_loop_halted",
     [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "plugin_not_installed",
+    [DIAG_WARN_IMPORT_ENTRY_SKIPPED] = "import_entry_skipped",
 };
 
 /* Plain line lead per warning. E2.3 gives raw_query_ignored its own words; the
@@ -217,6 +218,7 @@ static const char *const k_warning_plain_prefix[DIAG_WARN_COUNT] = {
     [DIAG_WARN_PLUGIN_MISSING] = "warning: ",
     [DIAG_WARN_PLUGIN_LOOP_HALTED] = "warning: ",
     [DIAG_WARN_PLUGIN_NOT_INSTALLED] = "warning: ",
+    [DIAG_WARN_IMPORT_ENTRY_SKIPPED] = "warning: ",
 };
 
 static const char *catalog_name(const char *const *names, size_t count, size_t index)
@@ -888,6 +890,49 @@ int diag_sweep_failed(const char *path)
             DIAG_WARN_SWEEP_FAILED,
             (DiagSplit){.message = message, .fix = "It will run again after your next command."},
             NULL, 0U);
+    }
+    free(message);
+    return rc;
+}
+
+/* The reason codes and their words (Story Weaver, decision:2026-12-22-pr96-skipped-entry-wording;
+   device and not_text settled 2026-12-24, decision:2026-12-24-pr96-not-text-wording).
+   A reason that is not listed reads as the device sentence, which also covers sockets and
+   vanished entries. */
+enum { ENTRY_SKIPPED_DEVICE = 2 }; /* the row for a reason that is not listed */
+
+static const struct {
+    const char *reason;
+    const char *because;
+} k_entry_skipped[] = {
+    {"symlink", "a symlink, and remember doesn't follow symlinks"},
+    {"directory", "a folder"},
+    {"device", "not a file, folder, or symlink that remember can import"},
+    {"not_text", "not text that remember can read"},
+};
+
+int diag_import_entry_skipped(DiagEntrySkipped entry)
+{
+    static const char k_message[] = "\"%s\" was skipped because it is %s.";
+    const DiagDetailField detail[] = {
+        {.name = "entry", .value = entry.name},
+        {.name = "reason", .value = entry.reason},
+    };
+    size_t row = ENTRY_SKIPPED_DEVICE;
+    char *message = NULL;
+    int rc = -1;
+    size_t i = 0;
+
+    for (i = 0; i < sizeof k_entry_skipped / sizeof k_entry_skipped[0]; i++) {
+        if (strcmp(entry.reason, k_entry_skipped[i].reason) == 0) {
+            row = i;
+        }
+    }
+    message = str_fmt(k_message, entry.name, k_entry_skipped[row].because);
+    if (message != NULL) {
+        rc = diag_warning_split_detail(DIAG_WARN_IMPORT_ENTRY_SKIPPED,
+                                       (DiagSplit){.message = message, .fix = NULL}, detail,
+                                       sizeof detail / sizeof detail[0]);
     }
     free(message);
     return rc;

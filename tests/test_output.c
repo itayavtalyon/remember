@@ -1114,7 +1114,7 @@ static void given_two_links(StoreNeighbor links[2])
 
 static int write_json_string(FILE *f)
 {
-    return output_json_string(f, "q\"b\\\b\f\n\r\t\x01z");
+    return output_json_string(f, "q\"b\\\b\f\n\r\t\x01z\xc3\xa9\xff");
 }
 
 /* An import reply with a conflict that has an origin and two bad-record errors. */
@@ -1751,6 +1751,15 @@ TEST(output_export_entry_json_rejects_missing_arguments)
     assert_written(f, "");
 }
 
+/* R2 A: a byte that is not well-formed UTF-8 is written as U+FFFD, so the JSON stays valid. */
+TEST(output_json_string_replaces_bytes_that_are_not_utf8_with_u_fffd)
+{
+    FILE *f = given_stream();
+
+    ASSERT_EQ_INT(output_json_string(f, "a\xc3\xa9\xff\xe2\x82z\xf0\x9f\x98\x80"), 0);
+    assert_written(f, "\"a\xc3\xa9\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbdz\xf0\x9f\x98\x80\"");
+}
+
 TEST(output_json_string_array_writes_items_and_empty)
 {
     static const char *const items[] = {"a", "b\"c"};
@@ -1855,6 +1864,7 @@ void register_output_tests(void)
     RUN_TEST(output_related_human_omits_an_empty_preview);
     RUN_TEST(failing_stream_fails_past_the_limit_and_stays_failed);
     RUN_TEST(output_json_string_reports_every_failed_write);
+    RUN_TEST(output_json_string_replaces_bytes_that_are_not_utf8_with_u_fffd);
     RUN_TEST(output_entry_json_reports_every_failed_write);
     RUN_TEST(output_event_memory_json_reports_every_failed_write);
     RUN_TEST(output_event_memory_json_rejects_missing_arguments);

@@ -302,7 +302,7 @@ static bool take_u_escape(Parser *p, unsigned int *cp_out)
     } else if (cp == 0U) {
         /* A NUL would cut every C string short
            (decision:plan23-review-g3-nul-is-import-parse). */
-        set_err(p, JSONREAD_ERR_SYNTAX);
+        set_err(p, JSONREAD_ERR_NUL);
         return false;
     }
     *cp_out = cp;
@@ -768,6 +768,8 @@ const char *jsonread_status_string(JsonReadStatus st)
         return "utf8";
     case JSONREAD_ERR_NESTING:
         return "nesting";
+    case JSONREAD_ERR_NUL:
+        return "nul";
     case JSONREAD_ERR_OOM:
         return "oom";
     case JSONREAD_ERR_INTERNAL:

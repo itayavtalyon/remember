@@ -79,6 +79,12 @@ static void test_crash_between_renames(void)
 static void test_crash_between_renames(void) {}
 #endif
 
+bool fileio_fault_hit(const char *site)
+{
+    (void)site; /* unused in a release build */
+    return FAULT(site);
+}
+
 static int random_hex(char out[HEX_LEN + 1], int *sys_errno)
 {
     static const char hex[] = "0123456789abcdef";
@@ -170,6 +176,16 @@ bool fileio_is_dir(const char *path)
     struct stat st;
 
     if (stat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISDIR(st.st_mode) != 0;
+}
+
+bool fileio_is_real_dir(const char *path)
+{
+    struct stat st;
+
+    if (lstat(path, &st) != 0) {
         return false;
     }
     return S_ISDIR(st.st_mode) != 0;
@@ -678,14 +694,17 @@ enum { READ_AGAIN = -2 };
 
 /* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0
    bytes before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is
-   as read. */
-static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
+   as read. A folder-entry FIFO nobody writes to reads as empty (empty_unwritten). */
+static ssize_t settle_fifo_read(int fd, bool fifo, bool first, bool empty_unwritten, ssize_t got)
 {
     bool none_yet = false;
     int waited = 0;
 
     if (got < 0 && errno == EAGAIN) {
         none_yet = true;
+    }
+    if (empty_unwritten && fifo && first && got == 0) {
+        return 0;
     }
     if (!fifo || !(none_yet || (got == 0 && first))) {
         return got;
@@ -695,6 +714,15 @@ static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
         return -1;
     }
     return (waited > 0) ? READ_AGAIN : 0;
+}
+
+/* Open path for a whole-file read. Folder entries never follow a symlink. */
+static int open_read_fd(const char *path, bool nofollow)
+{
+    if (nofollow) {
+        return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    }
+    return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
 /* True when path names a socket: open() on one fails with a system-specific errno, and the
@@ -728,6 +756,8 @@ bool fileio_is_not_regular(const char *path)
 typedef struct {
     bool owner_only;
     bool allow_pipe;
+    bool nofollow;             /* folder entry: never follow a symlink */
+    bool empty_unwritten_fifo; /* folder entry: a FIFO with no writer reads as empty */
 } ReadRule;
 
 static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char **out_bytes,
@@ -736,7 +766,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open_read_fd(path, rule.nofollow);
     bool fifo = false;
 
     *out_bytes = NULL;
@@ -762,7 +792,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
             goto fail; /* errno is set */
         }
         got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
-        got = settle_fifo_read(fd, fifo, n == 0U, got);
+        got = settle_fifo_read(fd, fifo, n == 0U, rule.empty_unwritten_fifo, got);
         if (got == READ_AGAIN) {
             continue;
         }
@@ -798,19 +828,28 @@ fail:
 int fileio_read_regular(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, (ReadRule){false, false}, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){false, false, false, false}, out_bytes, out_len,
+                        sys_errno);
 }
 
 int fileio_read_private(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                         int *sys_errno)
 {
-    return read_regular(path, max_bytes, (ReadRule){true, false}, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){true, false, false, false}, out_bytes, out_len,
+                        sys_errno);
 }
 
 int fileio_read_source(const char *path, size_t max_bytes, char **out_bytes, size_t *out_len,
                        int *sys_errno)
 {
-    return read_regular(path, max_bytes, (ReadRule){false, true}, out_bytes, out_len, sys_errno);
+    return read_regular(path, max_bytes, (ReadRule){false, true, false, false}, out_bytes, out_len,
+                        sys_errno);
+}
+
+int fileio_read_entry(const char *path, char **out_bytes, size_t *out_len, int *sys_errno)
+{
+    return read_regular(path, SIZE_MAX, (ReadRule){false, true, true, true}, out_bytes, out_len,
+                        sys_errno);
 }
 
 int fileio_mkdir_parents(char *file_path, int *sys_errno)
