@@ -44,8 +44,7 @@ void remember_close(RememberHandle *h)
     free(h);
 }
 
-/* Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy lists every line
-   below for Story Weaver. A host reads these, not the user. */
+/* Handle-API open failures. A host reads these, not the user. */
 static const char k_open_fix_env[] = "Pass a RememberEnv with struct_size and data_dir set.";
 static const char k_open_fix_size[] = "Set struct_size to sizeof(RememberEnv).";
 static const char k_open_fix_path[] = "Give an absolute path.";
@@ -217,8 +216,7 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
 
     *out = NULL;
     engine_save(&saved);
-    /* Initialize SQLite once, before any handle can open it on another thread
-       (decision:open-2026-12-19-pr94-sqlite-init-race, option A). */
+    /* Initialize SQLite once, before any handle can open it on another thread. */
     if (store_sqlite_library_init() != 0) {
         failure = app_failure_reply("brain.open", DIAG_INTERNAL, "SQLite could not start.",
                                     diag_code_fix(DIAG_INTERNAL));
@@ -237,8 +235,7 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
 
 /* ---- remember_call ----------------------------------------------------------------------- */
 
-/* The wording of the failures below is draft, not approved copy (R29-1 is approved):
-   decision:open-2026-11-22-plan29-call-copy lists each for Story Weaver. */
+/* Failures of a bad request. R29-1 is the approved cancel line. */
 static const char k_fix_request[] = "Send one remember-message of version 1 with a type and a data "
                                     "object.";
 

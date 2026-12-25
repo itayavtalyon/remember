@@ -36,7 +36,7 @@ All four are called on the thread that made the call, with the one `callback_ctx
 `int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle **out, char **error_json)` returns 0 and sets `*out`. On a failure it returns 1, sets `*out` to NULL and sets `*error_json` to a `remember-message` failure of type `brain.open.result` (free it with `remember_free`; it is NULL when memory ran out). `out` must not be NULL. `error_json` may be NULL: the failure is then freed and only the return code says what happened. Nothing past `struct_size` bytes of `env` is read, so a host built against an older, shorter header never has its stack read past its struct.
 
 - `invalid_argument` when: `env` is NULL; `struct_size` is smaller than `offsetof(RememberEnv, callback_ctx) + sizeof(void *)`; `data_dir`, `user_db_path`, `runtime_dir`, `plugins_dir` or `brain_path` is relative (or `data_dir` or `brain_path` is NULL); `flags` or `capabilities` has a bit this build does not know; `busy_timeout_ms` is above 60000; a path is longer than 4095 bytes. A host built against a newer header that sets a new bit fails loudly instead of being ignored.
-- `remember_open` calls `sqlite3_initialize` once for the process, under `pthread_once`, and checks the return (`decision:open-2026-12-19-pr94-sqlite-init-race`). Two threads opening handles at the same time therefore share one SQLite init.
+- `remember_open` calls `sqlite3_initialize` once for the process, under `pthread_once`, and checks the return. Two threads opening handles at the same time therefore share one SQLite init.
 - The handle copies every string. The caller may free its env after the call.
 - A brain is not created by `remember_open`. With `REMEMBER_FLAG_NO_CREATE` the open looks for the brain and fails with the error `--no-create` gives the CLI (`cannot_open`, reason `missing`), under type `brain.open.result` (X1-13 A). Without the flag, the first write creates the brain, like the CLI.
 
@@ -86,7 +86,7 @@ Three codes are the handle API's own (R29-1, `decision:2026-11-12-copy-batch-fin
 | `handle_busy` | true | `this handle is already running another call.` | `Wait for that call to finish, or open a second handle.` |
 | `cancelled` | false | `the call was cancelled before it finished.` | `Call again if you still want it to run.` |
 
-`cancelled` is not retryable: the approved copy says so (R29-1), and plan 29's own sentence that it is retryable was wrong. The wording of the `invalid_argument` lines of a bad open, a bad request, a bad member and an unclear `keep: local`, and of the `unknown_field` warning, is draft until Story Weaver words it (`decision:open-2026-11-22-plan29-call-copy`). A handle call returns the envelope, so these are what a host prints.
+`cancelled` is not retryable: the approved copy says so (R29-1), and plan 29's own sentence that it is retryable was wrong. The `invalid_argument` lines of a bad open, a bad request, a bad member and an unclear `keep: local`, and the `unknown_field` warning, are the accepted handle-API copy. A handle call returns the envelope, so these are what a host prints.
 
 ## Progress and cancel
 

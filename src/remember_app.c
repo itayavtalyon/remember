@@ -1301,8 +1301,7 @@ static int write_envelope(FILE *out, const char *noun_verb, bool failed, const c
     return 0;
 }
 
-/* X1-7 B: a member of a request that no CLI option has is one warning, and the call goes on.
-   Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
+/* X1-7 B: a member of a request that no CLI option has is one warning, and the call goes on. */
 static void warn_unknown_members(const AppCall *call)
 {
     static const char k_fix[] =

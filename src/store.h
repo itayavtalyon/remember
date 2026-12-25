@@ -20,8 +20,7 @@
 typedef struct Store Store;
 
 /* Initialize the SQLite library once for the process. remember_open calls this so two threads
-   opening handles at the same time do not race SQLite's first init
-   (decision:open-2026-12-19-pr94-sqlite-init-race). 0 on success, -1 on failure. */
+   opening handles at the same time do not race SQLite's first init. 0 on success, -1 on failure. */
 int store_sqlite_library_init(void);
 
 typedef enum {
@@ -1084,7 +1083,7 @@ void store_test_fail_exec_after(int n);
 void store_test_fail_exec_schema_after(int n);
 /* Fail the next sidecar rename when n > 0. Pass 0 to clear. */
 void store_test_fail_sidecar_rename(int n);
-/* Fail the next store_sqlite_library_init when n > 0. Pass 0 to clear. */
+/* Fail store_sqlite_library_init while n > 0. Pass 0 to clear. */
 void store_test_fail_sqlite_library_init(int n);
 /*
  * Read-only probes for the E4.7 mapping (stage 3 coverage: the class table,

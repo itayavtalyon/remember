@@ -416,8 +416,7 @@ const char *api_relative_path_member(const ApiRow *row, const JsonValue *data)
 
 /* ---- request data to CLI arguments ------------------------------------------------------- */
 
-/* The wording of the failures below is draft, not approved copy:
-   decision:open-2026-11-22-plan29-call-copy lists each for Story Weaver. */
+/* Failures of a bad request member. */
 static const char k_fix_member[] = "Check the member against the request type's member list.";
 static const char k_fix_bin[] = "Use live, expired or deleted, once each.";
 

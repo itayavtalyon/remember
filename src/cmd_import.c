@@ -577,7 +577,7 @@ fail:
 /* cppcheck-suppress staticFunction ; public API (commands.h); used by tests */
 int cmd_conflict_report_unclear(long long conflict_id, const StoreConflictVersions *versions)
 {
-    /* Draft wording, not approved copy: decision:open-2026-11-22-plan29-call-copy. */
+    /* keep: local with no version this device wrote. */
     static const char k_fix[] =
         "Keep \"incoming\" or \"both\" instead, or look at the versions in detail and decide.";
     char *detail = NULL;

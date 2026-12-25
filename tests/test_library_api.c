@@ -1494,6 +1494,11 @@ TEST(relative_file_path_request_members_fail_invalid_argument)
          "\\\"out\\\" must be an absolute path."},
         {"memory.export", "{\"format\":\"json\",\"out\":\"\"}",
          "\\\"out\\\" must be an absolute path."},
+        {"memory.import", "{\"from_json\":\"../x.json\"}",
+         "\\\"from_json\\\" must be an absolute path."},
+        {"memory.export", "{\"format\":\"json\",\"out\":\".\"}",
+         "\\\"out\\\" must be an absolute path."},
+        {"setting.import", "{\"file\":\"-\"}", "\\\"file\\\" must be an absolute path."},
     };
     static const char k_fix[] = "Send the full path, starting with /.";
     Fixture f;

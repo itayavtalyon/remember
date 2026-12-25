@@ -98,7 +98,7 @@ The coder stopped and asked Itay at each of these. His answers are `decision:202
 1. `tag.list` takes exactly one `bin` value, like the CLI (SA-1).
 2. The member is `detail.versions`; a version came from this device when its counter for this device is higher than in at least one other version (SA-2).
 3. `archived` is not a `bin` value yet: it fails `invalid_argument` like any unknown value (SA-3).
-4. Human `remember search` prints no line for `archived_hidden`; the line is `decision:open-2026-11-22-archived-hidden-search-line` (SA-4).
+4. Human `remember search` prints no line for `archived_hidden` (SA-4).
 5. `daemon.install` is a request, with `yes`, a reserved row until plans 40 and 41. CLI-only verbs (`dispatch`, `help`, `version`, `daemon`, `settings export`) show `-` in the request column (SA-5).
 
 Also answered: the plugin rows are stubs that do what their plans already say (plan 29 builds the row, plans 33 to 36 the behavior); the engine is made thread-safe, not serialized behind one lock; `memory.purge` has no `bin`.
@@ -174,7 +174,7 @@ Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the 
 
 **Choices the plan left open, and where Itay answered** (`decision:2026-11-22-plan29-stop-and-ask`): SA-1 to SA-5, the stubs, the thread rule (thread-safe engine, not one lock), purge without a bin, and the local version (higher counter). Mine, flagged in the final report: an env path that is relative, and a `flags`, `capabilities` or `busy_timeout_ms` this build does not know, fail `invalid_argument` at open; `memory.import`'s `origin` and the like are unknown members; the keep-by-authorship mapping runs inside the write transaction.
 
-**What is draft copy.** Every `invalid_argument` line of open, call, member and `keep: local`, the `unknown_field` request warning, and the stubs' C-15 reuse are `decision:open-2026-11-22-plan29-call-copy` (owner Story Weaver). The `archived_hidden` search line is `decision:open-2026-11-22-archived-hidden-search-line`. R29-1 is approved and printed word for word.
+**Copy.** Every `invalid_argument` line of open, call, member and `keep: local`, the `unknown_field` request warning, and the C-15 reuse are accepted. Human `remember search` prints no line for `archived_hidden`. R29-1 is approved and printed word for word.
 
 **Claims, run.** Each command below was run on the committed tree it names; the gate lines are in `.claude/REVIEW_REQUEST`.
 - `git grep -n 'getenv("HOME")\|XDG_' src/` lists only `src/cli_env.c` (plus comments): `scripts/check-api-boundaries.sh`, ctest `api_boundaries`, which also fails on 13 injected violations (`tests/test_api_boundaries.sh`).
@@ -185,7 +185,7 @@ Each box names its test. Suite `library_api` is `tests/test_library_api.c`; the 
 - `remember_tests` calls the CLI and the library on twin brains for 48 requests; `members_are_cli_long_names_with_underscores` is the proof of "the same result as the CLI with `--json`".
 
 **Surfaced, not fixed.**
-- Plan 33 (a parallel worktree) adds `plugin_approval_required` and `hook_approval_required` to `diag.h` and `diag.c` too: expect a textual merge conflict in those two catalogs; keep one copy of each name. The stubs print C-15 for all three requests, and "Nothing was installed." is false for `plugin.trust` and `plugin.hook` (copy item F of `decision:open-2026-11-22-plan29-call-copy`).
+- Plan 33 (a parallel worktree) adds `plugin_approval_required` and `hook_approval_required` to `diag.h` and `diag.c` too: expect a textual merge conflict in those two catalogs; keep one copy of each name. The stubs print C-15 for all three requests, and "Nothing was installed." is false for `plugin.trust` and `plugin.hook`.
 - An import joins the version vectors of the two snapshots it stores, so the stored incoming snapshot never has a higher counter for this device than the local one. The keep-by-authorship mapping for "the incoming snapshot is the local one" is therefore reachable only from a hand-edited conflict row; `conflict_accept_local_is_the_version_this_device_wrote_not_the_stored_label` forges one.
 - `capabilities` other than `PROCESSES` and the `dispatch`, `token` callbacks are stored and read by nothing yet (plans 35 to 41).
 - `util_read_stdin` still reads the process's stdin: a request can never reach it (a body of `-` goes after `--`, `text` goes as `--text=VALUE`), and `tests/test_library_api.c` has the request with body `-` in the parity table.
