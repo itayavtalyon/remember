@@ -435,16 +435,9 @@ static char *call_row(RememberHandle *h, Replier r, const ApiRow *row)
     return reply;
 }
 
-/* ---- the plugin rows plans 33 to 36 build ---------------------------------------------------
-   decision:2026-11-22-plan29-stop-and-ask: the rows exist now, and each does only what its
-   plan's text already says. */
-
-static const char *string_member(const JsonValue *data, const char *name)
-{
-    const JsonValue *v = jsonread_member(data, name);
-
-    return v != NULL && v->type == JSON_STRING ? v->u.string.bytes : NULL;
-}
+/* ---- the plugin.warm stub plan 36 builds ---------------------------------------------------
+   decision:2026-11-22-plan29-stop-and-ask: the row exists now, and it does only what plan 36's
+   text already says. */
 
 /* The unknown_request_type failure of a row nobody has built. */
 static char *reject_unbuilt(Replier r)
@@ -455,82 +448,6 @@ static char *reject_unbuilt(Replier r)
                                   : NULL;
 
     free(message);
-    return reply;
-}
-
-/* plugin.add, plugin.trust and plugin.hook need the host's confirm callback (X1-8 A). With none
-   the call exits 5, C-15, and records nothing (plan 33 writes the trust file). With one it would
-   ask: plans 33 and 34 build that, so here the type is not built yet and the callback is not
-   called. */
-static char *call_needs_approval(const RememberHandle *h, Replier r, const ApiRow *row)
-{
-    bool hook = strcmp(r.req->type, "plugin.hook") == 0;
-    const char *name = string_member(r.req->data, "name");
-    char *message = NULL;
-    char *fix = NULL;
-    char *reply = NULL;
-
-    if (h->env.pub.confirm != NULL) {
-        return reject_unbuilt(r);
-    }
-    if (name == NULL) {
-        name = string_member(r.req->data, "dir");
-    }
-    name = name != NULL ? name : "";
-    message = str_fmt("\"%s\" has to be allowed first, and there's no terminal to ask you in. "
-                      "Nothing was installed.",
-                      name);
-    fix = str_fmt("Run 'remember %s %s' in your own terminal.", row->cli, name);
-    if (message != NULL && fix != NULL) {
-        DiagCode code = DIAG_PLUGIN_APPROVAL_REQUIRED;
-
-        if (hook) {
-            code = DIAG_HOOK_APPROVAL_REQUIRED;
-        }
-        reply = reject(r, r.req->type, code, message, fix);
-        *r.rc = REMEMBER_CONFIRM;
-    }
-    free(message);
-    free(fix);
-    return reply;
-}
-
-/* settings set KEY true, with and without --scope. */
-enum { ENABLE_ARGC_MIN = 3, ENABLE_ARGC_MAX = 5 };
-
-/* plugin.enable is `settings set plugin.NAME.enabled true`: it asks nothing
-   (decision:2026-11-20-plugin-enable-asks-nothing). The trust check is plan 33's. */
-static char *call_plugin_enable(RememberHandle *h, Replier r, const ApiRow *row)
-{
-    ApiBuild build;
-    ApiBuild set;
-    const ApiRow *set_row = api_row_for_request("setting.set");
-    const char *name = string_member(r.req->data, "name");
-    const char *scope = string_member(r.req->data, "scope");
-    char *key = NULL;
-    const char *argv[ENABLE_ARGC_MAX] = {"set", NULL, "true", "--scope", NULL};
-    char *reply = NULL;
-
-    if (api_build(row, r.req->data, &build) != 0) {
-        return reject_build(r, row->request, &build);
-    }
-    if (name == NULL) {
-        build.error = str_fmt("the member \"name\" is missing.");
-        build.fix = "Check the member against the request type's member list.";
-        api_build_free(&build);
-        return reject_build(r, row->request, &build);
-    }
-    key = str_fmt("plugin.%s.enabled", name);
-    argv[1] = key;
-    argv[4] = scope;
-    memset(&set, 0, sizeof(set));
-    set.argv = argv;
-    set.argc = scope != NULL ? (size_t)ENABLE_ARGC_MAX : (size_t)ENABLE_ARGC_MIN;
-    set.unknown = build.unknown;
-    set.nunknown = build.nunknown;
-    reply = key != NULL ? run_row(h, r, set_row, &set, "plugin.enable") : NULL;
-    free(key);
-    api_build_free(&build);
     return reply;
 }
 
@@ -563,15 +480,8 @@ static char *call_plugin_warm(Replier r, const ApiRow *row)
     return with_request_id(reply, r.req->request_id);
 }
 
-static char *call_stub(RememberHandle *h, Replier r, const ApiRow *row)
+static char *call_stub(Replier r, const ApiRow *row)
 {
-    if (strcmp(row->request, "plugin.add") == 0 || strcmp(row->request, "plugin.trust") == 0 ||
-        strcmp(row->request, "plugin.hook") == 0) {
-        return call_needs_approval(h, r, row);
-    }
-    if (strcmp(row->request, "plugin.enable") == 0) {
-        return call_plugin_enable(h, r, row);
-    }
     if (strcmp(row->request, "plugin.warm") == 0) {
         return call_plugin_warm(r, row);
     }
@@ -608,7 +518,7 @@ static char *dispatch_request(RememberHandle *h, Replier r)
         } else if (api_row_is_built(row)) {
             reply = call_row(h, r, row);
         } else {
-            reply = call_stub(h, r, row);
+            reply = call_stub(r, row);
         }
     }
     atomic_store(&h->busy, 0);
