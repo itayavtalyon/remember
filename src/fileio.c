@@ -181,6 +181,16 @@ bool fileio_is_dir(const char *path)
     return S_ISDIR(st.st_mode) != 0;
 }
 
+bool fileio_is_real_dir(const char *path)
+{
+    struct stat st;
+
+    if (lstat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISDIR(st.st_mode) != 0;
+}
+
 int fileio_write_new(const char *path, FileWriteFn fn, const void *ctx, int *sys_errno)
 {
     FILE *f = NULL;
