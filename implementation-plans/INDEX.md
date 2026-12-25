@@ -65,9 +65,9 @@ main → cli_parse → commands.h (cmd_add | cmd_locator | cmd_query) → store_
 - 40. Plan: [Daemon install](40-daemon-install.md). Done when: `remember daemon install`, `--plugin-dir`. Needs 34, 39. Ships with 41 (`decision:2026-11-20-plans-40-41-ship-together`).
 - 41. Plan: [Daemon takeover](41-daemon-takeover.md). Done when: the takeover path of `remember daemon install [--yes]` (`decision:2026-11-18-daemon-install-absorbs-takeover`). Needs 39, 40. Ships with 40. Copy: R30-4 (pending `decision:open-2026-11-18-daemon-install-copy`); `confirmation_required` exits 5 (E2 A).
 - 42. Plan: [Owner-missing check](42-daemon-owner-missing.md). Done when: `state.json`, the one-time prompt, the warning. Needs 39, 41. Copy: R30-4; the hint prints after No only and `y` prints a done confirmation (E4 A).
-- 43. Plan: [Schema v7](43-schema-v7.md). Done when: link `origin`, `device`, `peers`, `pending_links`, tombstone vectors, the rebuilt `conflicts`, `device.set`. Needs 19, 27b, 29. Stop and ask list in the plan.
-- 44. Plan: [Sync pages](44-sync-pages.md). Done when: `sync.pull`, `sync.peers`, cursors, snapshots, retention. Needs 29, 43. Waits for approval of `decision:2026-11-12-sync-api-interface-message`.
-- 45. Plan: [Sync apply](45-sync-apply.md). Done when: page apply, merge, conflicts, pending links, delivery state. Needs 29, 31, 43, 44. Waits for the same approval.
+- 43. Plan: Schema v7, in Remember as `plan:remember/43-schema-v7` (draft; the file moved out of the repo 2026-12-22). Done when: link `origin`, `device`, `peers` (applied vector, no cursor), `sync_inbox`, `pending_links`, tombstone vectors, the rebuilt `conflicts`, `device.set`. Needs 19, 27b, 29. Stop and ask list in the plan.
+- 44. Plan: Sync exchange, in Remember as `plan:remember/44-sync-exchange` (draft; replaces "Sync pages", whose file left the repo 2026-12-22 with the old cursor design). Done when: `sync.pull`, `sync.push`, `sync.ack`, `sync.records`, `sync.peers`, the floor vector, the MCP tool. Needs 29, 43. Waits for Itay's review of the draft.
+- 45. Plan: Sync apply, in Remember as `plan:remember/45-sync-apply` (draft; the file left the repo 2026-12-22). Done when: staged-page apply, merge, conflicts, held records, pending links, re-bootstrap. Needs 29, 31, 43, 44. Waits for Itay's review of the draft.
 
 **Design 006 plans 15–18** shipped in 0.3.0, including 18b and 18c with plan 18.
 
