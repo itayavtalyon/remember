@@ -9,6 +9,12 @@
 #include <string.h>
 #ifndef __linux__
 #include <sys/file.h> // flock: only where there is no open-file-description lock (macOS)
+#ifndef LOCK_EX
+/* strict POSIX feature macros (the GCC analyzer step passes them) hide these on macOS */
+#define LOCK_EX 2
+#define LOCK_NB 4
+int flock(int fd, int operation);
+#endif
 #endif
 #include <sys/stat.h>
 #include <sys/types.h> // IWYU pragma: keep (ssize_t; IWYU 0.23 wants it, 0.21 calls it unused)
