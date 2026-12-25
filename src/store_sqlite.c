@@ -7072,7 +7072,7 @@ StoreStatus store_soft_delete_expired(Store *s, const char *actor, const char *n
     }
     rows = (Entry *)calloc(n + 1U, sizeof(*rows));
     if (rows == NULL) {
-        st = STORE_ERR_SQLITE; /* out of memory: the caller maps it like any failed write */
+        st = STORE_ERR_OOM;
         goto fail;
     }
     for (i = 0; i < n; i++) {

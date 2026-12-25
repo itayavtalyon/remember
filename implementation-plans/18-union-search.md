@@ -268,7 +268,7 @@ cmake --build build --target leaks-macos          # macOS only
 - [x] Second review done; no open **blocking** item. Proof: the FINAL
       review below (2026-10-24). The CodeQL high on `search_prefix_part`
       is fixed in the follow-up on that review.
-- [ ] `implementation-plans/INDEX.md` row marked ✅.
+- [x] `implementation-plans/INDEX.md` row marked ✅.
 
 ## Second review handover
 

@@ -39,7 +39,7 @@ typedef enum {
     STORE_ERR_SELF_LINK,         /* from_id == to_id */
     STORE_ERR_CYCLE,             /* supersedes would cycle */
     STORE_ERR_SOURCE_TOO_OLD,    /* import --from-db: source user_version < 4 */
-    STORE_ERR_SOURCE_TOO_NEW,    /* import --from-db: source user_version > 5 */
+    STORE_ERR_SOURCE_TOO_NEW,    /* import --from-db: source user_version > 6 */
     STORE_ERR_UNIQUE_TAKEN,      /* accept cannot free key/hash without inventing a key */
     STORE_ERR_STALE,  /* if_version_vector is not the row's version vector; nothing was written */
     STORE_ERR_BAD_VV, /* if_version_vector is not an object of non-negative integers */

@@ -847,6 +847,28 @@ TEST(store_soft_delete_expired_clears_expires)
     free(db);
 }
 
+/* No row is due, so the result array is the call's first store allocation:
+   its failure is out of memory, not a database error. */
+TEST(store_soft_delete_expired_reports_oom_when_the_result_array_fails)
+{
+    char *db = make_temp_db_path();
+    char err[ERR_BUFSIZE];
+    Store *s = NULL;
+    Entry *rows = NULL;
+    size_t n = 0U;
+
+    ASSERT_TRUE(db != NULL);
+    s = store_open(db, err, sizeof(err));
+    ASSERT_TRUE(s != NULL);
+    store_test_fail_alloc_after(0);
+    ASSERT_EQ_STATUS(store_soft_delete_expired(s, "human", k_now, &rows, &n), STORE_ERR_OOM);
+    store_test_fail_alloc_after(-1);
+    ASSERT_TRUE(rows == NULL);
+    ASSERT_EQ_INT((int)n, 0);
+    store_close(s);
+    free(db);
+}
+
 TEST(store_hard_delete_expired_cascades_fts)
 {
     char *db = make_temp_db_path();
@@ -1220,6 +1242,7 @@ void register_store_sync_tests(void)
     RUN_TEST(store_list_tags_deleted_bin);
     RUN_TEST(store_soft_delete_live_keeps_body_fts_edges);
     RUN_TEST(store_soft_delete_expired_clears_expires);
+    RUN_TEST(store_soft_delete_expired_reports_oom_when_the_result_array_fails);
     RUN_TEST(store_hard_delete_expired_cascades_fts);
     RUN_TEST(store_hard_delete_needs_no_device_hatch);
     RUN_TEST(store_purge_deleted_and_expired);

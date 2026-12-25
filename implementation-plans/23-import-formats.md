@@ -210,7 +210,7 @@ Quality gate: plan 19's commands. Coverage 100/100.
 - [x] No E12.6 code.
 - [x] No reader maps `sync_id` inside a JSON, Markdown, or CSV export.
 - [x] Gate green. Second review clear.
-- [ ] INDEX row 23 is ticked only when the review is closed. D-04 and C-35 are closed.
+- [x] INDEX row 23 is ticked only when the review is closed. D-04 and C-35 are closed.
 
 ## Second review handover
 
