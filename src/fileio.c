@@ -5,14 +5,28 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __linux__
+#include <sys/file.h> // flock: only where there is no open-file-description lock (macOS)
+#ifndef LOCK_EX
+/* strict POSIX feature macros (the GCC analyzer step passes them) hide these on macOS */
+#define LOCK_EX 2
+#define LOCK_NB 4
+int flock(int fd, int operation);
+#endif
+#endif
 #include <sys/stat.h>
 #include <sys/types.h> // IWYU pragma: keep (ssize_t; IWYU 0.23 wants it, 0.21 calls it unused)
 #include <time.h>
 #include <unistd.h>
+
+#if defined(__linux__) && !defined(F_OFD_SETLK)
+#define F_OFD_SETLK 37 /* the Linux value (kernel 3.15+); glibc hides it without _GNU_SOURCE */
+#endif
 
 static const unsigned NIBBLE_BITS = 4U;
 static const unsigned NIBBLE_MASK = 0xFU;
@@ -837,14 +851,30 @@ int fileio_mkdir_parents(char *file_path, int *sys_errno)
 
 enum { LOCK_MODE = 0600, LOCK_POLL_MS = 10, NS_PER_MS = 1000000 };
 
+/* One try at the lock. Linux: an open-file-description lock (F_OFD_SETLK). It belongs to this
+   open() alone, so another thread or open of this process is excluded and closing some other
+   descriptor does not drop it; it still conflicts with an older remember's classic F_SETLK, and
+   works on NFS. A kernel without it (EINVAL) is a failure like any other: busy, no fallback.
+   macOS has no such lock: flock is per open file description there and is the same lock as
+   fcntl's, so it excludes older processes too. */
+static bool try_lock(int fd)
+{
+#ifdef __linux__
+    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+
+    return fcntl(fd, F_OFD_SETLK, &whole) == 0;
+#else
+    return flock(fd, LOCK_EX | LOCK_NB) == 0;
+#endif
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the descriptor, then the wait in ms
 static int wait_for_lock(int fd, int timeout_ms)
 {
-    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const struct timespec pause = {.tv_nsec = (long)LOCK_POLL_MS * NS_PER_MS};
     int waited = 0;
 
-    while (fcntl(fd, F_SETLK, &whole) != 0) {
+    while (!try_lock(fd)) {
         if (waited >= timeout_ms) {
             return FILEIO_LOCK_BUSY;
         }
@@ -861,7 +891,7 @@ int fileio_lock_open(const char *lock_path, int timeout_ms)
     int rc = FILEIO_LOCK_IO;
 
     if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-        /* Any F_SETLK failure is retried: a lock that never comes is busy, and the command
+        /* Any lock failure is retried: a lock that never comes is busy, and the command
            fails visibly. */
         rc = wait_for_lock(fd, timeout_ms);
         if (rc == 0) {

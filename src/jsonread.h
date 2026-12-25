@@ -75,6 +75,10 @@ JsonReadStatus jsonread_parse(const char *src, size_t len, JsonValue **out);
 
 void jsonread_free(JsonValue *v);
 
+/* The value of the first member of obj named key; NULL when obj is not an object, key is NULL or
+   no member has that name. */
+const JsonValue *jsonread_member(const JsonValue *obj, const char *key);
+
 const char *jsonread_status_string(JsonReadStatus st);
 
 #endif /* REMEMBER_JSONREAD_H */

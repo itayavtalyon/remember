@@ -191,22 +191,6 @@ static void set_parse(ImportDoc *doc, char *message, char *fix)
     doc->parse_fix = fix;
 }
 
-static const JsonValue *object_get(const JsonValue *obj, const char *key)
-{
-    size_t i = 0;
-
-    if (obj == NULL || obj->type != JSON_OBJECT || key == NULL) {
-        return NULL;
-    }
-    for (i = 0; i < obj->u.object.n; i++) {
-        if (obj->u.object.members[i].key != NULL &&
-            strcmp(obj->u.object.members[i].key, key) == 0) {
-            return obj->u.object.members[i].value;
-        }
-    }
-    return NULL;
-}
-
 static char *json_string_dup(const JsonValue *v)
 {
     if (v == NULL || v->type != JSON_STRING || v->u.string.bytes == NULL) {
@@ -244,8 +228,8 @@ static char *actor_from_value(const JsonValue *v, bool *invalid)
     if (v == NULL || v->type == JSON_NULL) {
         return NULL;
     }
-    if (v->type == JSON_OBJECT && optional_string(object_get(v, "kind"), &kind) == FIELD_OK &&
-        kind != NULL && optional_string(object_get(v, "id"), &id) == FIELD_OK &&
+    if (v->type == JSON_OBJECT && optional_string(jsonread_member(v, "kind"), &kind) == FIELD_OK &&
+        kind != NULL && optional_string(jsonread_member(v, "id"), &id) == FIELD_OK &&
         actor_json((Actor){.kind = kind, .id = id}, buf, sizeof(buf)) == ACTOR_OK) {
         out = dup_cstr(buf);
     }
@@ -406,19 +390,19 @@ static bool memory_bad(ImportMemory *out, const char *message)
 /* id, key and body. false out of memory; a wrong type marks out bad. */
 static bool memory_strings(const JsonValue *obj, ImportMemory *out)
 {
-    FieldStatus st = optional_string(object_get(obj, "id"), &out->id);
+    FieldStatus st = optional_string(jsonread_member(obj, "id"), &out->id);
 
     if (st == FIELD_BAD) {
         return memory_bad(out, "id is not a UUID");
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "key"), &out->key);
+        st = optional_string(jsonread_member(obj, "key"), &out->key);
         if (st == FIELD_BAD) {
             return memory_bad(out, "invalid key or tag");
         }
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "body"), &out->body);
+        st = optional_string(jsonread_member(obj, "body"), &out->body);
         if (st == FIELD_BAD) {
             return memory_bad(out, "body is missing");
         }
@@ -432,25 +416,25 @@ static bool memory_rest(const JsonValue *obj, ImportMemory *out)
     bool invalid = false;
     FieldStatus st = FIELD_OK;
 
-    if (!tags_from_value(object_get(obj, "tags"), &out->tags, &out->ntags, &invalid)) {
+    if (!tags_from_value(jsonread_member(obj, "tags"), &out->tags, &out->ntags, &invalid)) {
         if (invalid) {
             return memory_bad(out, "invalid key or tag");
         }
         return false;
     }
-    out->created_by = actor_from_value(object_get(obj, "created_by"), &invalid);
+    out->created_by = actor_from_value(jsonread_member(obj, "created_by"), &invalid);
     if (invalid) {
         return memory_bad(out, "invalid actor");
     }
-    st = optional_string(object_get(obj, "created_at"), &out->created_at);
+    st = optional_string(jsonread_member(obj, "created_at"), &out->created_at);
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "updated_at"), &out->updated_at);
+        st = optional_string(jsonread_member(obj, "updated_at"), &out->updated_at);
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "expires_at"), &out->expires_at);
+        st = optional_string(jsonread_member(obj, "expires_at"), &out->expires_at);
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "deleted_at"), &out->deleted_at);
+        st = optional_string(jsonread_member(obj, "deleted_at"), &out->deleted_at);
     }
     if (st == FIELD_BAD) {
         return memory_bad(out, "invalid timestamp");
@@ -458,7 +442,7 @@ static bool memory_rest(const JsonValue *obj, ImportMemory *out)
     if (st == FIELD_OOM) {
         return false;
     }
-    out->version_vector = vv_from_value(object_get(obj, "version_vector"), &invalid);
+    out->version_vector = vv_from_value(jsonread_member(obj, "version_vector"), &invalid);
     if (invalid) {
         return memory_bad(out, "invalid version_vector");
     }
@@ -517,24 +501,24 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     if (out->bad) {
         return true;
     }
-    st = optional_string(object_get(obj, "from"), &out->from);
+    st = optional_string(jsonread_member(obj, "from"), &out->from);
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "to"), &out->to);
+        st = optional_string(jsonread_member(obj, "to"), &out->to);
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "kind"), &out->kind);
+        st = optional_string(jsonread_member(obj, "kind"), &out->kind);
     }
     if (st == FIELD_BAD) {
         return link_bad(out, "invalid link");
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "created_at"), &out->created_at);
+        st = optional_string(jsonread_member(obj, "created_at"), &out->created_at);
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "updated_at"), &out->updated_at);
+        st = optional_string(jsonread_member(obj, "updated_at"), &out->updated_at);
     }
     if (st == FIELD_OK) {
-        st = optional_string(object_get(obj, "deleted_at"), &out->deleted_at);
+        st = optional_string(jsonread_member(obj, "deleted_at"), &out->deleted_at);
     }
     if (st == FIELD_BAD) {
         return link_bad(out, "invalid timestamp");
@@ -554,14 +538,14 @@ static int not_export(ImportDoc *doc, const char *base)
 /* "format" and "version" (JE-4.1). */
 static int read_version(const JsonValue *root, ImportDoc *doc, const char *base)
 {
-    const JsonValue *v = object_get(root, "format");
+    const JsonValue *v = jsonread_member(root, "format");
     char *end = NULL;
     long long ver = 0;
 
     if (v == NULL || v->type != JSON_STRING || strcmp(v->u.string.bytes, "remember-export") != 0) {
         return not_export(doc, base);
     }
-    v = object_get(root, "version");
+    v = jsonread_member(root, "version");
     if (v == NULL || v->type != JSON_NUMBER) {
         return not_export(doc, base);
     }
@@ -592,7 +576,7 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
     if (rc != 1) {
         return rc;
     }
-    v = object_get(root, "settings");
+    v = jsonread_member(root, "settings");
     if (v != NULL && v->type != JSON_OBJECT) {
         /* A present settings member that is not a settings document (ST-8.3a). */
         set_parse(doc, dup_cstr("\"settings\" isn't a settings document."),
@@ -609,11 +593,11 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
     }
     /* A wrong root shape is not a remember export
        (decision:plan23-review-g4-shape-is-import-parse). Null means absent (D31). */
-    if (!array_or_absent(object_get(root, "entries")) ||
-        !array_or_absent(object_get(root, "links"))) {
+    if (!array_or_absent(jsonread_member(root, "entries")) ||
+        !array_or_absent(jsonread_member(root, "links"))) {
         return not_export(doc, base);
     }
-    v = object_get(root, "brain_id");
+    v = jsonread_member(root, "brain_id");
     if (v == NULL || v->type == JSON_NULL) {
         return 1;
     }
@@ -627,7 +611,7 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
 /* The entries and links arrays into doc. */
 static int read_records(const JsonValue *root, ImportDoc *doc, const char *base)
 {
-    const JsonValue *v = object_get(root, "entries");
+    const JsonValue *v = jsonread_member(root, "entries");
 
     if (v != NULL && v->type == JSON_ARRAY && v->u.array.n > 0U) {
         doc->entries = (ImportMemory *)calloc(v->u.array.n, sizeof(ImportMemory));
@@ -641,7 +625,7 @@ static int read_records(const JsonValue *root, ImportDoc *doc, const char *base)
             }
         }
     }
-    v = object_get(root, "links");
+    v = jsonread_member(root, "links");
     if (v != NULL && v->type == JSON_ARRAY && v->u.array.n > 0U) {
         doc->links = (ImportLink *)calloc(v->u.array.n, sizeof(ImportLink));
         if (doc->links == NULL) {
@@ -677,10 +661,12 @@ static void find_unknown_field(const JsonValue *root, ImportDoc *doc)
 {
     doc->unknown_field = first_unknown_in_object(root, known_export_root);
     if (doc->unknown_field == NULL) {
-        doc->unknown_field = first_unknown_in_array(object_get(root, "entries"), known_entry_field);
+        doc->unknown_field =
+            first_unknown_in_array(jsonread_member(root, "entries"), known_entry_field);
     }
     if (doc->unknown_field == NULL) {
-        doc->unknown_field = first_unknown_in_array(object_get(root, "links"), known_link_field);
+        doc->unknown_field =
+            first_unknown_in_array(jsonread_member(root, "links"), known_link_field);
     }
 }
 

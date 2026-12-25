@@ -757,6 +757,22 @@ void jsonread_free(JsonValue *v)
     free_value(v);
 }
 
+const JsonValue *jsonread_member(const JsonValue *obj, const char *key)
+{
+    size_t i = 0;
+
+    if (obj == NULL || obj->type != JSON_OBJECT || key == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < obj->u.object.n; i++) {
+        if (obj->u.object.members[i].key != NULL &&
+            strcmp(obj->u.object.members[i].key, key) == 0) {
+            return obj->u.object.members[i].value;
+        }
+    }
+    return NULL;
+}
+
 const char *jsonread_status_string(JsonReadStatus st)
 {
     switch (st) {

@@ -83,10 +83,10 @@ static const char *const k_bin_names[] = {
 
 /* ---- REMEMBER_PROCESSES ------------------------------------------------------------------ */
 
-/* ponytail: process-wide like the appio streams; one engine per process until plan 29's handle
-   carries the capability bits. */
+/* Per thread, like the appio streams: a handle's call sets it from the env's REMEMBER_CAP_PROCESSES
+   and puts it back, and a thread that never sets it keeps the build's default. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static bool g_processes = REMEMBER_PROCESSES != 0;
+static _Thread_local bool g_processes = REMEMBER_PROCESSES != 0;
 
 bool events_processes(void)
 {

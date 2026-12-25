@@ -15,6 +15,8 @@
 #include "plugin_manifest.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
+#include "remember.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "util.h"
@@ -94,11 +96,11 @@ enum {
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) set by the test host
-static const RememberEnv *g_host = NULL;
+static _Thread_local const RememberEnv *g_host = NULL;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) forced by tests
-static int g_terminal = -1;
+static _Thread_local int g_terminal = -1;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) set by tests
-static int g_rounds = -1;
+static _Thread_local int g_rounds = -1;
 
 /* The PATH the plugin's command is looked up in. */
 static const char *path_env(void)
@@ -177,7 +179,10 @@ static RememberEnv host_now(void)
     if (g_host != NULL) {
         return *g_host;
     }
-    if (terminal_now()) {
+    if (app_env() != NULL) {
+        env = app_env()->pub;
+    }
+    if (env.confirm == NULL && terminal_now()) {
         env.confirm = cli_confirm_typed_name;
         env.callback_ctx = stdin;
     }
@@ -192,6 +197,9 @@ int plugin_resolve_plugins_dir(char *out, size_t cap)
 
     if (g_host != NULL && g_host->plugins_dir != NULL && g_host->plugins_dir[0] != '\0') {
         override = g_host->plugins_dir;
+    } else if (app_env() != NULL && app_env()->pub.plugins_dir != NULL &&
+               app_env()->pub.plugins_dir[0] != '\0') {
+        override = app_env()->pub.plugins_dir;
     }
     if (override != NULL) {
         if (strlen(override) >= cap) {
@@ -201,7 +209,7 @@ int plugin_resolve_plugins_dir(char *out, size_t cap)
         return 0;
     }
     err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         return 1;
     }
     if (snprintf(out, cap, "%s/plugins", data) >= (int)cap) {
@@ -220,7 +228,7 @@ static int data_paths(Paths *paths)
     char err[ERR_CAP];
 
     err[0] = '\0';
-    if (util_resolve_data_dir(paths->data, sizeof(paths->data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), paths->data, sizeof(paths->data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return -1;
     }
@@ -1145,7 +1153,7 @@ static int set_enabled(Store *store, const char *data, const char *name, bool en
     memset(&write, 0, sizeof(write));
     memset(&result, 0, sizeof(result));
     err[0] = '\0';
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find user.db");
         return REMEMBER_ERR;
     }
@@ -1642,8 +1650,8 @@ static bool name_ok(const char *name)
 
 static int expand_cwd(const char *cwd, char *out, size_t cap)
 {
-    // NOLINTNEXTLINE(concurrency-mt-unsafe) single-threaded CLI
-    const char *home = getenv("HOME");
+    const EngineEnv *env = app_env();
+    const char *home = env != NULL ? env->home_dir : NULL;
     const char *use = cwd != NULL ? cwd : "~";
 
     if (strcmp(use, "~") == 0) {
@@ -1749,14 +1757,8 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
 
     memset(spec, 0, sizeof(*spec));
     hook_slots(spec, slots);
-    if (argc >= 1 && argv[0][0] == '-') {
-        unknown_option(argv[0]); /* an option where the name goes */
-        return -1;
-    }
-    if (argc < 1 || !fold_name(argv[0], spec->name, sizeof(spec->name))) {
-        err_msg(DIAG_USAGE, "invalid plugin name");
-        return -1;
-    }
+    /* The name may come before or after the flags: remember_call puts flags first. */
+    i = 0;
     while (rc == 0 && i < argc) {
         const char *arg = argv[i];
 
@@ -1775,10 +1777,19 @@ static int parse_hook(int argc, const char **argv, HookSpec *spec)
         } else if (arg[0] == '-') {
             unknown_option(arg);
             rc = -1;
-        } else {
+        } else if (spec->name[0] != '\0') {
             err_msg(DIAG_USAGE, "plugin hook takes one name");
             rc = -1;
+        } else if (!fold_name(arg, spec->name, sizeof(spec->name))) {
+            err_msg(DIAG_USAGE, "invalid plugin name");
+            rc = -1;
+        } else {
+            i++;
         }
+    }
+    if (rc == 0 && spec->name[0] == '\0') {
+        err_msg(DIAG_USAGE, "invalid plugin name");
+        return -1;
     }
     return rc == 0 ? hook_finish(spec) : -1;
 }
@@ -2258,7 +2269,7 @@ static int scan_dev_folders(Plug **items, size_t *count)
     int rc = 0;
 
     err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         return 0;
     }
     ndev = plugin_trust_dev_folders(data, &devs);
@@ -2337,7 +2348,7 @@ static int collect(Store *store, const char *plugins, Plug **out, size_t *n)
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) == 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) == 0) {
         note_layer(store, userdb, SETTING_LAYER_USER, &flags);
         note_layer(store, userdb, SETTING_LAYER_BRAIN, &flags);
     }
@@ -2866,7 +2877,7 @@ static int cmd_switch(Store *store, bool json, int argc, const char **argv, bool
         return have;
     }
     err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         err_msg(DIAG_CANNOT_OPEN, err[0] != '\0' ? err : "can't find the data directory");
         return REMEMBER_ERR;
     }
@@ -2963,7 +2974,7 @@ static size_t brain_dirs(const char *name, bool remove)
 
     memset(&list, 0, sizeof(list));
     err[0] = '\0';
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         return 0U;
     }
     file = fileio_join(data, "brains.json", &sys_err);

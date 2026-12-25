@@ -52,6 +52,10 @@ typedef enum {
     DIAG_QUOTA_EXCEEDED,
     DIAG_CONFIRMATION_REQUIRED,
     DIAG_SETTING_FROM_HOOK,
+    /* Plan 29, R29-1 (decision:2026-11-12-copy-batch-final): the handle API's own failures. */
+    DIAG_UNKNOWN_REQUEST_TYPE,
+    DIAG_HANDLE_BUSY,
+    DIAG_CANCELLED,
     /* Plan 33. Appended so the E4.3 order stays put. */
     DIAG_PLUGIN_APPROVAL_REQUIRED, /* C-15, exit 5 */
     DIAG_HOOK_APPROVAL_REQUIRED,   /* exit 5; no approved wording yet, C-15's words are printed */
@@ -139,6 +143,11 @@ typedef struct {
    An empty fix is not a second sentence. nfields 0 writes no detail. */
 int diag_error_detail(DiagCode code, const char *message, const char *fix,
                       const DiagDetailField *fields, size_t nfields);
+
+/* diag_error_split with a JSON "detail" that is the given text, one object the caller wrote
+   (a member that is an array, which DiagDetailField cannot hold). Plain: message, a space, fix,
+   and no detail. -1 when code is outside the catalog, detail_json is NULL or the write fails. */
+int diag_error_detail_json(DiagCode code, DiagSplit split, const char *detail_json);
 
 /*
  * Write one SQLite failure (E4.8 text, E4.9 detail). code is one of the eight
@@ -335,6 +344,40 @@ void diag_warnings_reset(void);
 /* Warnings written since the reset, plain and JSON. */
 size_t diag_warning_count(void);
 
+/* --json state for one remember_run, between diag_json_begin and diag_json_end.
+   Deliberately mutable; one call at a time (see diag_json_begin). */
+typedef struct {
+    FILE *warnings; /* comma-joined warning objects */
+    char *warnings_buf;
+    size_t warnings_len;
+    size_t nwarnings;
+    FILE *error; /* the first error object */
+    char *error_buf;
+    size_t error_len;
+    const char *command; /* names the usage fix; NULL before a command is known */
+    bool on;
+    bool has_error;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[6]; /* explicit tail padding (kept -Wpadded-clean) */
+} JsonNotices;
+
+/* All of this thread's diagnostics: the JSON buffers, the warning count and the unknown-field set.
+   diag_state_save moves them here and leaves the thread clean; diag_state_restore ends whatever
+   ran since and puts them back. A call a host callback makes on the thread of a running call runs
+   between the two (remember_api.c), so the running call keeps its own. */
+typedef struct {
+    JsonNotices json;
+    char **unknown_paths;
+    size_t unknown_npaths;
+    size_t warning_count;
+    bool unknown_stdin;
+    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
+    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+} DiagSaved;
+
+void diag_state_save(DiagSaved *saved);
+void diag_state_restore(const DiagSaved *saved);
+
 /*
  * --json for one remember_run: from diag_json_begin to diag_json_end, errors
  * and warnings are buffered for the stdout envelope, and nothing goes to the
@@ -342,7 +385,7 @@ size_t diag_warning_count(void);
  * 'remember get --help' ..."); NULL when no command is known. Returns -1 when
  * the buffers cannot be made (out of memory); diag stays in plain mode, and
  * the caller still calls diag_json_end.
- * ponytail: process-wide, same reason as the appio streams (single-threaded CLI).
+ * The buffers are per thread, like the appio streams, so two handles can run at once.
  */
 int diag_json_begin(const char *command);
 

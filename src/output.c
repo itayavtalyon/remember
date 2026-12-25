@@ -462,14 +462,36 @@ static int write_tag_facet(FILE *out, const SearchTagFacet *tags)
     return fputs("]}", out) < 0 ? -1 : 0;
 }
 
+/* ,"bins":[...]: the bins the query covers (one, or the several a request named), in bin order. */
+static int write_query_bins(FILE *out, const ListQuery *f)
+{
+    unsigned mask = f->bin_mask != 0U ? f->bin_mask : STORE_BIN_BIT(f->bin);
+    const char *sep = "";
+    unsigned bin = 0U;
+
+    if (fputs(",\"bins\":[", out) < 0) {
+        return -1;
+    }
+    for (bin = STORE_BIN_LIVE; bin <= STORE_BIN_DELETED; bin++) {
+        if ((mask & (1U << bin)) == 0U) {
+            continue;
+        }
+        if (fprintf(out, "%s\"%s\"", sep, BIN_TOKENS[bin]) < 0) {
+            return -1;
+        }
+        sep = ",";
+    }
+    return fputc(']', out) == EOF ? -1 : 0;
+}
+
 /* query.original in the common query shape, then ranked_by and filters. */
 static int write_search_query(FILE *out, const SearchQuery *q)
 {
     if (fputs(",\"query\":{\"original\":{\"text\":", out) < 0 ||
         output_json_string(out, q->query) != 0 ||
         write_json_tags(out, q->filters.tags, q->filters.ntags) != 0 ||
-        fprintf(out, ",\"bins\":[\"%s\"],\"time_range\":{\"field\":\"updated_at\",\"after\":",
-                BIN_TOKENS[q->filters.bin]) < 0 ||
+        write_query_bins(out, &q->filters) != 0 ||
+        fputs(",\"time_range\":{\"field\":\"updated_at\",\"after\":", out) < 0 ||
         write_string_or_null(out, q->filters.since) != 0 || fputs(",\"before\":", out) < 0 ||
         write_string_or_null(out, q->filters.until) != 0 ||
         fputs("}}},\"ranked_by\":\"bm25\",\"filters\":[]", out) < 0) {
@@ -491,7 +513,11 @@ int output_search_data(FILE *out, const SearchQuery *q, const SearchResult *res,
     if (!page_args_ok(out, now, page->entries, page->count, links, nlinks) || !facets_ok(res)) {
         return -1;
     }
-    if (write_page_head(out, page->count, page->total) != 0) {
+    /* archived_hidden is the number of archived memories the search did not show. It is always
+       there, and it is 0 while no archive exists (decision:2026-11-12-x1-gaps-bin-keep-archived-
+       hidden G3 A). */
+    if (write_page_head(out, page->count, page->total) != 0 ||
+        fputs(",\"archived_hidden\":0", out) < 0) {
         return -1;
     }
     if (write_key_facet(out, &res->keys) != 0 || write_tag_facet(out, &res->tags) != 0 ||

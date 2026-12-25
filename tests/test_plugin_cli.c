@@ -8,6 +8,7 @@
 #include "plugin_settings.h"
 #include "plugin_trust.h"
 #include "register.h"
+#include "remember.h"
 #include "remember_app.h"
 #include "remember_env.h"
 #include "settings.h"
@@ -1781,7 +1782,7 @@ TEST(plugin_load_dev_and_trust_edges)
     status = PLUGIN_TRUST_OOM;
     for (i = 0; i < 200 && status != PLUGIN_TRUST_OK; i++) {
         test_alloc_fail_after(i);
-        status = plugin_trust_check_installed(data, "wake", getenv("PATH"));
+        status = plugin_trust_check_installed_in(data, NULL, "wake", getenv("PATH"));
         test_alloc_fail_after(-1);
     }
     ASSERT_EQ_INT(status, PLUGIN_TRUST_OK);
@@ -2141,6 +2142,22 @@ TEST(plugin_resolve_plugins_dir_edges)
     env.plugins_dir = huge;
     cmd_plugin_set_host(&env);
     ASSERT_EQ_INT(plugin_resolve_plugins_dir(small, sizeof(small)), -1);
+    {
+        EngineEnv engine;
+        char data[REMEMBER_PATH_MAX];
+        char joined[REMEMBER_PATH_MAX];
+
+        engine_env_init(&engine);
+        memset(data, 'd', sizeof(data) - 1U);
+        data[0] = '/';
+        data[sizeof(data) - 1U] = '\0';
+        ASSERT_TRUE(engine_env_put(&engine, ENGINE_ENV_DATA_DIR, data));
+        app_set_env(&engine);
+        cmd_plugin_set_host(NULL);
+        ASSERT_EQ_INT(plugin_resolve_plugins_dir(joined, sizeof(joined)), -1);
+        app_set_env(NULL);
+        cmd_plugin_set_host(&env);
+    }
     rc = run_at(&home, false, list, 2, &out, &err);
     ASSERT_EQ_INT(rc, 1);
     ASSERT_STR_CONTAINS(err, "too long");

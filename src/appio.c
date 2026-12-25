@@ -14,9 +14,9 @@
    the accessors rather than initializing the globals to them. Deliberately mutable:
    app_set_streams() is the test seam that redirects output for capture. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static FILE *g_out = NULL;
+static _Thread_local FILE *g_out = NULL;
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static FILE *g_err = NULL;
+static _Thread_local FILE *g_err = NULL;
 
 FILE *app_out(void)
 {
@@ -39,6 +39,32 @@ void app_set_streams(AppStreams streams)
     g_err = streams.err;
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static _Thread_local const EngineEnv *g_env = NULL;
+
+void app_set_env(const EngineEnv *env)
+{
+    g_env = env;
+}
+
+const EngineEnv *app_env(void)
+{
+    return g_env;
+}
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static _Thread_local AppCall *g_call = NULL;
+
+void app_set_call(AppCall *call)
+{
+    g_call = call;
+}
+
+AppCall *app_call(void)
+{
+    return g_call;
+}
+
 typedef struct {
     char *next_cursor; /* owned; NULL with active means JSON null */
     bool active;
@@ -47,7 +73,7 @@ typedef struct {
 } ListPage;
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static ListPage g_list_page;
+static _Thread_local ListPage g_list_page;
 
 static char *dup_cstr(const char *s)
 {
@@ -62,7 +88,7 @@ static char *dup_cstr(const char *s)
 }
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static bool g_document;
+static _Thread_local bool g_document;
 
 void app_mark_document(void)
 {
@@ -122,7 +148,7 @@ typedef struct {
 } PresentationState;
 
 /* NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) */
-static PresentationState g_state;
+static _Thread_local PresentationState g_state;
 
 void app_set_presentation(AppPresentation presentation)
 {
@@ -262,4 +288,41 @@ int app_prompt_line(FILE *in, const char *prompt, char *buf, size_t cap)
     }
     buf[length - 1U] = '\0';
     return 0;
+}
+
+void app_state_save(AppSaved *saved)
+{
+    *saved = (AppSaved){.out = g_out,
+                        .err = g_err,
+                        .env = g_env,
+                        .call = g_call,
+                        .next_cursor = g_list_page.next_cursor,
+                        .progress_last_ms = g_state.progress_last_ms,
+                        .mode = g_state.mode,
+                        .page_active = g_list_page.active,
+                        .document = g_document,
+                        .progress_seen = g_state.progress_seen,
+                        .pad_ = {0}};
+    g_out = NULL;
+    g_err = NULL;
+    g_env = NULL;
+    g_call = NULL;
+    g_list_page = (ListPage){0};
+    g_document = false;
+    memset(&g_state, 0, sizeof(g_state));
+}
+
+void app_state_restore(const AppSaved *saved)
+{
+    app_clear_list_page();
+    g_out = saved->out;
+    g_err = saved->err;
+    g_env = saved->env;
+    g_call = saved->call;
+    g_list_page.next_cursor = saved->next_cursor;
+    g_list_page.active = saved->page_active;
+    g_document = saved->document;
+    g_state.mode = saved->mode;
+    g_state.progress_last_ms = saved->progress_last_ms;
+    g_state.progress_seen = saved->progress_seen;
 }

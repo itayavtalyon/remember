@@ -3,6 +3,7 @@
 #include "appio.h"
 #include "brain_note.h"
 #include "cli.h"
+#include "cli_env.h"
 #include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
@@ -12,6 +13,7 @@
 #include "output.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "sweep.h"
@@ -537,6 +539,36 @@ static int busy_timeout_ms_of(const CliArgs *args)
     return STORE_DEFAULT_BUSY_TIMEOUT_MS;
 }
 
+/* A failed open: a captured SQLite failure takes the E4.8 line; mkdir, sidecar and version
+   failures keep their stage 2 code and text (no SQLite cause exists, so detail is the zero
+   value). */
+static void report_open_failure(const char *path, const StoreError *detail, const char *err)
+{
+    if (detail->error_class != STORE_ERROR_NONE) {
+        err_store_sqlite(detail, path);
+    } else {
+        const char *msg = err[0] != '\0' ? err : "cannot open database";
+
+        err_msg(code_for_store_text(msg), msg);
+    }
+}
+
+/* The host's progress callback, asked before each write commits (plan 29): a non-zero answer
+   cancels, and every later commit of the call is refused too. */
+static int call_commit_check(void *ctx)
+{
+    AppCall *call = (AppCall *)ctx;
+
+    if (!call->cancelled) {
+        call->commits++;
+        call->cancelled = call->progress(call->progress_ctx, "commit", call->commits, 0U) != 0;
+    }
+    if (call->cancelled) {
+        return 1;
+    }
+    return 0;
+}
+
 /* Resolve path, optional sync-path warning, then open. Store stays path-pure. */
 static Store *open_store(const CliArgs *args, int *out_rc)
 {
@@ -548,7 +580,8 @@ static Store *open_store(const CliArgs *args, int *out_rc)
     Store *s = NULL;
 
     err[0] = '\0';
-    if (util_resolve_db_path(args->globals.db_path, path, sizeof(path), err, sizeof(err)) != 0) {
+    if (util_resolve_db_path(app_env(), args->globals.db_path, path, sizeof(path), err,
+                             sizeof(err)) != 0) {
         const char *msg = err[0] != '\0' ? err : "invalid database path";
 
         if (strcmp(msg, REMEMBER_DB_DASH_ERR) == 0) {
@@ -569,6 +602,10 @@ static Store *open_store(const CliArgs *args, int *out_rc)
             NULL, 0U);
     }
     opts.no_create = args->globals.no_create;
+    if (app_call() != NULL && app_call()->progress != NULL) {
+        opts.commit_check = call_commit_check;
+        opts.commit_ctx = app_call();
+    }
     /* Repair and export never create a brain (decision:plan16-repair-no-create,
        decision:plan22-export-no-create). */
     if (args->command == CLI_CMD_REPAIR || args->command == CLI_CMD_EXPORT) {
@@ -579,16 +616,7 @@ static Store *open_store(const CliArgs *args, int *out_rc)
     }
     s = store_open_opts(path, &opts, err, sizeof(err), &detail);
     if (s == NULL) {
-        /* A captured SQLite failure takes the E4.8 line; mkdir, sidecar and
-           version failures keep their stage 2 code and text (no SQLite cause
-           exists, so detail is the zero value). */
-        if (detail.error_class != STORE_ERROR_NONE) {
-            err_store_sqlite(&detail, path);
-        } else {
-            const char *msg = err[0] != '\0' ? err : "cannot open database";
-
-            err_msg(code_for_store_text(msg), msg);
-        }
+        report_open_failure(path, &detail, err);
         *out_rc = REMEMBER_ERR;
         return NULL;
     }
@@ -683,9 +711,9 @@ static int meet_newer_brain(const Store *s, const CliArgs *args)
     return 0;
 }
 
-/* The keys the brain's settings calls know: the compiled-in rows and
-   the keys of each plugin in <data dir>/plugins (plan 30). With no data dir (HOME and
-   XDG_DATA_HOME unset) no plugin is installed, as far as anyone can tell. mans gets the
+/* The keys the brain's settings calls know: the compiled-in rows and the keys of each plugin
+   in the env's plugins dir (plan 30). With no plugins dir (the CLI with HOME and XDG_DATA_HOME
+   unset) no plugin is installed, as far as anyone can tell. mans gets the
    manifests behind those keys (plan 31). 0, or the exit code. */
 static int load_dev_plugins(const char *data_dir, SettingsRegistry *reg, PluginManifestList *mans)
 {
@@ -759,7 +787,7 @@ static int load_registry(SettingsRegistry **out, PluginManifestList *mans)
         free(msg);
         return REMEMBER_ERR;
     }
-    if (util_resolve_data_dir(data, sizeof(data), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         return 0;
     }
     return load_dev_plugins(data, reg, mans);
@@ -814,12 +842,14 @@ typedef struct {
     char pad_[1];
 } CommandEvents;
 
-/* The brain path as an event shows it: absolute, with the home folder written ~ (OQ-14). */
+/* The brain path as an event shows it: absolute, with the home folder written ~ (OQ-14). Only the
+   CLI has a home folder; a handle's events show the absolute path. */
 static void brain_label(const char *path, char *out, size_t cap)
 {
     char absolute[REMEMBER_PATH_MAX];
     char home[REMEMBER_PATH_MAX];
-    const char *raw_home = getenv("HOME"); // NOLINT(concurrency-mt-unsafe) single-threaded CLI
+    const EngineEnv *env = app_env();
+    const char *raw_home = env != NULL ? env->home_dir : NULL;
     const char *shown = path; /* when it cannot be made absolute (too long), as given */
     size_t n = 0U;
 
@@ -848,7 +878,7 @@ static int load_events(Store *s, const PluginManifestList *mans, CommandEvents *
     if (cev->loaded) {
         return 0;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) == 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) == 0) {
         user_db = userdb;
     }
     if (events_rules_load(s, user_db, mans, &cev->rules, err, sizeof(err)) != 0) {
@@ -1268,6 +1298,126 @@ static int write_envelope(FILE *out, const char *noun_verb, bool failed, const c
     return 0;
 }
 
+/* X1-7 B: a member of a request that no CLI option has is one warning, and the call goes on. */
+static void warn_unknown_members(const AppCall *call)
+{
+    static const char k_fix[] =
+        "Check the member name, or update remember if the member is newer than this build.";
+    size_t i = 0;
+
+    for (i = 0; call != NULL && i < call->nunknown; i++) {
+        const char *name = call->unknown[i];
+        DiagDetailField field = {.name = "field", .value = name};
+        char *line = str_fmt("the request has a member remember doesn't know: \"%s\".", name);
+
+        if (line != NULL) {
+            (void)diag_warning_split_detail(DIAG_WARN_UNKNOWN_FIELD,
+                                            (DiagSplit){.message = line, .fix = k_fix}, &field, 1U);
+        }
+        free(line);
+    }
+}
+
+/* One envelope for a handle call that never became a command, or that answers without one:
+   report() runs inside the JSON buffers (it writes the one error, or the warnings), then the
+   envelope goes round it. data is the JSON text of the data object when failed is false. NULL when
+   out of memory. */
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+static char *envelope_of(const char *noun_verb, bool failed, const char *data,
+                         void (*report)(const void *), const void *ctx)
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    char *buf = NULL;
+    size_t len = 0U;
+    FILE *fp = open_memstream(&buf, &len);
+    bool written = false;
+    bool closed = false;
+
+    diag_warnings_reset();
+    if (fp != NULL && diag_json_begin(NULL) == 0) {
+        report(ctx);
+        written = write_envelope(fp, noun_verb, failed, data, data != NULL ? strlen(data) : 0U,
+                                 false, NULL) == 0;
+    }
+    diag_json_end();
+    if (fp != NULL) {
+        closed = fclose(fp) == 0;
+    }
+    if (!written || !closed) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+typedef struct {
+    const char *message;
+    const char *fix;
+    DiagCode code;
+    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
+} PlainFailure;
+
+static void report_plain_failure(const void *ctx)
+{
+    const PlainFailure *f = (const PlainFailure *)ctx;
+
+    (void)diag_error_fix(f->code, f->message, f->fix);
+}
+
+/* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
+ * handle API */
+char *app_failure_reply(const char *noun_verb, DiagCode code, const char *message, const char *fix)
+{
+    PlainFailure f = {.message = message, .fix = fix, .code = code, .pad_ = {0}};
+
+    return envelope_of(noun_verb, true, NULL, report_plain_failure, &f);
+}
+
+static void report_unknown_members(const void *ctx)
+{
+    warn_unknown_members((const AppCall *)ctx);
+}
+
+/* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
+ * handle API */
+char *app_data_reply(const char *noun_verb, const char *data, const AppCall *call)
+{
+    return envelope_of(noun_verb, false, data, report_unknown_members, call);
+}
+
+typedef struct {
+    const char *path;
+    const StoreError *detail;
+    const char *err;
+} OpenFailure;
+
+static void report_open_failure_ctx(const void *ctx)
+{
+    const OpenFailure *f = (const OpenFailure *)ctx;
+
+    report_open_failure(f->path, f->detail, f->err);
+}
+
+/* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
+ * handle API */
+int app_probe_brain(const char *path, int busy_timeout_ms, char **failure)
+{
+    enum { PROBE_ERR_CAP = 256 };
+    char err[PROBE_ERR_CAP] = "";
+    StoreError detail;
+    StoreOpenOpts opts = {.busy_timeout_ms = busy_timeout_ms, .no_create = true};
+    Store *s = store_open_opts(path, &opts, err, sizeof(err), &detail);
+    OpenFailure f = {.path = path, .detail = &detail, .err = err};
+
+    *failure = NULL;
+    if (s != NULL) {
+        store_close(s);
+        return 0;
+    }
+    *failure = envelope_of("brain.open", true, NULL, report_open_failure_ctx, &f);
+    return 1;
+}
+
 /* --json: the command writes its data object into a buffer and diag buffers
    notices, then one envelope goes to out and stderr stays empty (JE-2.8). A
    failure keeps the type and drops any data. */
@@ -1288,6 +1438,7 @@ static int run_json(const CliArgs *args, AppStreams streams)
     }
     /* Keep the caller's error stream. diag.c is the only writer of it. */
     app_set_streams((AppStreams){.out = data_fp, .err = streams.err});
+    warn_unknown_members(app_call());
     rc = run(args);
     if (fflush(data_fp) != 0 || ferror(data_fp) != 0) {
         err_msg(DIAG_OUT_OF_MEMORY, "out of memory");
@@ -1329,34 +1480,32 @@ cleanup:
     return rc;
 }
 
-/* cppcheck-suppress staticFunction ; public entry point (remember_app.h); used by main + GUI +
- * tests */
-int remember_run(int argc, char *const *argv, FILE *out, FILE *err)
+/* cppcheck-suppress staticFunction ; engine-private entry point (remember_app.h); used by the
+ * handle API and remember_run */
+int app_run_parsed(const CliArgs *args, FILE *out, FILE *err)
 {
-    CliArgs args;
     int rc = 0;
 
     diag_warnings_reset();
     app_clear_list_page();
     (void)app_take_document();
     app_set_streams((AppStreams){.out = out, .err = err});
-    cli_parse(argc, argv, &args);
     {
         AppPresentation presentation = {
-            .color = args.globals.color,
-            .quiet = args.globals.quiet,
-            .json = args.globals.json,
+            .color = args->globals.color,
+            .quiet = args->globals.quiet,
+            .json = args->globals.json,
             .pad_ = {'\0', '\0'},
         };
 
         /* Left in place so a caller can read the mode after this run.
-           The next remember_run replaces it. */
+           The next run replaces it. */
         app_set_presentation(presentation);
     }
-    if (writes_envelope(&args)) {
-        rc = run_json(&args, (AppStreams){.out = out, .err = err});
+    if (writes_envelope(args)) {
+        rc = run_json(args, (AppStreams){.out = out, .err = err});
     } else {
-        rc = run(&args);
+        rc = run(args);
         /* Buffered output is written here or at exit, after every command's own
            write checks; a failure then would otherwise exit 0 with nothing written.
            A failed command already reported its error, so it keeps that one line. */
@@ -1366,12 +1515,31 @@ int remember_run(int argc, char *const *argv, FILE *out, FILE *err)
         }
     }
     /* G2-03: any warning under --strict exits 4, including when the command also failed. */
-    if (args.globals.strict && diag_warning_count() > 0U) {
+    if (args->globals.strict && diag_warning_count() > 0U) {
         rc = REMEMBER_STRICT;
     }
-    cli_args_free(&args);
     app_clear_list_page();
     app_set_streams((AppStreams){.out = NULL, .err = NULL});
+    return rc;
+}
+
+/* cppcheck-suppress staticFunction ; public entry point (remember_app.h); used by main + GUI +
+ * tests */
+int remember_run(int argc, char *const *argv, FILE *out, FILE *err)
+{
+    CliArgs args;
+    EngineEnv env;
+    char env_err[ERR_TEXT_CAP];
+    int rc = 0;
+
+    /* A path too long for the env is not a failure of this run: the resolvers name it when
+       the command needs the path. */
+    (void)cli_env_from_process(&env, env_err, sizeof(env_err));
+    app_set_env(&env);
+    cli_parse(argc, argv, &args);
+    rc = app_run_parsed(&args, out, err);
+    cli_args_free(&args);
+    app_set_env(NULL);
     return rc;
 }
 
