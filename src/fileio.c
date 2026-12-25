@@ -419,14 +419,17 @@ enum { READ_AGAIN = -2 };
 
 /* The result of one read() of a FIFO opened O_NONBLOCK, settled. No data yet (EAGAIN), or 0
    bytes before any data, means wait; READ_AGAIN says read again. 0 is the end. Anything else is
-   as read. */
-static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
+   as read. A folder-entry FIFO nobody writes to reads as empty (empty_unwritten). */
+static ssize_t settle_fifo_read(int fd, bool fifo, bool first, bool empty_unwritten, ssize_t got)
 {
     bool none_yet = false;
     int waited = 0;
 
     if (got < 0 && errno == EAGAIN) {
         none_yet = true;
+    }
+    if (empty_unwritten && fifo && first && got == 0) {
+        return 0;
     }
     if (!fifo || !(none_yet || (got == 0 && first))) {
         return got;
@@ -436,6 +439,15 @@ static ssize_t settle_fifo_read(int fd, bool fifo, bool first, ssize_t got)
         return -1;
     }
     return (waited > 0) ? READ_AGAIN : 0;
+}
+
+/* Open path for a whole-file read. Folder entries never follow a symlink. */
+static int open_read_fd(const char *path, bool nofollow)
+{
+    if (nofollow) {
+        return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    }
+    return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
 /* True when path names a socket: open() on one fails with a system-specific errno, and the
@@ -479,15 +491,8 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
     char *buf = NULL;
     size_t cap = 0;
     size_t n = 0;
-    int fd = -1;
+    int fd = open_read_fd(path, rule.nofollow);
     bool fifo = false;
-
-    /* Constant flag sets: no signed bitwise on a variable (clang-tidy). */
-    if (rule.nofollow) {
-        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-    } else {
-        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    }
 
     *out_bytes = NULL;
     *out_len = 0;
@@ -512,10 +517,7 @@ static int read_regular(const char *path, size_t max_bytes, ReadRule rule, char 
             goto fail; /* errno is set */
         }
         got = read(fd, buf + n, (cap - n - 1U > (size_t)INT_MAX) ? (size_t)INT_MAX : cap - n - 1U);
-        /* A folder-entry FIFO nobody writes to reads as empty. A source FIFO waits for a writer. */
-        if (!(rule.empty_unwritten_fifo && fifo && n == 0U && got == 0)) {
-            got = settle_fifo_read(fd, fifo, n == 0U, got);
-        }
+        got = settle_fifo_read(fd, fifo, n == 0U, rule.empty_unwritten_fifo, got);
         if (got == READ_AGAIN) {
             continue;
         }

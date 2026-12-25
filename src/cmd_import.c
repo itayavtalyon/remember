@@ -218,7 +218,8 @@ static int import_from_file(Store *s, bool json, const ImportArgs *a, const char
     if (read(path, &doc, &sys_errno) != 0) {
         /* EINVAL on the JSON or CSV source is C-45. A settings file or a folder entry names the
          * path. */
-        bool source_einval = doc.io_path == NULL && (a->from_json != NULL || a->from_csv != NULL);
+        bool source_einval =
+            (doc.io_path == NULL && (a->from_json != NULL || a->from_csv != NULL)) != 0;
         int rc =
             import_report_io(doc.io_path != NULL ? doc.io_path : path, sys_errno, source_einval);
 
