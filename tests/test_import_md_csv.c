@@ -1751,7 +1751,9 @@ TEST(import_md_a_folder_that_cannot_be_searched_fails_the_import)
                        subs[i]);
         ASSERT_EQ_INT(chmod(folder, 0444), 0);
         r = import_md(dst, dir);
-        (void)snprintf(want, sizeof want, "can't read \\\"%s/a.md\\\": Permission denied.", folder);
+        /* the source folder fails at its settings.json; a bin folder fails at its entry */
+        (void)snprintf(want, sizeof want, "can't read \\\"%s/%s\\\": Permission denied.", dir,
+                       subs[i][0] == '\0' ? "settings.json" : "memories/a.md");
         ASSERT_EQ_INT(r.exit_code, 1);
         ASSERT_STR_CONTAINS(r.out, want);
         cmd_result_free(&r);
@@ -1760,6 +1762,34 @@ TEST(import_md_a_folder_that_cannot_be_searched_fails_the_import)
         drop_dir(dir);
         free(dst);
     }
+}
+
+/* decision:2026-12-28-pr96-import-spec-holes, 1A: a settings.json whose existence cannot be checked
+   (the folder can be listed, not searched) is unreadable, not absent. */
+TEST(import_md_a_settings_json_that_cannot_be_checked_fails_the_import)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-setnosearch");
+    char want[WANT_BUF];
+    CmdResult r;
+
+    if (geteuid() == 0U) {
+        free(dir);
+        free(dst);
+        return;
+    }
+    put(dir, "settings.json", "{}");
+    ASSERT_EQ_INT(chmod(dir, 0444), 0);
+    r = import_md(dst, dir);
+    (void)snprintf(want, sizeof want, "can't read \\\"%s/settings.json\\\": Permission denied.",
+                   dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, want);
+    cmd_result_free(&r);
+    (void)chmod(dir, DIR_MODE);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
 }
 
 typedef int (*Reader)(const char *path, ImportDoc *doc, int *sys_errno);
@@ -1919,6 +1949,50 @@ TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure)
     (void)snprintf(file, sizeof file, "%s/a.md", dir);
     ASSERT_EQ_INT(chmod(file, 0), 0);
     sweep_failure(import_read_md, dir, EACCES);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* The settings file check that cannot run (no search permission) fails the import, and does so
+   whatever allocation fails. */
+TEST(import_md_a_settings_json_that_cannot_be_checked_survives_every_allocation_failure)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-sweepsetnosearch");
+
+    if (geteuid() == 0U) {
+        free(dir);
+        free(dst);
+        return;
+    }
+    put(dir, "settings.json", "{}");
+    ASSERT_EQ_INT(chmod(dir, 0444), 0);
+    sweep_failure(import_read_md, dir, EACCES);
+    (void)chmod(dir, DIR_MODE);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A CSV whose name is so long that "<name>.settings.json" cannot exist is a CSV with no settings
+   file (ENAMETOOLONG proves nothing is there), not a failure. */
+TEST(import_csv_with_a_very_long_name_has_no_settings_file)
+{
+    enum { STEM = 251 };
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-longcsv");
+    char path[PATH_BUF];
+    const char *args[] = {"--json", "import", "--from-csv", path};
+    char stem[STEM + 1];
+    CmdResult r;
+
+    (void)memset(stem, 'x', STEM);
+    stem[STEM] = '\0';
+    (void)snprintf(path, sizeof path, "%s/%s.csv", dir, stem);
+    write_bytes(path, CSV_HEAD "\n", sizeof CSV_HEAD);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":0,");
+    cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
 }
@@ -2093,12 +2167,15 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_folder_listing_that_fails_names_the_folder);
     RUN_TEST(import_md_a_file_that_cannot_be_read_fails_the_import);
     RUN_TEST(import_md_a_folder_that_cannot_be_searched_fails_the_import);
+    RUN_TEST(import_md_a_settings_json_that_cannot_be_checked_fails_the_import);
     RUN_TEST(import_csv_reader_survives_every_allocation_failure);
     RUN_TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure_in_a_flat_folder);
     RUN_TEST(import_md_skips_a_file_that_is_not_utf8_text_and_imports_the_rest);
     RUN_TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure);
+    RUN_TEST(import_md_a_settings_json_that_cannot_be_checked_survives_every_allocation_failure);
+    RUN_TEST(import_csv_with_a_very_long_name_has_no_settings_file);
     RUN_TEST(import_md_survives_every_failed_path_join);
     RUN_TEST(import_json_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_many_links_in_one_file_grow_the_list_by_doubling);

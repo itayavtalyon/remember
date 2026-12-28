@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include "test_alloc.h" /* IWYU pragma: keep */
 
@@ -867,13 +869,40 @@ int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
     return 0;
 }
 
+/* Whether path exists, for a reader that must tell "absent" from "cannot be checked" (decision:
+   2026-12-28-pr96-import-spec-holes, 1A). 1 exists (*mode is its lstat mode, a symlink included),
+   0 absent (fileio_errno_means_absent: nothing can be there, *mode 0), -1 cannot be checked:
+   doc->io_path names it and *sys_errno says why.
+ */
+int import_path_state(const char *path, mode_t *mode, ImportDoc *doc, int *sys_errno)
+{
+    struct stat st;
+
+    *mode = 0;
+    if (lstat(path, &st) == 0) {
+        *mode = st.st_mode;
+        return 1;
+    }
+    if (fileio_errno_means_absent(errno)) {
+        return 0; /* also a CSV name too long to have a settings file beside it */
+    }
+    *sys_errno = errno;
+    doc->io_path = dup_cstr(path);
+    if (doc->io_path == NULL) {
+        *sys_errno = ENOMEM;
+    }
+    return -1;
+}
+
 int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno)
 {
     char *bytes = NULL;
     size_t len = 0;
+    mode_t mode = 0;
+    int state = import_path_state(path, &mode, doc, sys_errno);
 
-    if (!fileio_exists(path)) {
-        return 1;
+    if (state <= 0) {
+        return (state == 0) ? 1 : -1; /* absent: no settings row */
     }
     /* Checked on the open descriptor: a FIFO, a folder or a device is EINVAL, and one swapped in
        after the check above cannot hang the read (standard:c). */

@@ -44,9 +44,6 @@ bool fileio_is_dir(const char *path);
    is set). Always false in a release build. */
 bool fileio_fault_hit(const char *site);
 
-/* True when path itself is a folder (lstat: a symlink to one is not). */
-bool fileio_is_real_dir(const char *path);
-
 /* rename(2). */
 int fileio_rename(const char *from, const char *to, int *sys_errno);
 

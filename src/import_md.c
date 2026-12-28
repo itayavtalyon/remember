@@ -573,11 +573,22 @@ static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
             *sys_errno = ENOMEM;
             return -1;
         }
-        if (fileio_is_real_dir(sub)) { /* a symlinked bin folder counts as missing (R5 B) */
-            any = true;
-            rc = folder_read(doc, &cap, dir, k_bin_dirs[b], sys_errno);
+        {
+            /* A symlinked bin folder counts as missing (R5 B). Only "nothing is there" means
+               missing: a folder that cannot be checked is unreadable, so it fails the import (1A).
+             */
+            mode_t mode = 0;
+            int state = import_path_state(sub, &mode, doc, sys_errno);
+
+            if (state > 0 && S_ISDIR(mode) != 0) {
+                any = true;
+                rc = folder_read(doc, &cap, dir, k_bin_dirs[b], sys_errno);
+            }
+            free(sub);
+            if (state < 0) {
+                return -1;
+            }
         }
-        free(sub);
     }
     if (rc == 1 && !any) {
         rc = folder_read(doc, &cap, dir, NULL, sys_errno);
