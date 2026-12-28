@@ -38,10 +38,11 @@ Each stage ends with an exploit pass (hostile files) and a mutation pass, the sa
 
 ## Decisions after the first draft
 
-Itay answered the plan's open questions (`decision:open-2026-12-15-plan-23a`, 2026-12-17, 2026-12-20, 2026-12-22). Each is built and tested:
+Itay answered the plan's open questions (the plan 23a question record, 2026-12-17, 2026-12-20, 2026-12-22). Each is built and tested:
 
 - Item 1 B: a settings file beside a Markdown or CSV import that is no settings document is `import_parse` with `"<path>" isn't a remember settings file.` and the fix `Fix the settings file, then try again.` (Story Weaver, 2026-12-20). The JSON `settings` member keeps its own sentence.
 - Item 5 A: a NUL in a Markdown or CSV file is `import_parse` for the whole import.
+- Itay, 2026-12-27 (`decision:2026-12-28-pr96-import-spec-holes`): 1A, an unreadable entry or bin folder fails the whole import (`import_parse`, as written in the spec). 2A, one leading UTF-8 BOM is dropped from a Markdown file before its front matter is looked for.
 - Items 14 and R3 B: an identical `--from-db` or file row is `unchanged` and the local row takes the pairwise maximum of the two version vectors, for every format.
 - R1 B: invalid UTF-8 in a body is the bad record `invalid UTF-8 in body` (CSV and JSON). A Markdown file with invalid UTF-8 is skipped with a warning instead (`decision:2026-12-23-pr96-non-utf8-skip-with-warning`).
 - R2 A: the JSON writer writes a byte that is not UTF-8 as U+FFFD, so `--json` stays valid.

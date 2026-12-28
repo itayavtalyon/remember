@@ -867,6 +867,32 @@ TEST(import_md_reads_front_matter_fields)
     free(dst);
 }
 
+/* decision:2026-12-28-pr96-import-spec-holes, 2A: a leading UTF-8 BOM is dropped before the front
+   matter is looked for, and it is never part of the body. */
+TEST(import_md_a_leading_bom_is_dropped_before_the_front_matter)
+{
+    static const char *const cases[][2] = {
+        {"\xEF\xBB\xBF---\nid: \"" ID_A "\"\nkey: \"k:bom\"\n---\nAlpha\n", "k:bom|Alpha"},
+        {"\xEF\xBB\xBFJust text\n", "|Just text"},
+        {"\xEF\xBB\xBF\xEF\xBB\xBFtwice\n", "|\xEF\xBB\xBFtwice"},
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char *dst = given_brain();
+        char *dir = given_dir(dst, "-bom");
+        CmdResult r;
+
+        put(dir, "a.md", cases[i][0]);
+        r = import_md(dst, dir);
+        ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+        then_query(dst, "SELECT ifnull(key, '') || '|' || body FROM entries;", cases[i][1]);
+        cmd_result_free(&r);
+        drop_dir(dir);
+        free(dst);
+    }
+}
+
 TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body)
 {
     /* file text, then the stored body with CR and LF spelled out */
@@ -981,6 +1007,12 @@ TEST(import_md_a_whole_file_problem_is_line_1)
 {
     then_md_bad(FM_TOP "---\n   \n", 1, "body is empty");
     then_md_bad("   \n\n", 1, "body is empty");
+}
+
+/* A file of only a BOM has no text: the same bad record as an empty file. */
+TEST(import_md_a_file_of_only_a_bom_is_an_empty_body)
+{
+    then_md_bad("\xEF\xBB\xBF", 1, "body is empty");
 }
 
 TEST(import_md_a_repeated_id_in_a_later_file_names_the_id_line)
@@ -1425,7 +1457,7 @@ static pid_t fifo_writer(const char *path, const char *const parts[2])
     return pid;
 }
 
-/* FIFOs are read as a stream (decision:open-2026-11-25-remember-unix-pipes): the reader waits
+/* FIFOs are read as a stream (Itay's 2026-11-25 unix-pipes decision): the reader waits
    for a writer that is slow, and takes everything until it closes. */
 TEST(import_md_reads_a_fifo_entry_as_a_stream)
 {
@@ -1695,6 +1727,39 @@ TEST(import_md_a_file_that_cannot_be_read_fails_the_import)
     then_empty_brain(dst);
     drop_dir(dir);
     free(dst);
+}
+
+/* decision:2026-12-28-pr96-import-spec-holes, 1A: a folder that can be listed but not searched
+   (mode 444) makes every entry's type unreadable. That is an unreadable entry, not a device. */
+TEST(import_md_a_folder_that_cannot_be_searched_fails_the_import)
+{
+    static const char *const subs[] = {"", "memories"};
+    size_t i = 0;
+
+    if (geteuid() == 0U) {
+        return;
+    }
+    for (i = 0; i < sizeof subs / sizeof subs[0]; i++) {
+        char *dst = given_brain();
+        char *dir = given_dir(dst, "-nosearch");
+        char folder[PATH_BUF];
+        char want[WANT_BUF];
+        CmdResult r;
+
+        put(dir, subs[i][0] == '\0' ? "a.md" : "memories/a.md", MD_A);
+        (void)snprintf(folder, sizeof folder, "%s%s%s", dir, subs[i][0] == '\0' ? "" : "/",
+                       subs[i]);
+        ASSERT_EQ_INT(chmod(folder, 0444), 0);
+        r = import_md(dst, dir);
+        (void)snprintf(want, sizeof want, "can't read \\\"%s/a.md\\\": Permission denied.", folder);
+        ASSERT_EQ_INT(r.exit_code, 1);
+        ASSERT_STR_CONTAINS(r.out, want);
+        cmd_result_free(&r);
+        (void)chmod(folder, DIR_MODE);
+        then_empty_brain(dst);
+        drop_dir(dir);
+        free(dst);
+    }
 }
 
 typedef int (*Reader)(const char *path, ImportDoc *doc, int *sys_errno);
@@ -1994,6 +2059,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_skips_dot_files_silently);
     RUN_TEST(import_md_without_bin_folders_reads_every_entry_in_the_folder_but_settings_json);
     RUN_TEST(import_md_reads_front_matter_fields);
+    RUN_TEST(import_md_a_leading_bom_is_dropped_before_the_front_matter);
+    RUN_TEST(import_md_a_file_of_only_a_bom_is_an_empty_body);
     RUN_TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body);
     RUN_TEST(import_md_bad_front_matter_names_its_line);
     RUN_TEST(import_md_bad_fields_name_their_front_matter_line);
@@ -2025,6 +2092,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_bin_folder_that_cannot_be_opened_names_the_path);
     RUN_TEST(import_md_a_folder_listing_that_fails_names_the_folder);
     RUN_TEST(import_md_a_file_that_cannot_be_read_fails_the_import);
+    RUN_TEST(import_md_a_folder_that_cannot_be_searched_fails_the_import);
     RUN_TEST(import_csv_reader_survives_every_allocation_failure);
     RUN_TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_reader_survives_every_allocation_failure);

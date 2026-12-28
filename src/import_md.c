@@ -483,7 +483,10 @@ static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
         /* decision:2026-12-23-pr96-non-utf8-skip-with-warning: not text, so not a bad record */
         rc = entry_skip(doc, entry, "not_text", sys_errno);
     } else {
-        rc = file_read(doc, cap, bytes, len, entry->rel);
+        /* decision:2026-12-28-pr96-import-spec-holes, 2A: one leading UTF-8 BOM is not text */
+        size_t skip = (len >= 3 && memcmp(bytes, "\xEF\xBB\xBF", 3) == 0) ? 3U : 0U;
+
+        rc = file_read(doc, cap, bytes + skip, len - skip, entry->rel);
         if (rc < 0) {
             *sys_errno = ENOMEM;
         }
@@ -499,9 +502,14 @@ static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     struct stat st;
     const char *reason = NULL;
 
-    /* An entry that vanished since the listing keeps mode 0: skipped as a "device". */
+    /* An entry that vanished since the listing (ENOENT) keeps mode 0: skipped as a "device". Any
+       other failure (EACCES on a folder that can be listed but not searched) is an unreadable
+       entry, which fails the import (decision:2026-12-28-pr96-import-spec-holes, 1A). */
     memset(&st, 0, sizeof(st));
-    (void)lstat(entry->path, &st);
+    if (lstat(entry->path, &st) != 0 && errno != ENOENT) {
+        *sys_errno = errno;
+        return io_path_set(doc, entry->path, sys_errno);
+    }
     reason = import_entry_skip_reason(st.st_mode);
     if (reason == NULL) {
         return entry_read(doc, cap, entry, sys_errno);

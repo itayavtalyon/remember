@@ -418,7 +418,7 @@ Approved. `remember: ` is the printer prefix. `warning:` marks P34-01 as a warni
 
 ## Plan 23a (approved)
 
-Settled by Story Weaver, 2026-12-20 (`decision:open-2026-12-15-plan-23a`): the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
+Settled by Story Weaver, 2026-12-20 (the plan 23a question record): the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.
 
 | Status | Code | Text | Where |
 |---|---|---|---|
