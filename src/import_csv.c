@@ -220,6 +220,41 @@ static JsonReadStatus json_field(const CsvRow *row, int col, JsonValue **out, bo
     return (st == JSONREAD_ERR_OOM || st == JSONREAD_ERR_NUL) ? st : JSONREAD_OK;
 }
 
+/* The JSON cells of a row with the wrong number of cells are not read as fields, but each one that
+   is there is still looked at for a \u0000 escape
+   (decision:2026-12-29-pr96-nul-escape-anywhere). JSONREAD_ERR_NUL, JSONREAD_ERR_OOM or OK. */
+static JsonReadStatus cells_nul_probe(const CsvRow *row)
+{
+    static const int cols[] = {COL_TAGS, COL_CREATED_BY, COL_VERSION_VECTOR, COL_LINKS};
+    size_t i = 0;
+
+    for (i = 0; i < sizeof cols / sizeof cols[0]; i++) {
+        JsonValue *v = NULL;
+        bool shape_bad = false;
+
+        if ((size_t)cols[i] < row->ncells) {
+            JsonReadStatus st = json_field(row, cols[i], &v, &shape_bad);
+
+            jsonread_free(v);
+            if (st != JSONREAD_OK) {
+                return st;
+            }
+        }
+    }
+    return JSONREAD_OK;
+}
+
+/* 1 for a wrong-count row to stay a bad record, 0 for a NUL escape in it, -1 out of memory. */
+static int wrong_count_status(const CsvRow *row)
+{
+    JsonReadStatus st = cells_nul_probe(row);
+
+    if (st == JSONREAD_ERR_NUL) {
+        return 0;
+    }
+    return (st == JSONREAD_ERR_OOM) ? -1 : 1;
+}
+
 /* One data row into doc->entries (and doc->links). 1 fine, 0 not an export (a NUL escape in a
    JSON cell), -1 out of memory. */
 static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_t *cap)
@@ -253,7 +288,7 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     if (row->ncells != (size_t)CSV_COLUMNS) {
         m->bad = true;
         m->bad_message = "column count does not match the header";
-        return 1;
+        return wrong_count_status(row);
     }
     memset(&poison, 0, sizeof(poison));
     poison.type = JSON_BOOL; /* a cell that is no JSON: every shape check refuses it */

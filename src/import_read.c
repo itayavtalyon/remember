@@ -8,6 +8,8 @@
 #include "util.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -869,6 +871,16 @@ int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
     return 0;
 }
 
+/* ENAMETOOLONG proves nothing is there only when the last name part cannot exist (over NAME_MAX).
+   A whole path too long to check is a failure (decision:2026-12-29-pr96-long-settings-path-error).
+ */
+static bool last_part_too_long(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+
+    return strlen((slash == NULL) ? path : slash + 1) > (size_t)NAME_MAX;
+}
+
 /* Whether path exists, for a reader that must tell "absent" from "cannot be checked" (decision:
    2026-12-28-pr96-import-spec-holes, 1A). 1 exists (*mode is its lstat mode, a symlink included),
    0 absent (fileio_errno_means_absent: nothing can be there, *mode 0), -1 cannot be checked:
@@ -883,7 +895,7 @@ int import_path_state(const char *path, mode_t *mode, ImportDoc *doc, int *sys_e
         *mode = st.st_mode;
         return 1;
     }
-    if (fileio_errno_means_absent(errno)) {
+    if (fileio_errno_means_absent(errno) && (errno != ENAMETOOLONG || last_part_too_long(path))) {
         return 0; /* also a CSV name too long to have a settings file beside it */
     }
     *sys_errno = errno;

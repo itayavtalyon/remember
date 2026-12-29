@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -380,6 +381,15 @@ TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse)
         ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\\u0000\"\":1}"), ""));
     then_csv_nul_escape_is_import_parse(
         ROW(Q(ID_A), "", Q("b"), "", "", Q("[{\"\"to\"\":\"\"\\u0000\"\"}]")));
+}
+
+/* decision:2026-12-29-pr96-nul-escape-anywhere: a row with the wrong number of cells is a bad
+   record, but a \u0000 escape in one of its JSON cells still fails the whole import. */
+TEST(import_csv_nul_escape_in_a_row_with_the_wrong_cell_count_is_import_parse)
+{
+    then_csv_nul_escape_is_import_parse(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n");
+    then_csv_nul_escape_is_import_parse(
+        Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n");
 }
 
 /* One bad cell: the row is the one error and the other row commits. */
@@ -1547,6 +1557,51 @@ TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse)
     free(dst);
 }
 
+/* decision:2026-12-29-pr96-nul-escape-anywhere: every front-matter value is checked, also one
+   the reader does not keep (an unknown field, a repeated field, a line after an invalid one). */
+TEST(import_md_nul_escape_in_a_value_that_is_not_kept_is_import_parse)
+{
+    static const char *const cases[] = {
+        "---\nid: null\nsource: \"a\\u0000b\"\n---\nhidden\n",
+        "---\nid: null\nid: \"a\\u0000b\"\n---\nhidden\n",
+        "---\njust words\nkey: \"a\\u0000b\"\n---\nhidden\n",
+    };
+    size_t i = 0;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char *dst = given_brain();
+        char *dir = given_dir(dst, "-nulkept");
+        CmdResult r;
+
+        put(dir, "a.md", MD_A);
+        put(dir, "b.md", cases[i]);
+        r = import_md(dst, dir);
+        ASSERT_EQ_INT(r.exit_code, 1);
+        ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+        cmd_result_free(&r);
+        then_empty_brain(dst);
+        drop_dir(dir);
+        free(dst);
+    }
+}
+
+/* decision:2026-12-29-pr96-frontmatter-and-links: the value of an unknown field is not checked
+   for JSON, only for a \u0000 escape. */
+TEST(import_md_an_unknown_field_with_a_value_that_is_not_json_is_imported)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-unkjson");
+    CmdResult r;
+
+    put(dir, "a.md", "---\nid: null\nunknown: definitely not json\n---\nbody\n");
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
 TEST(import_md_origin_is_the_folder_name)
 {
     char *dst = given_brain();
@@ -1909,7 +1964,7 @@ TEST(import_csv_reader_survives_every_allocation_failure)
     const char *text =
         CSV_HEAD "\r\n" ROW(Q(ID_A), Q("k"), Q("a,\"\"q\"\""), Q("[\"\"t\"\"]"), "",
                             Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
-            ROW(Q(ID_B), "", Q("b"), "", Q("{}"), "") ",,\"x\"\r\n";
+            ROW(Q(ID_B), "", Q("b"), "", Q("{}"), "") ",,\"x\",\"[]\"\r\n";
 
     write_bytes(src, text, strlen(text));
     write_bytes(set, SETTINGS_DOC(POOL_ROW("400", "null")),
@@ -1993,6 +2048,53 @@ TEST(import_csv_with_a_very_long_name_has_no_settings_file)
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":0,");
     cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+/* A path too long to check as a whole (every name part is short) is a failure, not "no settings
+   file": the import names the path (decision:2026-12-29-pr96-long-settings-path-error). */
+TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse)
+{
+    enum { PART = 100, STEM_MAX = 250, DEPTH = 41, SETTINGS_EXTRA = 10, SLACK = 5 };
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-deepcsv");
+    char path[PATH_MAX + PATH_BUF];
+    char fill[STEM_MAX + 1];
+    const char *args[] = {"--json", "import", "--from-csv", path};
+    size_t made[DEPTH];
+    char real[PATH_MAX];
+    size_t len = 0;
+    /* the CSV path fits PATH_MAX, its ".settings.json" sibling (10 bytes longer) does not */
+    size_t total = (size_t)PATH_MAX - SLACK;
+    int depth = 0;
+    CmdResult r;
+
+    (void)memset(fill, 'd', STEM_MAX);
+    fill[STEM_MAX] = '\0';
+    /* the real path: a symlink in the way (macOS /var) would lengthen it past the calculation */
+    ASSERT_TRUE(realpath(dir, real) != NULL);
+    (void)snprintf(path, sizeof path, "%s", real);
+    len = strlen(path);
+    while (total - len - sizeof "/.csv" > (size_t)STEM_MAX && depth < DEPTH) {
+        (void)snprintf(path + len, sizeof path - len, "/%.*s", (int)PART, fill);
+        len += PART + 1U;
+        made[depth++] = len;
+        ASSERT_EQ_INT(mkdir(path, DIR_MODE), 0);
+    }
+    (void)snprintf(path + len, sizeof path - len, "/%.*s.csv", (int)(total - len - sizeof "/.csv"),
+                   fill);
+    ASSERT_TRUE(strlen(path) + SETTINGS_EXTRA >= (size_t)PATH_MAX);
+    write_bytes(path, CSV_HEAD "\n", sizeof CSV_HEAD);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "File name too long");
+    cmd_result_free(&r);
+    (void)remove(path);
+    while (depth > 0) {
+        path[made[--depth]] = '\0';
+        (void)rmdir(path);
+    }
     drop_dir(dir);
     free(dst);
 }
@@ -2114,6 +2216,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record);
     RUN_TEST(import_csv_nul_byte_is_import_parse);
     RUN_TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse);
+    RUN_TEST(import_csv_nul_escape_in_a_row_with_the_wrong_cell_count_is_import_parse);
     RUN_TEST(import_csv_bad_cells_are_bad_records);
     RUN_TEST(import_csv_links_come_from_the_row_id);
     RUN_TEST(import_csv_a_links_from_is_always_the_row_id);
@@ -2160,6 +2263,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_fifo_with_no_writer_is_an_empty_file);
     RUN_TEST(import_md_nul_byte_in_any_file_is_import_parse);
     RUN_TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse);
+    RUN_TEST(import_md_nul_escape_in_a_value_that_is_not_kept_is_import_parse);
+    RUN_TEST(import_md_an_unknown_field_with_a_value_that_is_not_json_is_imported);
     RUN_TEST(import_md_origin_is_the_folder_name);
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);
     RUN_TEST(import_md_leaves_the_destination_device_id_unchanged);
@@ -2176,6 +2281,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_file_that_cannot_be_read_survives_every_allocation_failure);
     RUN_TEST(import_md_a_settings_json_that_cannot_be_checked_survives_every_allocation_failure);
     RUN_TEST(import_csv_with_a_very_long_name_has_no_settings_file);
+    RUN_TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse);
     RUN_TEST(import_md_survives_every_failed_path_join);
     RUN_TEST(import_json_reader_survives_every_allocation_failure);
     RUN_TEST(import_md_many_links_in_one_file_grow_the_list_by_doubling);

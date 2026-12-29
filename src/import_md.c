@@ -159,6 +159,21 @@ typedef struct {
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } FmLine;
 
+/* A value that is not kept (an unknown field, a repeat, a line after an invalid one) is still
+   looked at for a \u0000 escape: LINE_NUL or LINE_OOM, else LINE_OK
+   (decision:2026-12-29-pr96-nul-escape-anywhere). */
+static LineStatus value_nul_probe(const char *value, size_t len)
+{
+    JsonValue *v = NULL;
+    JsonReadStatus st = jsonread_parse(value, len, &v);
+
+    jsonread_free(v);
+    if (st == JSONREAD_ERR_OOM) {
+        return LINE_OOM;
+    }
+    return (st == JSONREAD_ERR_NUL) ? LINE_NUL : LINE_OK;
+}
+
 static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
 {
     const char *s = fml->text;
@@ -181,6 +196,11 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     }
     name = name_find(s, nlen);
     if (name == NULL) {
+        LineStatus probe = value_nul_probe(colon + 2, n - nlen - 2U);
+
+        if (probe != LINE_OK) {
+            return probe;
+        }
         if (*unknown == NULL) {
             *unknown = import_dup_bytes(s, nlen);
             return (*unknown == NULL) ? LINE_OOM : LINE_OK;
@@ -195,7 +215,9 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         seen = &f->seen_other[(name->name[0] == 'u') ? 0 : 1];
     }
     if (*seen) {
-        return LINE_BAD;
+        LineStatus probe = value_nul_probe(colon + 2, n - nlen - 2U);
+
+        return (probe == LINE_OK) ? LINE_BAD : probe;
     }
     *seen = true;
     st = jsonread_parse(colon + 2, n - nlen - 2U, &value);
@@ -251,6 +273,27 @@ static bool record_fill(ImportDoc *doc, ImportMemory *m, Fields *f, char *body, 
     return fine;
 }
 
+/* The front-matter lines after an invalid one are not read as fields, but each value is still
+   looked at for a \u0000 escape. LINE_BAD when none holds one, else LINE_NUL or LINE_OOM. */
+static LineStatus tail_nul_scan(Lines *l)
+{
+    const char *s = NULL;
+    size_t n = 0;
+
+    while (line_next(l, &s, &n)) {
+        const char *colon = (const char *)memchr(s, ':', n);
+
+        if (colon != NULL && (size_t)(colon - s) + 1U < n && colon[1] == ' ') {
+            LineStatus probe = value_nul_probe(colon + 2, n - (size_t)(colon - s) - 2U);
+
+            if (probe != LINE_OK) {
+                return probe;
+            }
+        }
+    }
+    return LINE_BAD;
+}
+
 /* One file into doc: a memory, bad or not, and its links. 1 fine, 0 not an export (a NUL escape),
    -1 out of memory. */
 static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, const char *rel)
@@ -280,6 +323,9 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
     }
     while (has_fm && st == LINE_OK && line_next(&l, &s, &n)) {
         st = fm_line(&f, &(FmLine){s, n, l.line, {0}}, &doc->unknown_field);
+    }
+    if (st == LINE_BAD) {
+        st = tail_nul_scan(&l); /* LINE_BAD stays unless a later value holds a \u0000 escape */
     }
     if (st == LINE_OOM || st == LINE_NUL) {
         fields_free(&f);
