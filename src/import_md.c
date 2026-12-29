@@ -175,7 +175,7 @@ static LineStatus value_nul_probe(const char *value, size_t len)
 }
 
 /* The status of a line whose value is not kept: its escape check, else `otherwise`. */
-static LineStatus not_kept(const char *value, size_t len, LineStatus otherwise)
+static LineStatus not_kept(LineStatus otherwise, const char *value, size_t len)
 {
     LineStatus probe = value_nul_probe(value, len);
 
@@ -200,11 +200,11 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     }
     nlen = (size_t)(colon - s);
     if (nlen == 0U) { /* the file is valid UTF-8 (entry_read), so a name only can be empty */
-        return not_kept(colon + 2, n - 2U, LINE_BAD);
+        return not_kept(LINE_BAD, colon + 2, n - 2U);
     }
     name = name_find(s, nlen);
     if (name == NULL) {
-        LineStatus probe = not_kept(colon + 2, n - nlen - 2U, LINE_OK);
+        LineStatus probe = not_kept(LINE_OK, colon + 2, n - nlen - 2U);
 
         if (probe == LINE_OK && *unknown == NULL) {
             *unknown = import_dup_bytes(s, nlen);
@@ -220,7 +220,7 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         seen = &f->seen_other[(name->name[0] == 'u') ? 0 : 1];
     }
     if (*seen) {
-        return not_kept(colon + 2, n - nlen - 2U, LINE_BAD);
+        return not_kept(LINE_BAD, colon + 2, n - nlen - 2U);
     }
     *seen = true;
     st = jsonread_parse(colon + 2, n - nlen - 2U, &value);
