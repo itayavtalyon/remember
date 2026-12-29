@@ -174,6 +174,14 @@ static LineStatus value_nul_probe(const char *value, size_t len)
     return (st == JSONREAD_ERR_NUL) ? LINE_NUL : LINE_OK;
 }
 
+/* The status of a line whose value is not kept: its escape check, else `otherwise`. */
+static LineStatus not_kept(const char *value, size_t len, LineStatus otherwise)
+{
+    LineStatus probe = value_nul_probe(value, len);
+
+    return (probe == LINE_OK) ? otherwise : probe;
+}
+
 static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
 {
     const char *s = fml->text;
@@ -192,22 +200,17 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     }
     nlen = (size_t)(colon - s);
     if (nlen == 0U) { /* the file is valid UTF-8 (entry_read), so a name only can be empty */
-        LineStatus probe = value_nul_probe(colon + 2, n - 2U);
-
-        return (probe == LINE_OK) ? LINE_BAD : probe;
+        return not_kept(colon + 2, n - 2U, LINE_BAD);
     }
     name = name_find(s, nlen);
     if (name == NULL) {
-        LineStatus probe = value_nul_probe(colon + 2, n - nlen - 2U);
+        LineStatus probe = not_kept(colon + 2, n - nlen - 2U, LINE_OK);
 
-        if (probe != LINE_OK) {
-            return probe;
-        }
-        if (*unknown == NULL) {
+        if (probe == LINE_OK && *unknown == NULL) {
             *unknown = import_dup_bytes(s, nlen);
-            return (*unknown == NULL) ? LINE_OOM : LINE_OK;
+            probe = (*unknown == NULL) ? LINE_OOM : LINE_OK;
         }
-        return LINE_OK;
+        return probe;
     }
     if (name->links) {
         seen = &f->seen_links;
@@ -217,9 +220,7 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         seen = &f->seen_other[(name->name[0] == 'u') ? 0 : 1];
     }
     if (*seen) {
-        LineStatus probe = value_nul_probe(colon + 2, n - nlen - 2U);
-
-        return (probe == LINE_OK) ? LINE_BAD : probe;
+        return not_kept(colon + 2, n - nlen - 2U, LINE_BAD);
     }
     *seen = true;
     st = jsonread_parse(colon + 2, n - nlen - 2U, &value);

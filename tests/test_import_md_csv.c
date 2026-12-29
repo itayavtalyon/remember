@@ -2079,7 +2079,7 @@ TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse)
     (void)snprintf(path, sizeof path, "%s", real);
     len = strlen(path);
     while (total - len - sizeof "/.csv" > (size_t)STEM_MAX && depth < DEPTH) {
-        (void)snprintf(path + len, sizeof path - len, "/%.*s", (int)PART, fill);
+        (void)snprintf(path + len, sizeof path - len, "/%.*s", PART, fill);
         len += PART + 1U;
         made[depth++] = len;
         ASSERT_EQ_INT(mkdir(path, DIR_MODE), 0);
