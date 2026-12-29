@@ -191,8 +191,10 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         return LINE_BAD;
     }
     nlen = (size_t)(colon - s);
-    if (nlen == 0U) {
-        return LINE_BAD; /* the file is valid UTF-8 (entry_read), so a name only can be empty */
+    if (nlen == 0U) { /* the file is valid UTF-8 (entry_read), so a name only can be empty */
+        LineStatus probe = value_nul_probe(colon + 2, n - 2U);
+
+        return (probe == LINE_OK) ? LINE_BAD : probe;
     }
     name = name_find(s, nlen);
     if (name == NULL) {

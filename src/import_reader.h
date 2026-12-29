@@ -67,8 +67,9 @@ int import_not_export(ImportDoc *doc, const char *base);
    success or when no file is there, -1 with *sys_errno set when it cannot be read. */
 int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno);
 
-/* 1 the path exists (*mode is its lstat mode), 0 nothing is there (fileio_errno_means_absent), -1
-   it cannot be checked: doc->io_path names it and *sys_errno says why. */
+/* 1 the path exists (*mode is its lstat mode), 0 nothing is there (fileio_errno_means_absent; a
+   too-long name only when its last part is over NAME_MAX), -1 it cannot be checked: doc->io_path
+   names it and *sys_errno says why. */
 int import_path_state(const char *path, mode_t *mode, ImportDoc *doc, int *sys_errno);
 
 #endif /* REMEMBER_IMPORT_READER_H */

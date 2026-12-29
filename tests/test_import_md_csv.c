@@ -1564,6 +1564,8 @@ TEST(import_md_nul_escape_in_a_value_that_is_not_kept_is_import_parse)
     static const char *const cases[] = {
         "---\nid: null\nsource: \"a\\u0000b\"\n---\nhidden\n",
         "---\nid: null\nid: \"a\\u0000b\"\n---\nhidden\n",
+        "---\n: \"a\\u0000b\"\n---\nhidden\n",
+        "---\njust words\nkey: \"fine\"\nsource: \"a\\u0000b\"\n---\nhidden\n",
         "---\njust words\nkey: \"a\\u0000b\"\n---\nhidden\n",
     };
     size_t i = 0;
@@ -2056,7 +2058,7 @@ TEST(import_csv_with_a_very_long_name_has_no_settings_file)
    file": the import names the path (decision:2026-12-29-pr96-long-settings-path-error). */
 TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse)
 {
-    enum { PART = 100, STEM_MAX = 250, DEPTH = 41, SETTINGS_EXTRA = 10, SLACK = 5 };
+    enum { PART = 100, STEM_MAX = 241, DEPTH = 41, SETTINGS_EXTRA = 10, SLACK = 5 };
     char *dst = given_brain();
     char *dir = given_dir(dst, "-deepcsv");
     char path[PATH_MAX + PATH_BUF];
