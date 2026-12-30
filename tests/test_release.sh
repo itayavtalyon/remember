@@ -57,7 +57,7 @@ int main(void)
     return puts(REMEMBER_VERSION) < 0;
 }
 EOF
-cc -std=c11 -I"$ROOT/src" -I"$ROOT/third_party/sqlite" -o "$TMP/fallback" "$TMP/fallback.c"
+cc -std=c11 -I"$ROOT/src" -I"$ROOT/include" -I"$ROOT/third_party/sqlite" -o "$TMP/fallback" "$TMP/fallback.c"
 assert_eq "--version text from the fallback build is 0.3.0" "$("$TMP/fallback")" "0.3.0"
 
 # ---- C-40: the skill's one bucket sentence ----

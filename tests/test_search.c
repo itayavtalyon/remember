@@ -96,7 +96,7 @@ static void assert_blank_query_is_an_empty_result(const char *query, const char 
     seed_search_corpus(db);
     ASSERT_TRUE(snprintf(want, sizeof(want),
                          "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.search."
-                         "result\",\"data\":{\"count\":0,\"total\":0,"
+                         "result\",\"data\":{\"count\":0,\"total\":0,\"archived_hidden\":0,"
                          "\"keys\":{\"total\":0,\"items\":[]},\"tags\":{\"total\":0,\"items\":[]},"
                          "\"entries\":[],\"query\":{\"original\":{\"text\":\"%s\",\"tags\":[],"
                          "\"bins\":[\"live\"],\"time_range\":{\"field\":\"updated_at\","

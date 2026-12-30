@@ -6,6 +6,7 @@
 #include "output.h"
 #include "plugin_manifest.h"
 #include "plugin_settings.h"
+#include "remember.h"
 #include "util.h"
 
 #include <dirent.h>
@@ -1680,15 +1681,14 @@ static PluginTrustStatus load_from_folder(char *folder, const char *name, Plugin
 }
 
 // cppcheck-suppress staticFunction ; public API (plugin_trust.h); plans 34 and 35 call it
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the name, the kind, the PATH
-PluginTrustStatus plugin_trust_load_installed(const char *data_dir, const char *name,
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugins dir, the name, the kind, the
+// PATH
+PluginTrustStatus plugin_trust_load_installed(const char *plugins_dir, const char *name,
                                               PluginTrustKind kind, const char *search_path,
                                               PluginTrustInstalled *out)
 {
-    char *plugins = join_path(data_dir, "plugins");
-    char *folder = plugins != NULL ? join_path(plugins, name) : NULL;
+    char *folder = plugins_dir != NULL && name != NULL ? join_path(plugins_dir, name) : NULL;
 
-    free(plugins);
     return load_from_folder(folder, name, kind, search_path, out);
 }
 
@@ -1752,7 +1752,10 @@ static PluginTrustStatus check_named(const char *data_dir, const char *plugins_d
             status =
                 load_from_folder(join_path(plugins_dir, name), name, kind, search_path, &installed);
         } else {
-            status = plugin_trust_load_installed(data_dir, name, kind, search_path, &installed);
+            char *plugins = join_path(data_dir, "plugins");
+
+            status = plugin_trust_load_installed(plugins, name, kind, search_path, &installed);
+            free(plugins);
         }
         if (status == PLUGIN_TRUST_OK) {
             installed.subject.dev = dev;
@@ -1765,10 +1768,11 @@ static PluginTrustStatus check_named(const char *data_dir, const char *plugins_d
     return status;
 }
 
-PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *name,
-                                               const char *search_path)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the data dir, the plugins dir, the name
+PluginTrustStatus plugin_trust_check_installed(const char *data_dir, const char *plugins_dir,
+                                               const char *name, const char *search_path)
 {
-    return check_named(data_dir, NULL, name, search_path);
+    return check_named(data_dir, plugins_dir, name, search_path);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) data dir, plugins dir, name, PATH

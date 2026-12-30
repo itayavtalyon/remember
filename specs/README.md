@@ -14,6 +14,8 @@ A spec describes what `remember` does today. It is normative.
 | [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) | `subject:plugin-protocol` | Plugin protocol 1 (revision 6): manifest, messages, schemas |
 | [PLUGIN-PROTOCOL-CHANGES.md](PLUGIN-PROTOCOL-CHANGES.md) | `subject:plugin-protocol` | Changelog of the plugin protocol |
 | [PLUGIN-MANIFEST.md](PLUGIN-MANIFEST.md) | `subject:plugins` | The `plugin.json` parser: accepted fields, defaults, limits, errors and warnings |
+| [LIBRARY-API.md](LIBRARY-API.md) | `subject:library`, `subject:engine` | The handle API: `remember_open`, `remember_call`, `remember_close`, the env, the requests, the errors, threads |
+| [API-SURFACE.md](API-SURFACE.md) | `subject:engine` | The engine verb table: every CLI verb and `remember_call` request, with rights, surfaces, plan and members |
 | [PLUGIN-TRUST.md](PLUGIN-TRUST.md) | `subject:plugins` | `trust.json`: what a record holds, the code hash, the confirm callback and the typed-name prompt, the check, and the `settings set` enable guard |
 | [PLUGIN-CLI.md](PLUGIN-CLI.md) | `subject:plugins` | `plugin` commands: add, hook, list, show, status, enable, disable, trust, remove, log |
 | [JSON-STYLE.md](JSON-STYLE.md) | `subject:json-envelope` | JSON value rules for every surface |

@@ -5,7 +5,9 @@
 #include "failing_stream.h"
 #include "harness.h"
 #include "normalize.h"
+#include "process_env.h"
 #include "register.h"
+#include "remember.h"
 #include "remember_app.h"
 #include "settings.h"
 #include "store.h"
@@ -378,20 +380,20 @@ TEST(user_db_path_follows_remember_user_db_then_xdg_then_home)
     ASSERT_EQ_INT(setenv("REMEMBER_USER_DB", "/tmp/remember-explicit-user.db", 1), 0);
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("XDG_DATA_HOME", "/tmp/remember-xdg", 1), 0);
-    ASSERT_EQ_INT(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/remember-explicit-user.db");
     ASSERT_TRUE(access(buf, F_OK) != 0);
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("REMEMBER_USER_DB", "", 1), 0);
-    ASSERT_EQ_INT(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, "/tmp/remember-xdg/remember/user.db");
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     (void)unsetenv("REMEMBER_USER_DB");
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("XDG_DATA_HOME", "", 1), 0);
-    ASSERT_EQ_INT(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
     home_fits = (strlen(saved_home) + sizeof("/.remember/user.db") <= sizeof(expect)) ? 1 : 0;
     ASSERT_EQ_INT(home_fits, 1);
     expect[0] = '\0';
@@ -403,23 +405,23 @@ TEST(user_db_path_follows_remember_user_db_then_xdg_then_home)
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     (void)unsetenv("XDG_DATA_HOME");
-    ASSERT_EQ_INT(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
+    ASSERT_EQ_INT(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)), 0);
     ASSERT_STREQ(buf, expect);
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("REMEMBER_USER_DB", ":memory:", 1), 0);
-    ASSERT_TRUE(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
+    ASSERT_TRUE(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
     ASSERT_STREQ(err, "database path must be a regular file (not :memory: or file: URI)");
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ_INT(setenv("REMEMBER_USER_DB", "file:user.db", 1), 0);
-    ASSERT_TRUE(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
+    ASSERT_TRUE(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
     ASSERT_STREQ(err, "database path must be a regular file (not :memory: or file: URI)");
 
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     (void)unsetenv("REMEMBER_USER_DB");
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     (void)unsetenv("HOME");
-    ASSERT_TRUE(util_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
+    ASSERT_TRUE(process_resolve_user_db_path(buf, sizeof(buf), err, sizeof(err)) != 0);
     ASSERT_STREQ(err, "HOME is not set");
 
     restore_env("HOME", had_home, saved_home);

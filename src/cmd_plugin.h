@@ -1,7 +1,7 @@
 #ifndef REMEMBER_CMD_PLUGIN_H
 #define REMEMBER_CMD_PLUGIN_H
 
-#include "remember_env.h"
+#include "remember.h"
 
 #include <stddef.h>
 

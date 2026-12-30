@@ -54,5 +54,6 @@ void register_import_validate_tests(void);
 void register_outbox_tests(void);
 void register_old_cli_tests(void);
 void register_brain_list_tests(void);
+void register_library_api_tests(void);
 
 #endif /* REMEMBER_REGISTER_H */

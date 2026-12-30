@@ -196,10 +196,10 @@ Success (CLI):
 {"format":"remember-message","version":1,"type":"memory.add.result",
  "data":{"action":"created","memory":{"id":"01a14513-6501-7928-b9c4-2cc649cb59a9","local_id":1,…}}}
 ```
-Search (CLI; no paging fields, S-08). `keys` and `tags` precede `entries`. After `entries` come `query`, `ranked_by`, and `filters` (JSON-ENVELOPE § Payloads):
+Search (CLI; no paging fields, S-08). `archived_hidden` follows `total`, then `keys` and `tags` precede `entries`. After `entries` come `query`, `ranked_by`, and `filters` (JSON-ENVELOPE § Payloads):
 ```json
 {"format":"remember-message","version":1,"type":"memory.search.result",
- "data":{"count":3,"total":3,"keys":{"total":0,"items":[]},"tags":{"total":0,"items":[]},"entries":[…],
+ "data":{"count":3,"total":3,"archived_hidden":0,"keys":{"total":0,"items":[]},"tags":{"total":0,"items":[]},"entries":[…],
  "query":{"original":{"text":"boo","tags":[],"bins":["live"],"time_range":{"field":"updated_at","after":null,"before":null}}},"ranked_by":"bm25","filters":[]}}
 ```
 Failure (CLI `--json`, stdout):

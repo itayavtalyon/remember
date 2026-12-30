@@ -51,6 +51,7 @@ static const TestGroup k_groups[] = {
     {"old_cli", register_old_cli_tests},
     {"plugins", register_plugins_tests},
     {"brain_list", register_brain_list_tests},
+    {"library_api", register_library_api_tests},
 };
 
 /* Exact comma-token match: "key" must not select "key_gld" (or vice versa),

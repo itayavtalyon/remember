@@ -79,6 +79,9 @@ static const char *const k_error_codes[] = {
     "quota_exceeded",
     "confirmation_required",
     "setting_from_hook",
+    "unknown_request_type",
+    "handle_busy",
+    "cancelled",
     "plugin_approval_required",
     "hook_approval_required",
     "plugin_approval_denied",
@@ -132,6 +135,9 @@ static const ExpectedFix k_error_fixes[] = {
     {"Reset settings you don't need with 'remember settings reset'.", "false"},
     {"Run the command again with --yes to confirm.", "false"},
     {"Change them yourself in a terminal or in Settings.", "false"},
+    {"Check the request type, or update remember if the type is newer than this build.", "false"},
+    {"Wait for that call to finish, or open a second handle.", "true"},
+    {"Call again if you still want it to run.", "false"},
     {"Run the command in your own terminal.", "false"},
     {"Run the command in your own terminal.", "false"},
     {"Run the command again and type the name to allow it.", "false"},
@@ -1080,6 +1086,7 @@ TEST(store_text_codes_follow_the_locked_split)
     expect_diag(code_for_store_status(STORE_ERR_UNIQUE_TAKEN), DIAG_UNIQUE_TAKEN);
     expect_diag(code_for_store_status(STORE_ERR_STALE), DIAG_STALE);
     expect_diag(code_for_store_status(STORE_ERR_BAD_VV), DIAG_USAGE);
+    expect_diag(code_for_store_status(STORE_ERR_AUTHOR_UNCLEAR), DIAG_INVALID_ARGUMENT);
     {
         enum { UNKNOWN_STORE_STATUS = 1000 };
         /* NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange) */

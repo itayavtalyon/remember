@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include "remember_env.h"
+
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -71,20 +73,6 @@ int util_path_looks_synced(const char *path)
     return 0;
 }
 
-/* Empty counts as unset. Single-threaded CLI; getenv has no portable
-   thread-safe variant in C11/POSIX. */
-static const char *env_nonempty(const char *name)
-{
-    const char *value = NULL;
-
-    // NOLINTNEXTLINE(concurrency-mt-unsafe)
-    value = getenv(name);
-    if (value != NULL && value[0] == '\0') {
-        return NULL;
-    }
-    return value;
-}
-
 static int copy_regular_db_path(const char *chosen, char *buf, size_t buflen, char *err,
                                 size_t errlen)
 {
@@ -136,17 +124,6 @@ static int format_db_path(char *buf, size_t buflen, char *err, size_t errlen, co
         return -1;
     }
     return 0;
-}
-
-static const char *home_dir(char *err, size_t errlen, const char *missing)
-{
-    const char *home = env_nonempty("HOME");
-
-    if (home == NULL) {
-        set_err(err, errlen, missing);
-        return NULL;
-    }
-    return home;
 }
 
 /* Reads ~/.remember/default-db into content (DEFAULT_DB_READ_MAX + 1 bytes).
@@ -214,10 +191,16 @@ static int use_default_db(const char *home, char *buf, size_t buflen, char *err,
     return buf[0] == '/' ? 1 : 0;
 }
 
-int util_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err, size_t errlen)
+/* What an unset path means: a path too long for the env's buffer, or no HOME to build it from. */
+static const char *unset_reason(const EngineEnv *env, const char *no_home)
+{
+    return env != NULL && env->too_long ? "database path is too long" : no_home;
+}
+
+int util_resolve_db_path(const EngineEnv *env, const char *cli_db, char *buf, size_t buflen,
+                         char *err, size_t errlen)
 {
     const char *chosen = NULL;
-    const char *home = NULL;
     int found = 0;
 
     if (buf == NULL || buflen == 0U) {
@@ -227,61 +210,49 @@ int util_resolve_db_path(const char *cli_db, char *buf, size_t buflen, char *err
 
     if (cli_db != NULL && cli_db[0] != '\0') {
         chosen = cli_db;
-    } else {
-        chosen = env_nonempty("REMEMBER_DB");
+    } else if (env != NULL) {
+        chosen = env->remember_db_env;
     }
     if (chosen != NULL) {
         return copy_regular_db_path(chosen, buf, buflen, err, errlen);
     }
-    home = home_dir(err, errlen, "HOME is not set; pass --db PATH");
-    if (home == NULL) {
+    if (env == NULL || env->home_dir == NULL) {
+        set_err(err, errlen, unset_reason(env, "HOME is not set; pass --db PATH"));
         return -1;
     }
-    found = use_default_db(home, buf, buflen, err, errlen);
+    found = use_default_db(env->home_dir, buf, buflen, err, errlen);
     if (found != 0) {
         return found < 0 ? -1 : 0;
     }
-    return format_db_path(buf, buflen, err, errlen, home, "/.remember/remember.db");
+    return format_db_path(buf, buflen, err, errlen, env->home_dir, "/.remember/remember.db");
 }
 
-/* The data dir (decision:g-01), or user.db in it: $XDG_DATA_HOME/remember when
-   XDG_DATA_HOME is set and non-empty, else $HOME/.remember. xdg_leaf and home_leaf are
-   what follows the base: the folder, or the folder and user.db. */
-static int resolve_data_path(const char *xdg_leaf, const char *home_leaf, char *buf, size_t buflen,
-                             char *err, size_t errlen)
+/* cppcheck-suppress staticFunction ; public API (util.h); used by tests */
+int util_resolve_user_db_path(const EngineEnv *env, char *buf, size_t buflen, char *err,
+                              size_t errlen)
 {
-    const char *chosen = NULL;
-    const char *home = NULL;
-
     if (buf == NULL || buflen == 0U) {
         set_err(err, errlen, "internal error: path buffer missing");
         return -1;
     }
-    chosen = env_nonempty("XDG_DATA_HOME");
-    if (chosen != NULL) {
-        return format_db_path(buf, buflen, err, errlen, chosen, xdg_leaf);
-    }
-    home = home_dir(err, errlen, "HOME is not set");
-    if (home == NULL) {
+    if (env == NULL || env->pub.user_db_path == NULL) {
+        set_err(err, errlen, unset_reason(env, "HOME is not set"));
         return -1;
     }
-    return format_db_path(buf, buflen, err, errlen, home, home_leaf);
+    return copy_regular_db_path(env->pub.user_db_path, buf, buflen, err, errlen);
 }
 
-/* cppcheck-suppress staticFunction ; public API (util.h); used by tests */
-int util_resolve_user_db_path(char *buf, size_t buflen, char *err, size_t errlen)
+int util_resolve_data_dir(const EngineEnv *env, char *buf, size_t buflen, char *err, size_t errlen)
 {
-    const char *chosen = env_nonempty("REMEMBER_USER_DB");
-
-    if (buf != NULL && buflen > 0U && chosen != NULL) {
-        return copy_regular_db_path(chosen, buf, buflen, err, errlen);
+    if (buf == NULL || buflen == 0U) {
+        set_err(err, errlen, "internal error: path buffer missing");
+        return -1;
     }
-    return resolve_data_path("/remember/user.db", "/.remember/user.db", buf, buflen, err, errlen);
-}
-
-int util_resolve_data_dir(char *buf, size_t buflen, char *err, size_t errlen)
-{
-    return resolve_data_path("/remember", "/.remember", buf, buflen, err, errlen);
+    if (env == NULL || env->pub.data_dir == NULL) {
+        set_err(err, errlen, unset_reason(env, "HOME is not set"));
+        return -1;
+    }
+    return format_db_path(buf, buflen, err, errlen, env->pub.data_dir, "");
 }
 
 int util_read_stdin(char **out, size_t *out_len, size_t max_len)

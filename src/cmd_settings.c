@@ -11,6 +11,7 @@
 #include "normalize.h"
 #include "output.h"
 #include "plugin_trust.h"
+#include "remember_env.h"
 #include "settings.h"
 #include "store.h"
 #include "sync_credential.h"
@@ -1314,7 +1315,7 @@ static int cmd_settings_get(Store *store, bool json, int argc, const char **argv
     if (spec == NULL) {
         return report_unknown(store_settings_registry(store), opt.key);
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     st = store_setting_read(store, userdb, spec->key, NULL, &read, err, sizeof(err));
@@ -2394,8 +2395,9 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
     if (strcmp(key, enabled) != 0) {
         return 0;
     }
-    /* No data dir means no folder to check: untrusted, never a pass. The folder is
-       RememberEnv.plugins_dir, or <data dir>/plugins. */
+    /* No data dir means no folder to check: untrusted, never a pass. The code checked is the
+       folder the registry loads (the env's plugins dir, set whenever the data dir is), not
+       <data dir>/plugins. A dev install is checked in the folder the trust record names. */
     // NOLINTNEXTLINE(concurrency-mt-unsafe) -- single-threaded CLI; no C11 thread-safe getenv
     search_path = getenv("PATH");
     {
@@ -2405,11 +2407,11 @@ static int guard_untrusted_enable(const char *key, const char *prepared)
         int resolved = 1;
 
         plugins[0] = '\0';
-        if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) == 0) {
+        if (util_resolve_data_dir(app_env(), dir, sizeof(dir), err, sizeof(err)) == 0) {
             resolved = plugin_resolve_plugins_dir(plugins, sizeof(plugins));
         }
         status = resolved != 0 ? PLUGIN_TRUST_UNTRUSTED
-                               : plugin_trust_check_installed_in(dir, plugins, name, search_path);
+                               : plugin_trust_check_installed(dir, plugins, name, search_path);
     }
     if (status == PLUGIN_TRUST_OK) {
         return 0;
@@ -2446,7 +2448,7 @@ static int apply_set(Store *store, bool json, const WriteOpts *opt)
     if (guard_actor(opt, actor_buf, &updated_by) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     spec = setting_by_key(store_settings_registry(store), opt->key);
@@ -2996,7 +2998,7 @@ static int cmd_settings_reset(Store *store, bool json, int argc, const char **ar
     if (guard_actor(&opt, actor_buf, &updated_by) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     if (opt.key != NULL) {
@@ -3078,7 +3080,7 @@ static int cmd_settings_export(Store *store, int argc, const char **argv)
         return REMEMBER_ERR;
     }
     if (layer != SETTING_LAYER_BRAIN &&
-        util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+        util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     if (store_setting_export(store, userdb, layer, &rows, &n, err, sizeof(err)) != SETTING_OK) {
@@ -3607,7 +3609,7 @@ static int cmd_settings_import(Store *store, bool json, int argc, const char **a
         return REMEMBER_ERR;
     }
     if (opt.only != SETTING_LAYER_BRAIN &&
-        util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+        util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     doc = read_import_file(opt.path, &len);
@@ -4415,7 +4417,7 @@ static int cmd_settings_list(Store *store, bool json, int argc, const char **arg
     if (opt.cursor != NULL && list_cursor_read(&opt, mem, &after) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     nrows = settings_registry_count(store_settings_registry(store));
@@ -4624,7 +4626,7 @@ static int cmd_settings_history(Store *store, bool json, int argc, const char **
     if (opt.cursor != NULL && history_cursor_read(&opt, mem, &q) != 0) {
         return REMEMBER_ERR;
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         return fail_store(err);
     }
     q.key = opt.key;
@@ -4882,7 +4884,7 @@ static int cmd_settings_explain(Store *store, bool json, int argc, const char **
             return report_unknown(store_settings_registry(store), opt.key);
         }
     }
-    if (util_resolve_user_db_path(userdb, sizeof(userdb), err, sizeof(err)) != 0) {
+    if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0) {
         if (opt.all) {
             free((void *)specs);
         }
