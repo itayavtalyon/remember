@@ -458,10 +458,26 @@ TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record)
                      "invalid actor");
     then_csv_row_bad(Q(ID_A) ",," Q("b") ",,," Q("nope \"\"\\u0000\"\"") ",,,,,,,\r\n",
                      "invalid actor"); /* an escape after text that is no JSON */
+    then_csv_row_bad(Q(ID_A) ",," Q("b") ",,," Q("[\"\"\\ud800\\u0000\"\"]") ",,,,,,,\r\n",
+                     "invalid actor"); /* a lone surrogate before it: the reader stops earlier */
     then_csv_row_bad(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n",
                      "column count does not match the header");
     then_csv_row_bad(Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n",
                      "column count does not match the header");
+}
+
+/* The ignored updated_by cell is looked at only for a \u0000 escape: text that is no JSON, and an
+   escaped backslash before u0000, still import. */
+TEST(import_csv_an_ignored_updated_by_without_an_escape_imports)
+{
+    char *dst = given_brain();
+    CmdResult r = import_csv(dst, "-u.csv",
+                             CSV_HEAD "\r\n" Q(ID_A) ",," Q("a") ",,," Q("nope") ",,,,,,,\r\n" Q(
+                                 ID_B) ",," Q("b") ",,," Q("nope \"\"\\\\u0000\"\"") ",,,,,,,\r\n");
+
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    cmd_result_free(&r);
+    free(dst);
 }
 
 TEST(import_csv_links_come_from_the_row_id)
@@ -2280,6 +2296,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_a_nul_byte_in_an_extra_cell_or_a_later_line_is_a_bad_record);
     RUN_TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record);
     RUN_TEST(import_csv_bad_cells_are_bad_records);
+    RUN_TEST(import_csv_an_ignored_updated_by_without_an_escape_imports);
     RUN_TEST(import_csv_links_come_from_the_row_id);
     RUN_TEST(import_csv_a_links_from_is_always_the_row_id);
     RUN_TEST(import_csv_a_row_without_id_cannot_source_a_link);
