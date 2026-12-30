@@ -100,6 +100,10 @@ endif()
 set_property(SOURCE
     src/main.c
     src/remember_app.c
+    src/remember_env.c
+    src/remember_api.c
+    src/api_table.c
+    src/cli_env.c
     src/appio.c
     src/cli.c
     src/store_sqlite.c
@@ -214,13 +218,14 @@ set_source_files_properties(src/events.c PROPERTIES
 # --- SQLite amalgamation (sole SQLite TU; relaxed warnings) ------------------
 add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
 target_include_directories(sqlite3 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite)
-# Compile options: SQLite recommended set tailored to a single-threaded CLI.
+# Compile options: SQLite recommended set. A handle runs on one thread at a time and two handles
+# never share a connection, so SQLITE_THREADSAFE=2 (multi-thread) is enough (plan 29).
 # See https://www.sqlite.org/compile.html — and docs/engineering-notes.md.
 target_compile_definitions(sqlite3 PUBLIC
     SQLITE_ENABLE_FTS5
     SQLITE_OMIT_LOAD_EXTENSION
     SQLITE_DQS=0
-    SQLITE_THREADSAFE=0
+    SQLITE_THREADSAFE=2 # multi-thread: a connection is never used by two threads (plan 29)
     SQLITE_DEFAULT_MEMSTATUS=0
     SQLITE_LIKE_DOESNT_MATCH_BLOBS
     SQLITE_OMIT_DEPRECATED
@@ -235,6 +240,8 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
     target_compile_definitions(sqlite3 PUBLIC SQLITE_ENABLE_API_ARMOR)
 endif()
 target_compile_options(sqlite3 PRIVATE -w)
+find_package(Threads REQUIRED)
+target_link_libraries(sqlite3 PUBLIC Threads::Threads)
 # FTS5 BM25 calls log(3); on Linux that lives in libm (not linked by default).
 # PUBLIC so every executable that links sqlite3 also gets -lm.
 if(UNIX)
@@ -256,6 +263,10 @@ target_compile_options(utf8proc PRIVATE -w)
 # stay uninstrumented while the CLI and store unit binary take sanitizers).
 set(REMEMBER_LIB_SOURCES
     src/remember_app.c
+    src/remember_env.c
+    src/remember_api.c
+    src/api_table.c
+    src/cli_env.c
     src/appio.c
     src/cli.c
     src/store_sqlite.c
@@ -300,7 +311,8 @@ add_executable(remember
     src/main.c
     ${REMEMBER_LIB_SOURCES}
 )
-target_include_directories(remember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -320,7 +332,8 @@ add_executable(remember_plain
     src/main.c
     ${REMEMBER_LIB_SOURCES}
 )
-target_include_directories(remember_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember_plain PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_plain PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -332,7 +345,8 @@ remember_apply_test_hooks(remember_plain)
 # Same sources as the CLI minus src/main.c, exposing remember_run (remember_app.h)
 # so an in-process caller reuses the exact pipeline and byte-identical JSON.
 add_library(remember_core STATIC ${REMEMBER_LIB_SOURCES})
-target_include_directories(remember_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(remember_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(remember_core PUBLIC sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_core PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
@@ -387,6 +401,7 @@ set(REMEMBER_TEST_SOURCES
     tests/test_events.c
     tests/test_sweep.c
     tests/test_brain_list.c
+    tests/test_library_api.c
     tests/fixture_roundtrip.c
 )
 add_executable(remember_tests
@@ -398,6 +413,7 @@ add_executable(remember_tests
 target_include_directories(remember_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(remember_tests PRIVATE sqlite3 sha256 utf8proc)
 target_compile_definitions(remember_tests PRIVATE
@@ -475,6 +491,7 @@ add_executable(remember_store_tests
 target_include_directories(remember_store_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sha256
 )
 # Warnings off for the vendored digest only; sanitizer flags still apply to it.
@@ -538,6 +555,13 @@ add_test(NAME gate_stamp
     COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_gate_stamp.sh"
 )
 set_tests_properties(gate_stamp PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME header_compiles_cxx
+    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_header_cxx.sh" "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(header_compiles_cxx PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME api_boundaries
+    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_api_boundaries.sh" "${CMAKE_SOURCE_DIR}"
+)
 add_test(NAME release_text
     COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_release.sh" $<TARGET_FILE:remember>
 )
@@ -611,6 +635,7 @@ add_custom_target(lint
 install(TARGETS remember RUNTIME DESTINATION bin)
 install(PROGRAMS scripts/remember-install-skill DESTINATION bin)
 install(FILES skills/remember/SKILL.md DESTINATION share/remember)
+install(FILES include/remember.h DESTINATION include)
 
 find_program(SCAN_BUILD scan-build)
 if(SCAN_BUILD)

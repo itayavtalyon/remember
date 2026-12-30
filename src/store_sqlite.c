@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,38 @@
 #include <sys/types.h> // IWYU pragma: keep (ssize_t; IWYU 0.23 wants it, 0.21 calls it unused)
 #include <time.h>
 #include <unistd.h>
+
+/* Process-wide SQLite library init. Not _Thread_local: every thread must share one
+   sqlite3_initialize. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static pthread_once_t g_sqlite_library_once = PTHREAD_ONCE_INIT;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static int g_sqlite_library_init_rc = SQLITE_OK;
+#ifdef REMEMBER_TEST_HOOKS
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static int g_fail_sqlite_library_init = 0;
+#endif
+
+static void sqlite_library_init_once(void)
+{
+    g_sqlite_library_init_rc = sqlite3_initialize();
+}
+
+int store_sqlite_library_init(void)
+{
+#ifdef REMEMBER_TEST_HOOKS
+    if (g_fail_sqlite_library_init > 0) {
+        return -1;
+    }
+#endif
+    if (pthread_once(&g_sqlite_library_once, sqlite_library_init_once) != 0) {
+        return -1;
+    }
+    if (g_sqlite_library_init_rc != SQLITE_OK) {
+        return -1;
+    }
+    return 0;
+}
 
 /* change_seq state of the open write transaction (stamp_change_seq). It sits on
    the connection under k_change_seq_tx (sqlite3_set_clientdata) so helpers that
@@ -59,8 +92,19 @@ struct Store {
     char min_reader[STORE_VERSION_TEXT_MAX + 1];
     bool replace_invalid_sidecar; /* device new only: invalid counts as missing */
     /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[9]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[9];                   /* explicit tail padding (kept -Wpadded-clean) */
+    int (*commit_check)(void *ctx); /* StoreOpenOpts.commit_check */
+    void *commit_ctx;
 };
+
+/* sqlite3_commit_hook: a non-zero return turns the COMMIT into a rollback. */
+// cppcheck-suppress constParameterCallback ; sqlite3_commit_hook wants the void * callback
+static int commit_hook(void *arg)
+{
+    const Store *s = (const Store *)arg;
+
+    return s->commit_check(s->commit_ctx);
+}
 
 /* Directory mode for the DB parent (rwx for owner only). */
 enum { DB_DIR_MODE = 0700 };
@@ -139,6 +183,11 @@ static int g_fail_sidecar_rename = 0;
 void store_test_fail_sidecar_rename(int n)
 {
     g_fail_sidecar_rename = n;
+}
+
+void store_test_fail_sqlite_library_init(int n)
+{
+    g_fail_sqlite_library_init = n;
 }
 
 /* Capture libc allocators before macros redirect malloc/calloc/realloc. */
@@ -3010,6 +3059,11 @@ Store *store_open_opts(const char *path, const StoreOpenOpts *opts, char *err, s
         goto cleanup_fail;
     }
 
+    if (opts != NULL && opts->commit_check != NULL) {
+        s->commit_check = opts->commit_check;
+        s->commit_ctx = opts->commit_ctx;
+        (void)sqlite3_commit_hook(db, commit_hook, s);
+    }
     if (err != NULL && errlen > 0U) {
         err[0] = '\0';
     }
@@ -3158,6 +3212,8 @@ const char *store_status_message(StoreStatus st)
         return k_newer_database;
     case STORE_ERR_UNIQUE_TAKEN:
         return "cannot free unique key or body hash without inventing a key";
+    case STORE_ERR_AUTHOR_UNCLEAR:
+        return "no version of the conflict, or more than one, came from this device";
     case STORE_ERR_STALE:
         return "memory changed since it was read";
     case STORE_ERR_BAD_VV:
@@ -3230,8 +3286,8 @@ static char *dup_str(const char *s)
  * NUL). The 3-digit fraction is fixed-width so lexicographic order equals
  * chronological order (list/search sort on these strings), and sub-second
  * resolution keeps updated_at monotonic across writes within one second.
- * timespec_get with TIME_UTC is ISO C11 (no POSIX feature macros); gmtime (not
- * gmtime_r) is fine for a single-threaded CLI. */
+ * timespec_get with TIME_UTC is ISO C11 (no POSIX feature macros); gmtime_r, not gmtime,
+ * because two handles run on two threads (plan 29). */
 int utc_now(char *buf, size_t buflen)
 {
     struct timespec ts;
@@ -5484,42 +5540,66 @@ static int list_append_tag_exists(char *sql, size_t sql_cap, size_t *pos, int *n
  * Append shared list/search filter ANDs (source, key, tag EXISTS) at *pos / *nbinds.
  * Tags are AND'd via EXISTS subqueries (one per tag). Returns -1 if truncated.
  */
+/* The clause of one set of bins (ListQuery.bin_mask), with placeholder the number of now's ?N.
+   Live and Expired together are every row that is not deleted, and all three are every row:
+   neither reads the clock. Returns snprintf's count; *needs_now says the clause reads ?placeholder.
+ */
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
-static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
-                           const char **bind_text, size_t bind_cap, StoreBin bin, const char *now)
+static int bin_clause(unsigned mask, int placeholder, char *sql, size_t cap, bool *needs_now)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    int n = 0;
+    /* What comes before and after the number of now's ?N in a clause that reads the clock. */
+    static const char k_expired[] =
+        " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?";
+    static const char k_live_deleted[] =
+        " AND (e.deleted_at IS NOT NULL OR e.expires_at IS NULL OR e.expires_at > ?";
+    static const char k_expired_deleted[] = " AND (e.deleted_at IS NOT NULL OR e.expires_at <= ?";
+    static const char k_live[] =
+        " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?";
 
-    if (bin == STORE_BIN_DELETED) {
-        n = snprintf(sql + *pos, sql_cap - *pos, " AND e.deleted_at IS NOT NULL");
-        if (n < 0 || (size_t)n >= sql_cap - *pos) {
-            return -1;
-        }
-        *pos += (size_t)n;
-        return 0;
+    *needs_now = true;
+    switch (mask) {
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_EXPIRED) |
+        STORE_BIN_BIT(STORE_BIN_DELETED):
+        *needs_now = false;
+        return snprintf(sql, cap, "%s", "");
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_EXPIRED):
+        *needs_now = false;
+        return snprintf(sql, cap, " AND e.deleted_at IS NULL");
+    case STORE_BIN_BIT(STORE_BIN_DELETED):
+        *needs_now = false;
+        return snprintf(sql, cap, " AND e.deleted_at IS NOT NULL");
+    case STORE_BIN_BIT(STORE_BIN_EXPIRED):
+        return snprintf(sql, cap, "%s%d", k_expired, placeholder);
+    case STORE_BIN_BIT(STORE_BIN_LIVE) | STORE_BIN_BIT(STORE_BIN_DELETED):
+        return snprintf(sql, cap, "%s%d)", k_live_deleted, placeholder);
+    case STORE_BIN_BIT(STORE_BIN_EXPIRED) | STORE_BIN_BIT(STORE_BIN_DELETED):
+        return snprintf(sql, cap, "%s%d)", k_expired_deleted, placeholder);
+    default:
+        return snprintf(sql, cap, "%s%d)", k_live, placeholder);
     }
-    if (now == NULL) {
-        return -1;
-    }
-    if ((size_t)*nbinds >= bind_cap) {
-        return -1;
-    }
-    if (bin == STORE_BIN_EXPIRED) {
-        n = snprintf(
-            sql + *pos, sql_cap - *pos,
-            " AND e.deleted_at IS NULL AND e.expires_at IS NOT NULL AND e.expires_at <= ?%d",
-            *nbinds + 1);
-    } else {
-        n = snprintf(sql + *pos, sql_cap - *pos,
-                     " AND e.deleted_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > ?%d)",
-                     *nbinds + 1);
-    }
-    if (n < 0 || (size_t)n >= sql_cap - *pos) {
+}
+
+/* Append the bin AND: the bins of q (one, or the several a request named), reading now once.
+   Returns -1 if truncated, or when a clause needs now and there is none. */
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+static int list_append_bin(char *sql, size_t sql_cap, size_t *pos, int *nbinds,
+                           const char **bind_text, size_t bind_cap, const ListQuery *q,
+                           const char *now)
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    unsigned mask = q->bin_mask != 0U ? q->bin_mask : STORE_BIN_BIT(q->bin);
+    bool needs_now = false;
+    int n = bin_clause(mask, *nbinds + 1, sql + *pos, sql_cap - *pos, &needs_now);
+
+    if (n < 0 || (size_t)n >= sql_cap - *pos ||
+        (needs_now && (now == NULL || (size_t)*nbinds >= bind_cap))) {
         return -1;
     }
     *pos += (size_t)n;
-    bind_text[(*nbinds)++] = now;
+    if (needs_now) {
+        bind_text[(*nbinds)++] = now;
+    }
     return 0;
 }
 
@@ -5643,7 +5723,7 @@ static int list_build_where(const ListQuery *q, const char *now, const char *tim
         0) {
         return -1;
     }
-    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, q->bin, now) != 0) {
+    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, q, now) != 0) {
         return -1;
     }
     *out_nbinds = nbinds;
@@ -5684,7 +5764,7 @@ static int search_build_where(const ListQuery *f, SearchBinds b, const char *now
         0) {
         return -1;
     }
-    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, f->bin, now) != 0) {
+    if (list_append_bin(sql, sql_cap, &pos, &nbinds, bind_text, bind_cap, f, now) != 0) {
         return -1;
     }
     *out_nbinds = nbinds;
@@ -9931,8 +10011,8 @@ static StoreStatus conflicts_select(sqlite3 *db, const char *ids_json, StoreConf
                                     size_t *out_count, StoreError *serr);
 
 /* Borrowed for the duration of store_import / store_import_doc (conflicts.origin). */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) one import at a time
-static const char *g_import_origin;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables) one per thread
+static _Thread_local const char *g_import_origin;
 
 enum { IMPORT_SOURCE_V6 = 6 }; /* the first source schema with entries.id and actors */
 
@@ -11826,6 +11906,133 @@ static StoreStatus accept_keep_both(sqlite3 *db, const char *device_id, const ch
     return accept_out_two(db, local_id, new_id, out_entries, out_count, serr);
 }
 
+/* Whether counters[of] is higher than another version's counter. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the count, then the version
+static bool higher_than_another(const unsigned long long *counters, size_t n, size_t of)
+{
+    size_t other = 0;
+
+    for (; other < n; other++) {
+        if (other != of && counters[of] > counters[other]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// cppcheck-suppress staticFunction ; public API (store.h); used by the tests
+void store_versions_from_device(const unsigned long long *counters, size_t n, bool *out_local)
+{
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        out_local[i] = higher_than_another(counters, n, i);
+    }
+}
+
+/* This device's counter in a snapshot's version vector. */
+static StoreStatus snapshot_counter(Store *s, const SnapshotFields *snap, unsigned long long *out)
+{
+    VvPair *pairs = NULL;
+    size_t n = 0U;
+    StoreStatus st = vv_parse_pairs(s->db, snap->version_vector, &pairs, &n, &s->last);
+
+    if (st == STORE_OK) {
+        *out = vv_clock_of(pairs, n, s->device_id);
+        vv_pairs_free(pairs, n);
+    }
+    return st;
+}
+
+/* Which of the two snapshots came from this device. 0 and 1 are the stored local and incoming
+   snapshots; flags[i] is its answer. */
+static StoreStatus snapshot_authors(Store *s, const SnapshotFields *local,
+                                    const SnapshotFields *incoming, bool flags[2])
+{
+    unsigned long long counters[2] = {0ULL, 0ULL};
+    StoreStatus st = snapshot_counter(s, local, &counters[0]);
+
+    if (st == STORE_OK) {
+        st = snapshot_counter(s, incoming, &counters[1]);
+    }
+    if (st == STORE_OK) {
+        store_versions_from_device(counters, 2U, flags);
+    }
+    return st;
+}
+
+/* Turn a keep by authorship into the keep of the stored labels: the version this device wrote
+   is the one with the higher counter, whichever snapshot holds it. */
+static StoreStatus accept_resolve_authored(Store *s, const SnapshotFields *local,
+                                           const SnapshotFields *incoming, StoreConflictKeep *keep)
+{
+    bool flags[2] = {false, false};
+    StoreStatus st = snapshot_authors(s, local, incoming, flags);
+    bool one = flags[0] != flags[1];
+
+    if (st != STORE_OK) {
+        return st;
+    }
+    if (*keep == STORE_KEEP_AUTHORED && !one) {
+        return STORE_ERR_AUTHOR_UNCLEAR;
+    }
+    if (*keep == STORE_KEEP_NOT_AUTHORED && !one) {
+        *keep = STORE_KEEP_INCOMING;
+    } else if (*keep == STORE_KEEP_AUTHORED) {
+        /* the stored local snapshot is the one this device wrote when flags[0], else the incoming
+         */
+        *keep = STORE_KEEP_INCOMING;
+        if (flags[0]) {
+            *keep = STORE_KEEP_LOCAL;
+        }
+    } else {
+        *keep = STORE_KEEP_LOCAL;
+        if (flags[0]) {
+            *keep = STORE_KEEP_INCOMING;
+        }
+    }
+    return STORE_OK;
+}
+
+/* The two snapshots of a conflict, and where the survivors of an accept go. */
+typedef struct {
+    const SnapshotFields *local;
+    const SnapshotFields *incoming;
+} SnapshotPair;
+
+typedef struct {
+    const char *now;
+    Entry **entries;
+    size_t *count;
+} AcceptOut;
+
+/* One keep: by authorship it is first turned into the stored labels' keep. */
+static StoreStatus accept_apply_keep(Store *s, StoreConflictKeep keep, StoreConflictReason reason,
+                                     SnapshotPair snaps, AcceptOut out)
+{
+    StoreStatus st = STORE_OK;
+
+    if (keep == STORE_KEEP_AUTHORED || keep == STORE_KEEP_NOT_AUTHORED) {
+        st = accept_resolve_authored(s, snaps.local, snaps.incoming, &keep);
+    }
+    if (st != STORE_OK) {
+        return st;
+    }
+    if (keep == STORE_KEEP_LOCAL) {
+        return accept_keep_local(s->db, s->device_id, out.now, snaps.local, snaps.incoming,
+                                 out.entries, out.count, &s->last);
+    }
+    if (keep == STORE_KEEP_INCOMING) {
+        return accept_keep_incoming(s->db, s->device_id, out.now, reason, snaps.local,
+                                    snaps.incoming, out.entries, out.count, &s->last);
+    }
+    if (keep == STORE_KEEP_BOTH) {
+        return accept_keep_both(s->db, s->device_id, out.now, reason, snaps.local, snaps.incoming,
+                                out.entries, out.count, &s->last);
+    }
+    return STORE_ERR_INTERNAL;
+}
+
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 StoreStatus store_conflict_accept(Store *s, long long conflict_id, StoreConflictKeep keep,
                                   const char *now, Entry **out_entries, size_t *out_count)
@@ -11866,18 +12073,8 @@ StoreStatus store_conflict_accept(Store *s, long long conflict_id, StoreConflict
         goto fail;
     }
 
-    if (keep == STORE_KEEP_LOCAL) {
-        st = accept_keep_local(s->db, s->device_id, now, &local, &incoming, out_entries, out_count,
-                               &s->last);
-    } else if (keep == STORE_KEEP_INCOMING) {
-        st = accept_keep_incoming(s->db, s->device_id, now, reason, &local, &incoming, out_entries,
-                                  out_count, &s->last);
-    } else if (keep == STORE_KEEP_BOTH) {
-        st = accept_keep_both(s->db, s->device_id, now, reason, &local, &incoming, out_entries,
-                              out_count, &s->last);
-    } else {
-        st = STORE_ERR_INTERNAL;
-    }
+    st = accept_apply_keep(s, keep, reason, (SnapshotPair){.local = &local, .incoming = &incoming},
+                           (AcceptOut){.now = now, .entries = out_entries, .count = out_count});
     if (st != STORE_OK) {
         goto fail;
     }
@@ -11912,6 +12109,86 @@ fail:
     snapshot_fields_free(&local);
     snapshot_fields_free(&incoming);
     rollback_quiet(s->db);
+    return st;
+}
+
+void store_conflict_versions_free(StoreConflictVersions *v)
+{
+    size_t i = 0;
+
+    for (i = 0; v != NULL && i < v->count; i++) {
+        free(v->items[i].id);
+        free(v->items[i].key);
+        free(v->items[i].updated_at);
+        free(v->items[i].updated_by);
+        free(v->items[i].version_vector);
+    }
+    if (v != NULL) {
+        free(v->items);
+        memset(v, 0, sizeof(*v));
+    }
+}
+
+/* One version from a snapshot: copies of what the failure lists. false when out of memory. */
+static bool conflict_version_fill(StoreConflictVersion *v, const SnapshotFields *snap, bool local)
+{
+    v->id = dup_str(snap->sync_id);
+    v->key = snap->key != NULL ? dup_str(snap->key) : NULL;
+    v->updated_at = dup_str(snap->updated_at);
+    v->updated_by = dup_str(snap->updated_by);
+    v->version_vector = dup_str(snap->version_vector);
+    v->local = local;
+    if (snap->key != NULL && v->key == NULL) {
+        return false;
+    }
+    return (v->id != NULL && v->updated_at != NULL && v->updated_by != NULL &&
+            v->version_vector != NULL) != 0;
+}
+
+StoreStatus store_conflict_versions(Store *s, long long conflict_id, StoreConflictVersions *out)
+{
+    char *sync_id = NULL;
+    char *local_json = NULL;
+    char *incoming_json = NULL;
+    StoreConflictReason reason = STORE_CONFLICT_CONCURRENT_VV;
+    SnapshotFields snaps[2];
+    bool flags[2] = {false, false};
+    StoreStatus st = STORE_OK;
+
+    if (s == NULL || s->db == NULL || s->device_id == NULL || out == NULL) {
+        return STORE_ERR_INTERNAL;
+    }
+    memset(out, 0, sizeof(*out));
+    memset(snaps, 0, sizeof(snaps));
+    st = accept_load_conflict(s->db, conflict_id, &sync_id, &local_json, &incoming_json, &reason,
+                              &s->last);
+    if (st == STORE_OK) {
+        st = snapshot_parse(s->db, local_json, &snaps[0], &s->last);
+    }
+    if (st == STORE_OK) {
+        st = snapshot_parse(s->db, incoming_json, &snaps[1], &s->last);
+    }
+    if (st == STORE_OK) {
+        st = snapshot_authors(s, &snaps[0], &snaps[1], flags);
+    }
+    if (st == STORE_OK) {
+        out->items = (StoreConflictVersion *)calloc(2U, sizeof(*out->items));
+        /* The count follows the array: the free walks count items. */
+        out->count = out->items != NULL ? 2U : 0U;
+        st = out->items != NULL && conflict_version_fill(&out->items[0], &snaps[0], flags[0]) &&
+                     conflict_version_fill(&out->items[1], &snaps[1], flags[1])
+                 ? STORE_OK
+                 : STORE_ERR_OOM;
+        out->local = (size_t)flags[0] + (size_t)flags[1];
+    }
+    if (st != STORE_OK) {
+        store_conflict_versions_free(out);
+    }
+    free(sync_id);
+    free(local_json);
+    free(incoming_json);
+    snapshot_fields_free(&snaps[0]);
+    snapshot_fields_free(&snaps[1]);
     return st;
 }
 
@@ -12338,7 +12615,7 @@ store_fail:
     return SETTING_ERR_STORE;
 }
 
-static int open_user_write(const char *path, sqlite3 **out, char *err, size_t errlen)
+static int open_user_write(Store *brain, const char *path, sqlite3 **out, char *err, size_t errlen)
 {
     int rc = 0;
 
@@ -12362,6 +12639,9 @@ static int open_user_write(const char *path, sqlite3 **out, char *err, size_t er
         (void)sqlite3_close(*out);
         *out = NULL;
         return -1;
+    }
+    if (brain->commit_check != NULL) {
+        (void)sqlite3_commit_hook(*out, commit_hook, brain);
     }
     return 0;
 }
@@ -12527,7 +12807,7 @@ SettingStatus store_setting_set(Store *brain, const char *user_db, const Setting
     }
     out->layer = layer;
     if (layer == SETTING_LAYER_USER) {
-        if (open_user_write(user_db, &udb, err, errlen) != 0 ||
+        if (open_user_write(brain, user_db, &udb, err, errlen) != 0 ||
             begin_user_tx(udb, err, errlen) != SETTING_OK) {
             if (udb != NULL) {
                 (void)sqlite3_close(udb);
@@ -13632,7 +13912,7 @@ static int import_user_db(ImportCtx *ctx)
         if (absent) {
             return 0;
         }
-    } else if (open_user_write(ctx->user_db, &ctx->udb, ctx->err, ctx->errlen) != 0) {
+    } else if (open_user_write(ctx->brain, ctx->user_db, &ctx->udb, ctx->err, ctx->errlen) != 0) {
         return -1;
     }
     if (begin_user_tx(ctx->udb, ctx->err, ctx->errlen) != SETTING_OK) {

@@ -900,7 +900,7 @@ TEST(search_crossed_bounds_are_empty)
     ASSERT_STREQ(r.err, "");
     ASSERT_STREQ(
         r.out, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.search."
-               "result\",\"data\":{\"count\":0,\"total\":0,"
+               "result\",\"data\":{\"count\":0,\"total\":0,\"archived_hidden\":0,"
                "\"keys\":{\"total\":0,\"items\":[]},\"tags\":{\"total\":0,\"items\":[]},"
                "\"entries\":[],\"query\":{\"original\":{\"text\":\"alpha\",\"tags\":[],"
                "\"bins\":[\"live\"],\"time_range\":{\"field\":\"updated_at\","

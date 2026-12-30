@@ -201,6 +201,7 @@ if [[ -n "$CPPCHECK" ]] && [[ -d "$SRC_DIR" ]]; then
       --error-exitcode=1 --inline-suppr \
       "${cppcheck_families[@]}" \
       -I "$SRC_DIR" \
+      -I include \
       -I third_party/sqlite \
       -I third_party/sha256 \
       -I third_party/utf8proc \
@@ -220,6 +221,7 @@ if [[ -n "$CPPCHECK" ]] && [[ -d "$SRC_DIR" ]]; then
         --error-exitcode=1 --inline-suppr \
         "${cppcheck_families[@]}" \
         -I "$SRC_DIR" \
+        -I include \
         -I "$TESTS_DIR" \
         -I third_party/sqlite \
         -I third_party/sha256 \
@@ -254,6 +256,7 @@ if [[ -n "$GCC_ANALYZER" ]] && [[ -d "$SRC_DIR" ]]; then
     if ! "$GCC_ANALYZER" -std=c11 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 \
         -Wall -Wextra -Werror -fanalyzer -fsyntax-only \
         -I "$SRC_DIR" \
+        -I include \
         -isystem third_party/sqlite \
         -isystem third_party/sha256 \
         -isystem third_party/utf8proc \
@@ -379,7 +382,7 @@ if [[ "$run_iwyu" -eq 1 ]]; then
       for f in "$SRC_DIR"/*.c; do
         [[ -f "$f" ]] || continue
         if ! include-what-you-use -Xiwyu --error=1 -Xiwyu --no_fwd_decls \
-            -I"$SRC_DIR" ${IWYU_VENDOR_INCLUDES[@]+"${IWYU_VENDOR_INCLUDES[@]}"} ${IWYU_POSIX_FLAGS[@]+"${IWYU_POSIX_FLAGS[@]}"} \
+            -I"$SRC_DIR" -I"$ROOT/include" ${IWYU_VENDOR_INCLUDES[@]+"${IWYU_VENDOR_INCLUDES[@]}"} ${IWYU_POSIX_FLAGS[@]+"${IWYU_POSIX_FLAGS[@]}"} \
             -std=c11 "$f" \
             >>"$REPORT_DIR/iwyu.txt" 2>&1; then
           iwyu_fail=1

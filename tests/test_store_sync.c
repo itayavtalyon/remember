@@ -1170,6 +1170,58 @@ TEST(store_sync_id_is_canonical_matches_v7)
     ASSERT_EQ_INT(store_sync_id_is_canonical(NULL), 0);
 }
 
+/* Plan 29, X1-12 C: a version came from this device when this device's counter in it is higher
+   than in at least one other version, so the device wrote something that version lacks. */
+TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in)
+{
+    static const unsigned long long k_one_wins[] = {5ULL, 3ULL};
+    static const unsigned long long k_other_wins[] = {3ULL, 5ULL};
+    static const unsigned long long k_equal[] = {4ULL, 4ULL};
+    static const unsigned long long k_none[] = {0ULL, 0ULL};
+    static const unsigned long long k_two_of_three[] = {5ULL, 5ULL, 3ULL};
+    static const unsigned long long k_one_of_three[] = {5ULL, 3ULL, 3ULL};
+    static const unsigned long long k_last_of_three[] = {3ULL, 3ULL, 7ULL};
+    static const unsigned long long k_alone[] = {9ULL};
+    bool is_local[3];
+
+    store_versions_from_device(k_one_wins, 2U, is_local);
+    ASSERT_TRUE(is_local[0] && !is_local[1]);
+    store_versions_from_device(k_other_wins, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && is_local[1]);
+    store_versions_from_device(k_equal, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1]);
+    store_versions_from_device(k_none, 2U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1]);
+    store_versions_from_device(k_two_of_three, 3U, is_local);
+    ASSERT_TRUE(is_local[0] && is_local[1] && !is_local[2]);
+    store_versions_from_device(k_one_of_three, 3U, is_local);
+    ASSERT_TRUE(is_local[0] && !is_local[1] && !is_local[2]);
+    store_versions_from_device(k_last_of_three, 3U, is_local);
+    ASSERT_TRUE(!is_local[0] && !is_local[1] && is_local[2]);
+    /* One version has no other to be compared with. */
+    store_versions_from_device(k_alone, 1U, is_local);
+    ASSERT_TRUE(!is_local[0]);
+}
+
+/* The versions of a conflict that is not there are NOT_FOUND, nothing is left to free, and a store
+   that is not there is refused. */
+TEST(store_conflict_versions_refuses_a_missing_conflict_and_a_null_store)
+{
+    char *db = make_temp_db_path();
+    char err[256];
+    Store *s = store_open(db, err, sizeof(err));
+    StoreConflictVersions v = {.items = NULL, .count = 7U, .local = 7U};
+
+    ASSERT_TRUE(s != NULL);
+    ASSERT_EQ_STATUS(store_conflict_versions(s, 99, &v), STORE_ERR_NOT_FOUND);
+    ASSERT_TRUE(v.items == NULL && v.count == 0U && v.local == 0U);
+    ASSERT_EQ_STATUS(store_conflict_versions(NULL, 1, &v), STORE_ERR_INTERNAL);
+    store_conflict_versions_free(&v);
+    store_conflict_versions_free(NULL);
+    store_close(s);
+    free(db);
+}
+
 void register_store_sync_tests(void)
 {
     RUN_TEST(store_open_creates_v6_sidecar_and_device);
@@ -1200,6 +1252,8 @@ void register_store_sync_tests(void)
 #ifdef REMEMBER_TEST_HOOKS
     RUN_TEST(store_sidecar_rename_failure_leaves_no_file);
 #endif
+    RUN_TEST(store_versions_from_device_marks_the_ones_this_device_wrote_more_in);
+    RUN_TEST(store_conflict_versions_refuses_a_missing_conflict_and_a_null_store);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,android-cloexec-fopen)

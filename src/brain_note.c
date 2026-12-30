@@ -1,5 +1,6 @@
 #include "brain_note.h"
 
+#include "appio.h"
 #include "brain_list.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -20,7 +21,7 @@ int brain_json_path(char *out, size_t cap, char *why, size_t why_cap)
     char dir[REMEMBER_PATH_MAX];
     char err[DATA_DIR_ERR_CAP] = "";
 
-    if (util_resolve_data_dir(dir, sizeof(dir), err, sizeof(err)) != 0) {
+    if (util_resolve_data_dir(app_env(), dir, sizeof(dir), err, sizeof(err)) != 0) {
         if (why != NULL && why_cap > 0U) {
             (void)snprintf(why, why_cap, "%s", err);
         }

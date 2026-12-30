@@ -13,41 +13,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* --json state for one remember_run, between diag_json_begin and diag_json_end.
-   Deliberately mutable; one call at a time (see diag_json_begin). */
-typedef struct {
-    FILE *warnings; /* comma-joined warning objects */
-    char *warnings_buf;
-    size_t warnings_len;
-    size_t nwarnings;
-    FILE *error; /* the first error object */
-    char *error_buf;
-    size_t error_len;
-    const char *command; /* names the usage fix; NULL before a command is known */
-    bool on;
-    bool has_error;
-    /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[6]; /* explicit tail padding (kept -Wpadded-clean) */
-} JsonNotices;
-
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static JsonNotices g_json;
+static _Thread_local JsonNotices g_json;
 
 /* Survives diag_json_end so --strict can see a warning after the envelope is written.
    Deliberately mutable; one call at a time (reset at remember_run). */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static size_t g_warning_count;
+static _Thread_local size_t g_warning_count;
 
 /* Paths that already warned unknown_field. stdin is the separate flag.
    Deliberately mutable; one call at a time (reset with the warning count). */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static char **g_unknown_paths;
+static _Thread_local char **g_unknown_paths;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static size_t g_unknown_npaths;
+static _Thread_local size_t g_unknown_npaths;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static bool g_unknown_stdin;
+static _Thread_local bool g_unknown_stdin;
 
 /* E4.3 order. One token per code; diag_code_name / diag_code_from_name share it. */
 static const char *const k_error_codes[DIAG_CODE_COUNT] = {
@@ -86,6 +69,9 @@ static const char *const k_error_codes[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "quota_exceeded",
     [DIAG_CONFIRMATION_REQUIRED] = "confirmation_required",
     [DIAG_SETTING_FROM_HOOK] = "setting_from_hook",
+    [DIAG_UNKNOWN_REQUEST_TYPE] = "unknown_request_type",
+    [DIAG_HANDLE_BUSY] = "handle_busy",
+    [DIAG_CANCELLED] = "cancelled",
     [DIAG_PLUGIN_APPROVAL_REQUIRED] = "plugin_approval_required",
     [DIAG_HOOK_APPROVAL_REQUIRED] = "hook_approval_required",
     [DIAG_PLUGIN_APPROVAL_DENIED] = "plugin_approval_denied",
@@ -145,6 +131,11 @@ static const char *const k_fix[DIAG_CODE_COUNT] = {
     [DIAG_QUOTA_EXCEEDED] = "Reset settings you don't need with 'remember settings reset'.",
     [DIAG_CONFIRMATION_REQUIRED] = "Run the command again with --yes to confirm.",
     [DIAG_SETTING_FROM_HOOK] = "Change them yourself in a terminal or in Settings.",
+    /* R29-1, approved 2026-11-12. */
+    [DIAG_UNKNOWN_REQUEST_TYPE] =
+        "Check the request type, or update remember if the type is newer than this build.",
+    [DIAG_HANDLE_BUSY] = "Wait for that call to finish, or open a second handle.",
+    [DIAG_CANCELLED] = "Call again if you still want it to run.",
     /* Catalog fallbacks: every caller passes the C-15, C-16 or C-17 fix of its own command or
        plugin (decision:open-2026-11-22-plan33-hook-approval-copy). Drafts, never printed. */
     [DIAG_PLUGIN_APPROVAL_REQUIRED] = "Run the command in your own terminal.",
@@ -171,7 +162,8 @@ const char *diag_code_fix(DiagCode code)
 /* decision:plan21-retryable-codes */
 static bool code_retryable(DiagCode code)
 {
-    if (code == DIAG_BUSY || code == DIAG_IO_ERROR || code == DIAG_OUT_OF_MEMORY) {
+    if (code == DIAG_BUSY || code == DIAG_IO_ERROR || code == DIAG_OUT_OF_MEMORY ||
+        code == DIAG_HANDLE_BUSY) {
         return true;
     }
     return false;
@@ -297,10 +289,11 @@ typedef struct {
     const char *fix;               /* NULL: catalog or usage fix. Else this sentence. */
     const DiagDetailField *fields; /* JSON detail members; NULL when none */
     size_t nfields;
-    DiagCode error_code; /* errors only: picks fix and retryable */
-    bool json_fix_only;  /* the plain line is the message alone; the fix is for JSON */
-    bool plain_stop;     /* the plain line ends the message with a full stop when it has none */
-    char pad_[2];        /* explicit tail padding (kept -Wpadded-clean) */
+    const char *detail_json; /* instead of fields: the whole detail object, as JSON text */
+    DiagCode error_code;     /* errors only: picks fix and retryable */
+    bool json_fix_only;      /* the plain line is the message alone; the fix is for JSON */
+    bool plain_stop;         /* the plain line ends the message with a full stop when it has none */
+    char pad_[2];            /* explicit tail padding (kept -Wpadded-clean) */
 } Notice;
 
 /* {"code":C,"message":M; the caller adds the rest and closes the object. */
@@ -427,6 +420,10 @@ static int write_json_notice(Notice notice, const char *message)
     if (write_json_detail_fields(fp, notice.fields, notice.nfields) != 0) {
         return -1;
     }
+    if (notice.detail_json != NULL &&
+        (fputs(",\"detail\":", fp) < 0 || fputs(notice.detail_json, fp) < 0)) {
+        return -1;
+    }
     return fputc('}', fp) == EOF ? -1 : 0;
 }
 
@@ -475,6 +472,32 @@ static void unknown_fields_reset(void)
     g_unknown_paths = NULL;
     g_unknown_npaths = 0U;
     g_unknown_stdin = false;
+}
+
+void diag_state_save(DiagSaved *saved)
+{
+    *saved = (DiagSaved){.json = g_json,
+                         .unknown_paths = g_unknown_paths,
+                         .unknown_npaths = g_unknown_npaths,
+                         .warning_count = g_warning_count,
+                         .unknown_stdin = g_unknown_stdin,
+                         .pad_ = {0}};
+    g_json = (JsonNotices){0};
+    g_unknown_paths = NULL;
+    g_unknown_npaths = 0U;
+    g_warning_count = 0U;
+    g_unknown_stdin = false;
+}
+
+void diag_state_restore(const DiagSaved *saved)
+{
+    diag_json_end();
+    unknown_fields_reset();
+    g_json = saved->json;
+    g_unknown_paths = saved->unknown_paths;
+    g_unknown_npaths = saved->unknown_npaths;
+    g_warning_count = saved->warning_count;
+    g_unknown_stdin = saved->unknown_stdin;
 }
 
 static bool unknown_field_seen(const char *path)
@@ -609,6 +632,24 @@ int diag_error_detail(DiagCode code, const char *message, const char *fix,
         .fix = fix,
         .fields = fields,
         .nfields = nfields,
+        .error_code = code,
+    });
+}
+
+int diag_error_detail_json(DiagCode code, DiagSplit split, const char *detail_json)
+{
+    const char *name = diag_code_name(code);
+
+    if (name == NULL || detail_json == NULL) {
+        return -1;
+    }
+    return write_notice((Notice){
+        .json_kind = "error",
+        .plain_prefix = "",
+        .code = name,
+        .message = split.message,
+        .fix = split.fix,
+        .detail_json = detail_json,
         .error_code = code,
     });
 }
