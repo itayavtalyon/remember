@@ -25,13 +25,15 @@ static const char *const k_header[CSV_COLUMNS] = {
     "id",         "key",        "body",       "tags", "created_by",     "updated_by", "created_at",
     "updated_at", "expires_at", "deleted_at", "bin",  "version_vector", "links"};
 
-/* Column positions of the fields import reads. updated_by and bin are known and ignored. */
+/* Column positions of the fields import reads. updated_by and bin are known and ignored (but a
+   \u0000 escape in updated_by still makes the row bad). */
 enum {
     COL_ID = 0,
     COL_KEY = 1,
     COL_BODY = 2,
     COL_TAGS = 3,
     COL_CREATED_BY = 4,
+    COL_UPDATED_BY = 5,
     COL_CREATED_AT = 6,
     COL_UPDATED_AT = 7,
     COL_EXPIRES_AT = 8,
@@ -223,6 +225,22 @@ static JsonReadStatus json_field(const CsvRow *row, int col, JsonValue **out, bo
     return (st == JSONREAD_ERR_OOM) ? st : JSONREAD_OK;
 }
 
+/* An ignored JSON cell (updated_by) is still looked at for a \u0000 escape: JSONREAD_ERR_NUL,
+   JSONREAD_ERR_OOM, or OK for anything else (decision:2026-12-30-pr96-nul-makes-the-record-bad). */
+static JsonReadStatus updated_by_status(const CsvRow *row)
+{
+    const char *c = cell_text(row, COL_UPDATED_BY);
+    JsonValue *v = NULL;
+    JsonReadStatus st = JSONREAD_OK;
+
+    if (c == NULL) {
+        return JSONREAD_OK;
+    }
+    st = jsonread_parse(c, strlen(c), &v);
+    jsonread_free(v);
+    return st;
+}
+
 /* One data row into doc->entries (and doc->links). 1 fine, -1 out of memory. A row with a NUL byte
    is a bad record, and so is one with a \u0000 escape in a JSON cell (the cell is then no JSON for
    the field's own message): decision:2026-12-30-pr96-nul-makes-the-record-bad. */
@@ -262,6 +280,15 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     if (row->ncells != (size_t)CSV_COLUMNS) {
         m->bad = true;
         m->bad_message = "column count does not match the header";
+        return 1;
+    }
+    st = updated_by_status(row);
+    if (st == JSONREAD_ERR_OOM) {
+        return -1;
+    }
+    if (st == JSONREAD_ERR_NUL) {
+        m->bad = true;
+        m->bad_message = "invalid actor";
         return 1;
     }
     memset(&poison, 0, sizeof(poison));

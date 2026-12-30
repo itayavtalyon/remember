@@ -25,7 +25,7 @@ When this plan's review passes, set `decision:g2-16`, `decision:r3-00b`, `decisi
 Also in force:
 
 - `decision:plan23-import-csv-formula-unescape`: strip exactly one leading `'` from a CSV cell before any other parsing of it.
-- `decision:plan23-review-g3-nul-is-import-parse`, `decision:plan23-review-g4-shape-is-import-parse` and `decision:plan23-review-g6-normalize-keys-tags` apply to every format: a NUL in any JSON value is `import_parse`, and keys and tags are stored normalized.
+- `decision:plan23-review-g3-nul-is-import-parse`, `decision:plan23-review-g4-shape-is-import-parse` and `decision:plan23-review-g6-normalize-keys-tags` apply to the JSON format: a NUL in any JSON value is `import_parse` (for Markdown and CSV a NUL makes that record bad, `decision:2026-12-30-pr96-nul-makes-the-record-bad`), and keys and tags are stored normalized.
 - `decision:plan23-review-g2-from-db-actors`: move `--from-db` memories onto the `ImportMemory` merge (`import_doc_*` in `src/store_sqlite.c`). Then one merge function serves every format. Keep the `rejected` list and its field order for `--from-db`.
 
 ## Stages

@@ -400,12 +400,33 @@ TEST(import_csv_a_row_with_a_nul_byte_is_a_bad_record)
     free(dst);
 }
 
+/* A NUL past the 13th cell, and one on a later line of a quoted cell, make their rows bad too. */
+TEST(import_csv_a_nul_byte_in_an_extra_cell_or_a_later_line_is_a_bad_record)
+{
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-nulodd.csv");
+    static const char text[] = CSV_HEAD
+        "\r\n" ROW(Q(ID_B), "", Q("good"), "", "", "") ",,,,,,,,,,,,,\"x\0y\"\r\n"
+                                                       ",,\"line one\nline \0two\",,,,,,,,,,\r\n";
+    const char *args[] = {"--json", "import", "--from-csv", src};
+    CmdResult r;
+
+    write_bytes(src, text, sizeof text - 1U);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,\"updated\":0,\"unchanged\":0,");
+    ASSERT_STR_CONTAINS(r.out, "\"skipped\":2,");
+    cmd_result_free(&r);
+    free(src);
+    free(dst);
+}
+
 /* A NUL in the header has no record to skip: the whole file is import_parse. */
 TEST(import_csv_a_nul_byte_in_the_header_is_import_parse)
 {
     char *dst = given_brain();
     char *src = harness_side_path(dst, "-nulhead.csv");
-    static const char text[] = "id,key,bo\0dy\r\n";
+    static const char text[] = CSV_HEAD "\0x\r\n"; /* a full header whose last name is cut short */
     const char *args[] = {"--json", "import", "--from-csv", src};
     CmdResult r;
 
@@ -432,6 +453,9 @@ TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record)
                      "invalid version_vector");
     then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", "", Q("[{\"\"to\"\":\"\"\\u0000\"\"}]")),
                      "invalid link");
+    then_csv_row_bad(Q(ID_A) ",," Q("b") ",,," Q(
+                         "{\"\"kind\"\":\"\"agent\"\",\"\"id\"\":\"\"\\u0000\"\"}") ",,,,,,,\r\n",
+                     "invalid actor");
     then_csv_row_bad(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n",
                      "column count does not match the header");
     then_csv_row_bad(Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n",
@@ -1560,6 +1584,37 @@ TEST(import_md_a_nul_escape_in_front_matter_is_a_bad_record)
     then_md_bad(FM_TOP "source: \"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "source: [oops, \"\\u0000\"]\n---\nb\n", 3, "invalid front matter");
     then_md_bad(FM_TOP "source:\"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "foo: 1\nbar: \"\\u0000\"\n---\nb\n", 4, "invalid front matter");
+    then_md_bad(FM_TOP "foo: \\u0000\n---\nb\n", 3, "invalid front matter");
+}
+
+/* A file with a NUL byte is a bad record before it is looked at as text: not a not_text skip. */
+TEST(import_md_a_file_with_a_nul_byte_and_invalid_utf8_is_a_bad_record)
+{
+    static const char file[] = "\377\0\n";
+
+    then_md_bad_bytes(file, sizeof file - 1U, 1, "contains a NUL byte");
+}
+
+/* A settings file has no record to skip: a NUL in it is import_parse for the whole import. */
+TEST(import_md_a_settings_json_with_a_nul_byte_is_import_parse)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-nulset");
+    char path[PATH_BUF];
+    static const char text[] = "{\"format\":\"remember-settings-export\"\0}";
+    CmdResult r;
+
+    put(dir, "a.md", MD_A);
+    (void)snprintf(path, sizeof path, "%s/settings.json", dir);
+    write_bytes(path, text, sizeof text - 1U);
+    r = import_md(dst, dir);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    drop_dir(dir);
+    free(dst);
 }
 
 /* decision:2026-12-29-pr96-frontmatter-and-links: the value of an unknown field is not checked
@@ -1959,12 +2014,14 @@ TEST(import_csv_reader_survives_every_allocation_failure)
     const char *text =
         CSV_HEAD "\r\n" ROW(Q(ID_A), Q("k"), Q("a,\"\"q\"\""), Q("[\"\"t\"\"]"), "",
                             Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
-            ROW(Q(ID_B), "", Q("b"), "", Q("{}"), "") ",,\"x\",\"[]\"\r\n";
+            ROW(Q(ID_B), "", Q("b"), "", Q("{}"),
+                "") ",,\"x\",\"[]\"\r\n"
+                    ",,\"y\",,,\"{\"\"kind\"\":\"\"agent\"\",\"\"id\"\":\"\"u\"\"}\",,,,,,,\r\n";
 
     write_bytes(src, text, strlen(text));
     write_bytes(set, SETTINGS_DOC(POOL_ROW("400", "null")),
                 strlen(SETTINGS_DOC(POOL_ROW("400", "null"))));
-    sweep_reader(import_read_csv, src, 3U);
+    sweep_reader(import_read_csv, src, 4U);
     free(set);
     free(src);
     free(dst);
@@ -2218,6 +2275,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record);
     RUN_TEST(import_csv_a_row_with_a_nul_byte_is_a_bad_record);
     RUN_TEST(import_csv_a_nul_byte_in_the_header_is_import_parse);
+    RUN_TEST(import_csv_a_nul_byte_in_an_extra_cell_or_a_later_line_is_a_bad_record);
     RUN_TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record);
     RUN_TEST(import_csv_bad_cells_are_bad_records);
     RUN_TEST(import_csv_links_come_from_the_row_id);
@@ -2267,6 +2325,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_fifo_with_no_writer_is_an_empty_file);
     RUN_TEST(import_md_a_file_with_a_nul_byte_is_a_bad_record);
     RUN_TEST(import_md_a_nul_escape_in_front_matter_is_a_bad_record);
+    RUN_TEST(import_md_a_file_with_a_nul_byte_and_invalid_utf8_is_a_bad_record);
+    RUN_TEST(import_md_a_settings_json_with_a_nul_byte_is_import_parse);
     RUN_TEST(import_md_an_unknown_field_with_a_value_that_is_not_json_is_imported);
     RUN_TEST(import_md_origin_is_the_folder_name);
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);

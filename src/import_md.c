@@ -532,8 +532,8 @@ static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
     return rc;
 }
 
-/* One entry of a folder: read, or noted as skipped. A symlink is never followed. 1 fine, 0 not
-   an export, -1 with *sys_errno. */
+/* One entry of a folder: read, or noted as skipped. A symlink is never followed. 1 fine, -1 with
+ *sys_errno. */
 static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
 {
     struct stat st;
@@ -672,9 +672,7 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
         doc->io_path = io_path;
         return -1;
     }
-    if (rc == 1) {
-        lines_fix(doc, 0);
-        import_validate_links(doc->links, doc->nlinks);
-    }
+    lines_fix(doc, 0);
+    import_validate_links(doc->links, doc->nlinks);
     return 0;
 }
