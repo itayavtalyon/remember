@@ -2143,13 +2143,12 @@ TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
 }
 
 /* S6 A: brains.json is a file write, not a commit: progress is not asked for it, so it cannot
-   cancel brain.prune, and the one commit of an add is the only call (the brains.json note a
-   write leaves is not counted). */
+   cancel brain.prune, and the brains.json note beside an add asks nothing. */
 TEST(call_progress_is_not_asked_for_brains_json_writes)
 {
     Fixture f;
     RememberHandle *h = NULL;
-    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
     char *error_json = NULL;
     char *reply = NULL;
 
@@ -2157,14 +2156,54 @@ TEST(call_progress_is_not_asked_for_brains_json_writes)
     f.env.progress = progress_log;
     f.env.callback_ctx = &log;
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
-    reply = call(h, REQ("brain.prune", "{}"));
-    ASSERT_STR_CONTAINS(reply, "\"type\":\"brain.prune.result\",\"data\":");
-    free(reply);
-    ASSERT_EQ_INT(log.calls, 0);
-    log.cancel_at = 0;
     reply = call(h, REQ("memory.add", "{\"body\":\"one\"}"));
     free(reply);
-    ASSERT_EQ_INT(log.calls, 1); /* the brains.json write beside the add asked nothing */
+    ASSERT_EQ_INT(log.calls, 1); /* the brains.json note beside the add asked nothing */
+    reply = call(h, REQ("brain.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, f.brain);
+    free(reply);
+    ASSERT_EQ_INT(unlink(f.brain), 0);
+    log.cancel_at = 1;
+    reply = call(h, REQ("brain.prune", "{}"));
+    ASSERT_TRUE(strstr(reply, "cancelled") == NULL);
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    reply = call(h, REQ("brain.list", "{}"));
+    ASSERT_TRUE(strstr(reply, f.brain) == NULL);
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S6 A: a cancel rolls back only the transaction it refused; commits already made stay. */
+TEST(call_progress_cancel_keeps_the_commits_made_before_it)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":7,"
+                                       "\"scope\":\"brain\"}"));
+    free(reply);
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.candidate_pool\",\"value\":500,"
+                                       "\"scope\":\"brain\"}"));
+    free(reply);
+    log.calls = 0;
+    log.cancel_at = 2;
+    reply = call(h, REQ("setting.reset", "{\"all\":true,\"scope\":\"brain\",\"yes\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"cancelled\"");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 2);
+    reply = call(h, REQ("setting.list", "{\"scope\":\"brain\",\"changed\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"count\":1,");
+    ASSERT_STR_CONTAINS(reply, "\"changed\":true");
+    free(reply);
     remember_close(h);
     fixture_free(&f);
 }
@@ -3290,6 +3329,7 @@ void register_library_api_tests(void)
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
     RUN_TEST(call_progress_is_not_asked_for_brains_json_writes);
+    RUN_TEST(call_progress_cancel_keeps_the_commits_made_before_it);
     RUN_TEST(call_progress_is_not_asked_of_a_read);
     RUN_TEST(list_over_several_bins_pages_with_a_cursor);
     RUN_TEST(call_member_types_are_checked_and_null_is_absent);

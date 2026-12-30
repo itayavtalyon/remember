@@ -23,7 +23,9 @@ typedef bool (*remember_confirm_fn)(void *ctx, const char *kind, const char *nam
                                     const char *body);
 /* The engine tells the host a brain has events to deliver. */
 typedef void (*remember_dispatch_fn)(void *ctx, const char *brain_path);
-/* Fill buf with the secret that helper_id names; 0 on success. */
+/* Fill buf with the secret that helper_id names. Return 0 after writing it as a NUL-terminated,
+   non-empty string with no control byte, inside buflen. Any other return, or a bad buffer, means
+   no token. buf is never NULL and starts zeroed. A NULL callback means no token. */
 typedef int (*remember_token_fn)(void *ctx, const char *helper_id, char *buf, size_t buflen);
 /* Called just before a write transaction commits. A non-zero return cancels that write. */
 typedef int (*remember_progress_fn)(void *ctx, const char *phase, uint64_t done, uint64_t total);
@@ -72,8 +74,9 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
                   char **error_json);
 
 /* Run one request (a remember-message, version 1) on an open handle. Returns the reply (free
-   it with remember_free); NULL when h is NULL or memory ran out. A callback may call
-   remember_call on another handle; on its own handle it gets handle_busy. */
+   it with remember_free); NULL when h is NULL or memory ran out. A NULL request_json is an
+   invalid_argument reply. A callback may call remember_call on another handle; on its own handle it
+   gets handle_busy. */
 char *remember_call(RememberHandle *h, const char *request_json);
 
 /* Close the handle. NULL is allowed. Never close a handle while a call on it is running, from
