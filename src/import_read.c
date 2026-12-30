@@ -609,6 +609,10 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     if (out->bad) {
         return true;
     }
+    if (object_get(obj, "from") != NULL && object_get(obj, "from")->type == JSON_NULL) {
+        /* decision:2026-12-30-pr96-null-link-from-is-invalid: a link needs both ends */
+        return link_bad(out, "invalid link");
+    }
     st = optional_string(object_get(obj, "from"), &out->from);
     if (st == FIELD_OK) {
         st = optional_string(object_get(obj, "to"), &out->to);

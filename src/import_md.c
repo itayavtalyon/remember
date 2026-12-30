@@ -146,9 +146,7 @@ static void fields_free(Fields *f)
     memset(f, 0, sizeof(*f));
 }
 
-/* LINE_NUL: a value holds a \u0000 escape, a whole-file failure
-   (decision:plan23-review-g3-nul-is-import-parse). */
-typedef enum { LINE_OK, LINE_BAD, LINE_NUL, LINE_OOM } LineStatus;
+typedef enum { LINE_OK, LINE_BAD, LINE_OOM } LineStatus;
 
 /* One front-matter line into f. LINE_BAD sets f->bad_line. An unknown name is kept in
  *unknown (heap, the first one) and the line is otherwise ignored. */
@@ -159,27 +157,26 @@ typedef struct {
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } FmLine;
 
-/* A value that is not kept (an unknown field, a repeat, a line after an invalid one) is still
-   looked at for a \u0000 escape: LINE_NUL or LINE_OOM, else LINE_OK
-   (decision:2026-12-29-pr96-nul-escape-anywhere). */
-static LineStatus value_nul_probe(const char *value, size_t len)
+/* Whether text holds a JSON \u0000 escape (a backslash that is not itself escaped, then u0000),
+   wherever the value stops being JSON: the record is bad (decision:2026-12-30-pr96-nul-makes-the-
+   record-bad). Known fields are read by the JSON reader, which refuses the escape itself. */
+static bool has_nul_escape(const char *text, size_t len)
 {
-    JsonValue *v = NULL;
-    JsonReadStatus st = jsonread_parse(value, len, &v);
+    static const char k_escape[] = "\\u0000";
+    size_t i = 0;
 
-    jsonread_free(v);
-    if (st == JSONREAD_ERR_OOM) {
-        return LINE_OOM;
+    while (i < len) {
+        if (text[i] == '\\') {
+            if (i + sizeof k_escape - 1U <= len &&
+                memcmp(text + i, k_escape, sizeof k_escape - 1U) == 0) {
+                return true;
+            }
+            i += 2U; /* the backslash and what it escapes */
+        } else {
+            i++;
+        }
     }
-    return (st == JSONREAD_ERR_NUL) ? LINE_NUL : LINE_OK;
-}
-
-/* The status of a line whose value is not kept: its escape check, else `otherwise`. */
-static LineStatus not_kept(LineStatus otherwise, const char *value, size_t len)
-{
-    LineStatus probe = value_nul_probe(value, len);
-
-    return (probe == LINE_OK) ? otherwise : probe;
+    return false;
 }
 
 static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
@@ -199,18 +196,19 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         return LINE_BAD;
     }
     nlen = (size_t)(colon - s);
-    if (nlen == 0U) { /* the file is valid UTF-8 (entry_read), so a name only can be empty */
-        return not_kept(LINE_BAD, colon + 2, n - 2U);
+    if (nlen == 0U) {
+        return LINE_BAD; /* the file is valid UTF-8 (entry_read), so a name only can be empty */
     }
     name = name_find(s, nlen);
     if (name == NULL) {
-        LineStatus probe = not_kept(LINE_OK, colon + 2, n - nlen - 2U);
-
-        if (probe == LINE_OK && *unknown == NULL) {
-            *unknown = import_dup_bytes(s, nlen);
-            probe = (*unknown == NULL) ? LINE_OOM : LINE_OK;
+        if (has_nul_escape(colon + 2, n - nlen - 2U)) {
+            return LINE_BAD;
         }
-        return probe;
+        if (*unknown == NULL) {
+            *unknown = import_dup_bytes(s, nlen);
+            return (*unknown == NULL) ? LINE_OOM : LINE_OK;
+        }
+        return LINE_OK;
     }
     if (name->links) {
         seen = &f->seen_links;
@@ -220,15 +218,12 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
         seen = &f->seen_other[(name->name[0] == 'u') ? 0 : 1];
     }
     if (*seen) {
-        return not_kept(LINE_BAD, colon + 2, n - nlen - 2U);
+        return LINE_BAD;
     }
     *seen = true;
     st = jsonread_parse(colon + 2, n - nlen - 2U, &value);
     if (st == JSONREAD_ERR_OOM) {
         return LINE_OOM;
-    }
-    if (st == JSONREAD_ERR_NUL) {
-        return LINE_NUL;
     }
     if (st != JSONREAD_OK) {
         return LINE_BAD;
@@ -276,29 +271,23 @@ static bool record_fill(ImportDoc *doc, ImportMemory *m, Fields *f, char *body, 
     return fine;
 }
 
-/* The front-matter lines after an invalid one are not read as fields, but each value is still
-   looked at for a \u0000 escape. LINE_BAD when none holds one, else LINE_NUL or LINE_OOM. */
-static LineStatus tail_nul_scan(Lines *l)
+/* A new record in doc: line 1, named by its file. NULL out of memory. */
+static ImportMemory *record_new(ImportDoc *doc, size_t *cap, const char *rel)
 {
-    const char *s = NULL;
-    size_t n = 0;
+    ImportMemory *m = NULL;
 
-    while (line_next(l, &s, &n)) {
-        const char *colon = (const char *)memchr(s, ':', n);
-
-        if (colon != NULL && (size_t)(colon - s) + 1U < n && colon[1] == ' ') {
-            LineStatus probe = value_nul_probe(colon + 2, n - (size_t)(colon - s) - 2U);
-
-            if (probe != LINE_OK) {
-                return probe;
-            }
-        }
+    if (!import_entries_grow(doc, cap)) {
+        return NULL;
     }
-    return LINE_BAD;
+    m = &doc->entries[doc->nentries];
+    memset(m, 0, sizeof(*m));
+    doc->nentries++;
+    m->line = 1;
+    m->file = import_dup_bytes(rel, strlen(rel));
+    return (m->file == NULL) ? NULL : m;
 }
 
-/* One file into doc: a memory, bad or not, and its links. 1 fine, 0 not an export (a NUL escape),
-   -1 out of memory. */
+/* One file into doc: a memory, bad or not, and its links. 1 fine, -1 out of memory. */
 static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, const char *rel)
 {
     FrontMatter span = {0, 0, 0};
@@ -313,26 +302,16 @@ static int file_read(ImportDoc *doc, size_t *cap, const char *text, size_t len, 
     bool fine = true;
 
     memset(&f, 0, sizeof(f));
-    if (!import_entries_grow(doc, cap)) {
-        return -1;
-    }
-    m = &doc->entries[doc->nentries];
-    memset(m, 0, sizeof(*m));
-    doc->nentries++;
-    m->line = 1;
-    m->file = import_dup_bytes(rel, strlen(rel));
-    if (m->file == NULL) {
+    m = record_new(doc, cap, rel);
+    if (m == NULL) {
         return -1;
     }
     while (has_fm && st == LINE_OK && line_next(&l, &s, &n)) {
         st = fm_line(&f, &(FmLine){s, n, l.line, {0}}, &doc->unknown_field);
     }
-    if (st == LINE_BAD) {
-        st = tail_nul_scan(&l); /* LINE_BAD stays unless a later value holds a \u0000 escape */
-    }
-    if (st == LINE_OOM || st == LINE_NUL) {
+    if (st == LINE_OOM) {
         fields_free(&f);
-        return (st == LINE_NUL) ? 0 : -1;
+        return -1;
     }
     if (st == LINE_BAD) {
         m->bad = true;
@@ -516,7 +495,8 @@ static int entry_skip(ImportDoc *doc, const EntryRef *entry, const char *reason,
     return 1;
 }
 
-/* One entry's text into doc. 1 fine, 0 not an export (a NUL), -1 with *sys_errno. */
+/* One entry's text into doc. 1 fine, -1 with *sys_errno. A NUL byte makes the file a bad record
+   (decision:2026-12-30-pr96-nul-makes-the-record-bad). */
 static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *sys_errno)
 {
     char *bytes = NULL;
@@ -527,7 +507,15 @@ static int entry_read(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
         return io_path_set(doc, entry->path, sys_errno);
     }
     if (memchr(bytes, '\0', len) != NULL) {
-        rc = 0; /* decision:plan23-review-g3-nul-is-import-parse */
+        ImportMemory *m = record_new(doc, cap, entry->rel);
+
+        if (m == NULL) {
+            *sys_errno = ENOMEM;
+            rc = -1;
+        } else {
+            m->bad = true;
+            m->bad_message = IMPORT_MSG_NUL;
+        }
     } else if (!utf8_is_valid(bytes, len)) {
         /* decision:2026-12-23-pr96-non-utf8-skip-with-warning: not text, so not a bad record */
         rc = entry_skip(doc, entry, "not_text", sys_errno);
@@ -567,7 +555,7 @@ static int entry_take(ImportDoc *doc, size_t *cap, const EntryRef *entry, int *s
 }
 
 /* Every readable entry directly in <dir>/<sub> (sub NULL: dir itself, without its
-   settings.json). 1 fine, 0 not an export (a NUL), -1 with *sys_errno. No recursion. A symlink,
+   settings.json). 1 fine, -1 with *sys_errno. No recursion. A symlink,
    folder, device or socket is noted and skipped; a FIFO is read as a stream. */
 static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char *sub,
                        int *sys_errno)
@@ -607,7 +595,7 @@ static int folder_read(ImportDoc *doc, size_t *cap, const char *dir, const char 
     return rc;
 }
 
-/* The bin folders that exist, else the folder itself. 1 fine, 0 not an export, -1 failure. */
+/* The bin folders that exist, else the folder itself. 1 fine, -1 failure. */
 static int folders_read(ImportDoc *doc, const char *dir, int *sys_errno)
 {
     size_t cap = 0;
@@ -672,13 +660,6 @@ int import_read_md(const char *dir, ImportDoc *doc, int *sys_errno)
         return -1; /* doc holds only io_path */
     }
     rc = folders_read(doc, dir, sys_errno);
-    if (rc == 0) {
-        char *name = import_source_name(dir); /* dir/ is named dir, as in conflicts.origin */
-
-        *sys_errno = ENOMEM; /* read only when name is NULL */
-        rc = (name != NULL) ? import_not_export(doc, name) : -1;
-        free(name);
-    }
     if (rc == 1) {
         rc = (import_validate_memories(doc->entries, doc->nentries) == 0) ? 1 : -1;
         *sys_errno = ENOMEM;

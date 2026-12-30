@@ -335,63 +335,6 @@ TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record)
     free(dst);
 }
 
-TEST(import_csv_nul_byte_is_import_parse)
-{
-    char *dst = given_brain();
-    char *src = harness_side_path(dst, "-nul.csv");
-    static const char text[] = CSV_HEAD "\r\n,,\"a\0b\",,,,,,,,,,\r\n";
-    const char *args[] = {"--json", "import", "--from-csv", src};
-    CmdResult r;
-
-    write_bytes(src, text, sizeof text - 1U);
-    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
-    ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
-    cmd_result_free(&r);
-    then_empty_brain(dst);
-    free(src);
-    free(dst);
-}
-
-/* A good row, then a row whose JSON cell holds a \u0000 escape: the whole file is import_parse
-   and the good row is not written (decision:plan23-review-g3-nul-is-import-parse). */
-static void then_csv_nul_escape_is_import_parse(const char *row)
-{
-    char *dst = given_brain();
-    char text[ROWS_BUF];
-    CmdResult r;
-
-    (void)snprintf(text, sizeof text, CSV_HEAD "\r\n" ROW(Q(ID_B), "", Q("good"), "", "", "") "%s",
-                   row);
-    r = import_csv(dst, "-nulesc.csv", text);
-    ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
-    ASSERT_STR_CONTAINS(r.out, "-nulesc.csv\\\" isn't a remember export.");
-    cmd_result_free(&r);
-    then_empty_brain(dst);
-    free(dst);
-}
-
-TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse)
-{
-    then_csv_nul_escape_is_import_parse(ROW(Q(ID_A), "", Q("b"), Q("[\"\"a\\u0000b\"\"]"), "", ""));
-    then_csv_nul_escape_is_import_parse(Q(ID_A) ",," Q("b") ",,\"{\"\"kind\"\":\"\"h\\u0000\"\"}\""
-                                                            ",,,,,,,,\r\n");
-    then_csv_nul_escape_is_import_parse(
-        ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\\u0000\"\":1}"), ""));
-    then_csv_nul_escape_is_import_parse(
-        ROW(Q(ID_A), "", Q("b"), "", "", Q("[{\"\"to\"\":\"\"\\u0000\"\"}]")));
-}
-
-/* decision:2026-12-29-pr96-nul-escape-anywhere: a row with the wrong number of cells is a bad
-   record, but a \u0000 escape in one of its JSON cells still fails the whole import. */
-TEST(import_csv_nul_escape_in_a_row_with_the_wrong_cell_count_is_import_parse)
-{
-    then_csv_nul_escape_is_import_parse(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n");
-    then_csv_nul_escape_is_import_parse(
-        Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n");
-}
-
 /* One bad cell: the row is the one error and the other row commits. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the row, then the message
 static void then_csv_row_bad(const char *row, const char *message)
@@ -436,6 +379,65 @@ TEST(import_csv_bad_cells_are_bad_records)
     then_csv_row_bad(Q(ID_A) ",,\"b\",,,,,,,\"yesterday\",,,\r\n", "invalid timestamp");
 }
 
+/* decision:2026-12-30-pr96-nul-makes-the-record-bad: a row with a NUL byte is a bad record, the
+   other rows import. */
+TEST(import_csv_a_row_with_a_nul_byte_is_a_bad_record)
+{
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-nul.csv");
+    static const char text[] =
+        CSV_HEAD "\r\n" ROW(Q(ID_B), "", Q("good"), "", "", "") ",,\"a\0b\",,,,,,,,,,\r\n";
+    const char *args[] = {"--json", "import", "--from-csv", src};
+    CmdResult r;
+
+    write_bytes(src, text, sizeof text - 1U);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    ASSERT_STR_CONTAINS(r.out, "\"line\":3,\"message\":\"contains a NUL byte\"}]");
+    cmd_result_free(&r);
+    free(src);
+    free(dst);
+}
+
+/* A NUL in the header has no record to skip: the whole file is import_parse. */
+TEST(import_csv_a_nul_byte_in_the_header_is_import_parse)
+{
+    char *dst = given_brain();
+    char *src = harness_side_path(dst, "-nulhead.csv");
+    static const char text[] = "id,key,bo\0dy\r\n";
+    const char *args[] = {"--json", "import", "--from-csv", src};
+    CmdResult r;
+
+    write_bytes(src, text, sizeof text - 1U);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
+    cmd_result_free(&r);
+    then_empty_brain(dst);
+    free(src);
+    free(dst);
+}
+
+/* A \u0000 escape in a JSON cell makes the row bad with the cell's own message, also in a row with
+   the wrong number of cells (bad anyway: its own message). */
+TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record)
+{
+    then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), Q("[\"\"a\\u0000b\"\"]"), "", ""),
+                     "invalid key or tag");
+    then_csv_row_bad(Q(ID_A) ",," Q("b") ",,\"{\"\"kind\"\":\"\"h\\u0000\"\"}\""
+                                         ",,,,,,,,\r\n",
+                     "invalid actor");
+    then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", Q("{\"\"x\\u0000\"\":1}"), ""),
+                     "invalid version_vector");
+    then_csv_row_bad(ROW(Q(ID_A), "", Q("b"), "", "", Q("[{\"\"to\"\":\"\"\\u0000\"\"}]")),
+                     "invalid link");
+    then_csv_row_bad(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n",
+                     "column count does not match the header");
+    then_csv_row_bad(Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n",
+                     "column count does not match the header");
+}
+
 TEST(import_csv_links_come_from_the_row_id)
 {
     char *dst = given_brain();
@@ -469,6 +471,24 @@ TEST(import_csv_a_links_from_is_always_the_row_id)
                "SELECT f.id || '>' || t.id FROM entry_links l JOIN entries f ON "
                "f.local_id = l.from_id JOIN entries t ON t.local_id = l.to_id;",
                ID_A ">" ID_B);
+    cmd_result_free(&r);
+    free(dst);
+}
+
+/* decision:2026-12-30-pr96-null-link-from-is-invalid: a link's from that is null is invalid link;
+   a missing one is filled with the row's id. */
+TEST(import_csv_a_link_whose_from_is_null_is_invalid)
+{
+    char *dst = given_brain();
+    CmdResult r =
+        import_csv(dst, "-l4.csv",
+                   CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "",
+                                       Q("[{\"\"to\"\":\"\"" ID_B
+                                         "\"\",\"\"kind\"\":\"\"cites\"\",\"\"from\"\":null}]"))
+                       ROW(Q(ID_B), "", Q("b"), "", "", ""));
+
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    then_error(&r, "\"line\":2,\"message\":\"invalid link\"");
     cmd_result_free(&r);
     free(dst);
 }
@@ -933,8 +953,8 @@ TEST(import_md_without_front_matter_the_whole_trimmed_file_is_the_body)
 
 /* One file; the folder holds it and a good memory. The result has one error, which names the
    file, its line and the message. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file text, the line, the message
-static void then_md_bad(const char *text, int line, const char *message)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file text, its length, the line
+static void then_md_bad_bytes(const char *text, size_t n, int line, const char *message)
 {
     char *dst = given_brain();
     char *dir = given_dir(dst, "-bad");
@@ -942,7 +962,12 @@ static void then_md_bad(const char *text, int line, const char *message)
     CmdResult r;
 
     put(dir, "memories/good.md", MD_A);
-    put(dir, "memories/x--bad.md", text);
+    {
+        char path[PATH_BUF];
+
+        (void)snprintf(path, sizeof path, "%s/memories/x--bad.md", dir);
+        write_bytes(path, text, n);
+    }
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
@@ -954,6 +979,12 @@ static void then_md_bad(const char *text, int line, const char *message)
     cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the file text, the line, the message
+static void then_md_bad(const char *text, int line, const char *message)
+{
+    then_md_bad_bytes(text, strlen(text), line, message);
 }
 
 #define FM_TOP "---\nid: \"" ID_B "\"\n"
@@ -1514,77 +1545,21 @@ TEST(import_md_a_fifo_with_no_writer_is_an_empty_file)
     free(dst);
 }
 
-TEST(import_md_nul_byte_in_any_file_is_import_parse)
+/* decision:2026-12-30-pr96-nul-makes-the-record-bad: a file with a NUL byte is a bad record and the
+   other files import; so is one whose front matter holds a \u0000 escape, wherever it sits. */
+TEST(import_md_a_file_with_a_nul_byte_is_a_bad_record)
 {
-    char *dst = given_brain();
-    char *dir = given_dir(dst, "-nul");
-    char path[PATH_BUF];
-    char slashed[PATH_BUF];
-    CmdResult r;
+    static const char nul_file[] = "---\nid: null\n---\nx\0y\n";
 
-    put(dir, "a.md", MD_A);
-    (void)snprintf(path, sizeof path, "%s/b.md", dir);
-    {
-        static const char nul_file[] = "---\nid: null\n---\nx\0y\n";
-
-        write_bytes(path, nul_file, sizeof nul_file - 1U);
-    }
-    (void)snprintf(slashed, sizeof slashed, "%s/", dir);
-    r = import_md(dst, slashed);
-    ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
-    ASSERT_STR_CONTAINS(r.out, "\"message\":\"\\\"test.db-nul\\\" isn't a remember export.\"");
-    cmd_result_free(&r);
-    then_empty_brain(dst);
-    drop_dir(dir);
-    free(dst);
+    then_md_bad_bytes(nul_file, sizeof nul_file - 1U, 1, "contains a NUL byte");
 }
 
-TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse)
+TEST(import_md_a_nul_escape_in_front_matter_is_a_bad_record)
 {
-    char *dst = given_brain();
-    char *dir = given_dir(dst, "-nulesc");
-    CmdResult r;
-
-    put(dir, "a.md", MD_A);
-    put(dir, "b.md", "---\nid: null\nkey: \"a\\u0000b\"\n---\nhidden\n");
-    r = import_md(dst, dir);
-    ASSERT_EQ_INT(r.exit_code, 1);
-    ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
-    cmd_result_free(&r);
-    then_empty_brain(dst);
-    drop_dir(dir);
-    free(dst);
-}
-
-/* decision:2026-12-29-pr96-nul-escape-anywhere: every front-matter value is checked, also one
-   the reader does not keep (an unknown field, a repeated field, a line after an invalid one). */
-TEST(import_md_nul_escape_in_a_value_that_is_not_kept_is_import_parse)
-{
-    static const char *const cases[] = {
-        "---\nid: null\nsource: \"a\\u0000b\"\n---\nhidden\n",
-        "---\nid: null\nid: \"a\\u0000b\"\n---\nhidden\n",
-        "---\n: \"a\\u0000b\"\n---\nhidden\n",
-        "---\njust words\nkey: \"fine\"\nsource: \"a\\u0000b\"\n---\nhidden\n",
-        "---\njust words\nkey: \"a\\u0000b\"\n---\nhidden\n",
-    };
-    size_t i = 0;
-
-    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        char *dst = given_brain();
-        char *dir = given_dir(dst, "-nulkept");
-        CmdResult r;
-
-        put(dir, "a.md", MD_A);
-        put(dir, "b.md", cases[i]);
-        r = import_md(dst, dir);
-        ASSERT_EQ_INT(r.exit_code, 1);
-        ASSERT_STR_CONTAINS(r.out, "\"import_parse\"");
-        cmd_result_free(&r);
-        then_empty_brain(dst);
-        drop_dir(dir);
-        free(dst);
-    }
+    then_md_bad(FM_TOP "key: \"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "source: \"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "source: [oops, \"\\u0000\"]\n---\nb\n", 3, "invalid front matter");
+    then_md_bad(FM_TOP "source:\"a\\u0000b\"\n---\nb\n", 3, "invalid front matter");
 }
 
 /* decision:2026-12-29-pr96-frontmatter-and-links: the value of an unknown field is not checked
@@ -1596,9 +1571,27 @@ TEST(import_md_an_unknown_field_with_a_value_that_is_not_json_is_imported)
     CmdResult r;
 
     put(dir, "a.md", "---\nid: null\nunknown: definitely not json\n---\nbody\n");
+    put(dir, "b.md", "---\nid: null\nother: \"a\\\\u0000b\"\n---\nbody two\n"); /* \\u0000 */
     r = import_md(dst, dir);
     ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1,");
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    cmd_result_free(&r);
+    drop_dir(dir);
+    free(dst);
+}
+
+TEST(import_md_a_link_whose_from_is_null_is_invalid)
+{
+    char *dst = given_brain();
+    char *dir = given_dir(dst, "-fromnull");
+    CmdResult r;
+
+    put(dir, "a.md",
+        FM(ID_A, "[{\"to\":\"" ID_B "\",\"kind\":\"cites\",\"from\":null}]") "Alpha\n");
+    put(dir, "b.md", FM(ID_B, "[]") "Beta\n");
+    r = import_md(dst, dir);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":2,");
+    then_error(&r, "\"file\":\"a.md\",\"line\":13,\"message\":\"invalid link\"");
     cmd_result_free(&r);
     drop_dir(dir);
     free(dst);
@@ -1986,7 +1979,14 @@ TEST(import_md_reader_survives_every_allocation_failure)
     put(dir, "expired/b.md", "---\nid: \"" ID_B "\"\nsource: 1\n---\nBeta\n");
     put(dir, "deleted/c.md", "---\nkey: nope\n---\nbad\n");
     put(dir, "settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
-    sweep_reader(import_read_md, dir, 3U);
+    {
+        static const char nul_file[] = "---\nid: null\n---\nx\0y\n"; /* a bad record */
+        char path[PATH_BUF];
+
+        (void)snprintf(path, sizeof path, "%s/memories/n.md", dir);
+        write_bytes(path, nul_file, sizeof nul_file - 1U);
+    }
+    sweep_reader(import_read_md, dir, 4U);
     drop_dir(dir);
     free(dst);
 }
@@ -2216,13 +2216,15 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_column_count_is_a_bad_record_with_its_line);
     RUN_TEST(import_csv_a_row_with_too_many_cells_is_a_column_count_error);
     RUN_TEST(import_csv_unterminated_quote_swallows_the_rest_as_one_bad_record);
-    RUN_TEST(import_csv_nul_byte_is_import_parse);
-    RUN_TEST(import_csv_nul_escape_in_any_json_cell_is_import_parse);
-    RUN_TEST(import_csv_nul_escape_in_a_row_with_the_wrong_cell_count_is_import_parse);
+    RUN_TEST(import_csv_a_row_with_a_nul_byte_is_a_bad_record);
+    RUN_TEST(import_csv_a_nul_byte_in_the_header_is_import_parse);
+    RUN_TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record);
     RUN_TEST(import_csv_bad_cells_are_bad_records);
     RUN_TEST(import_csv_links_come_from_the_row_id);
     RUN_TEST(import_csv_a_links_from_is_always_the_row_id);
     RUN_TEST(import_csv_a_row_without_id_cannot_source_a_link);
+    RUN_TEST(import_csv_a_link_whose_from_is_null_is_invalid);
+    RUN_TEST(import_md_a_link_whose_from_is_null_is_invalid);
     RUN_TEST(import_csv_a_link_with_a_repeated_member_is_a_duplicate_field);
     RUN_TEST(import_csv_missing_file_names_the_path);
     RUN_TEST(import_csv_leaves_the_destination_device_id_unchanged);
@@ -2263,9 +2265,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_md_a_symlinked_bin_folder_alone_is_a_skipped_symlink_entry);
     RUN_TEST(import_md_reads_a_fifo_entry_as_a_stream);
     RUN_TEST(import_md_a_fifo_with_no_writer_is_an_empty_file);
-    RUN_TEST(import_md_nul_byte_in_any_file_is_import_parse);
-    RUN_TEST(import_md_nul_escape_in_a_front_matter_value_is_import_parse);
-    RUN_TEST(import_md_nul_escape_in_a_value_that_is_not_kept_is_import_parse);
+    RUN_TEST(import_md_a_file_with_a_nul_byte_is_a_bad_record);
+    RUN_TEST(import_md_a_nul_escape_in_front_matter_is_a_bad_record);
     RUN_TEST(import_md_an_unknown_field_with_a_value_that_is_not_json_is_imported);
     RUN_TEST(import_md_origin_is_the_folder_name);
     RUN_TEST(import_md_round_trip_keeps_memories_links_and_the_settings_tombstone);

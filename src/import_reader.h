@@ -60,6 +60,10 @@ bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLin
    are read. */
 const char *import_entry_skip_reason(mode_t mode);
 
+/* The message of a bad record that holds a NUL byte (a file, a CSV row)
+   (decision:2026-12-30-pr96-nul-makes-the-record-bad). Wording not yet approved by Story Weaver. */
+#define IMPORT_MSG_NUL "contains a NUL byte"
+
 /* Whole-file failure: "<base>" isn't a remember export. Returns 0. */
 int import_not_export(ImportDoc *doc, const char *base);
 

@@ -51,7 +51,8 @@ typedef struct {
     char *cells[CSV_COLUMNS];
     size_t ncells; /* may exceed CSV_COLUMNS: the extra cells are counted, not kept */
     int line;
-    char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
+    bool has_nul; /* a NUL byte somewhere in the record's bytes */
+    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
 } CsvRow;
 
 static void row_free(CsvRow *row)
@@ -128,6 +129,7 @@ static const char *cell_read(const char *p, const char *end, CellBuf *b, int *li
 static bool row_read(const char **pos, const char *end, int *line, CsvRow *row)
 {
     const char *p = *pos;
+    const char *start = p;
     bool fine = true;
 
     memset(row, 0, sizeof(*row));
@@ -157,6 +159,7 @@ static bool row_read(const char **pos, const char *end, int *line, CsvRow *row)
         p += (*p == '\r') ? 2 : 1;
         (*line)++;
     }
+    row->has_nul = (memchr(start, '\0', (size_t)(p - start)) != NULL);
     *pos = p;
     return true;
 }
@@ -203,9 +206,9 @@ static const JsonValue *string_field(const CsvRow *row, int col, JsonValue *slot
     return slot;
 }
 
-/* A JSON cell as a tree. *shape_bad when the cell holds no JSON value; *out stays NULL for an
-   absent cell. JSONREAD_ERR_OOM, and JSONREAD_ERR_NUL for a \u0000 escape (a whole-file failure:
-   decision:plan23-review-g3-nul-is-import-parse), end the read; any other status is JSONREAD_OK. */
+/* A JSON cell as a tree. *shape_bad when the cell holds no JSON value (or a \u0000 escape); *out
+   stays NULL for an absent cell. JSONREAD_ERR_OOM ends the read; any other status is JSONREAD_OK.
+ */
 static JsonReadStatus json_field(const CsvRow *row, int col, JsonValue **out, bool *shape_bad)
 {
     const char *c = cell_text(row, col);
@@ -217,46 +220,12 @@ static JsonReadStatus json_field(const CsvRow *row, int col, JsonValue **out, bo
     }
     st = jsonread_parse(c, strlen(c), out);
     *shape_bad = (st != JSONREAD_OK);
-    return (st == JSONREAD_ERR_OOM || st == JSONREAD_ERR_NUL) ? st : JSONREAD_OK;
+    return (st == JSONREAD_ERR_OOM) ? st : JSONREAD_OK;
 }
 
-/* The JSON cells of a row with the wrong number of cells are not read as fields, but each one that
-   is there is still looked at for a \u0000 escape
-   (decision:2026-12-29-pr96-nul-escape-anywhere). JSONREAD_ERR_NUL, JSONREAD_ERR_OOM or OK. */
-static JsonReadStatus cells_nul_probe(const CsvRow *row)
-{
-    static const int cols[] = {COL_TAGS, COL_CREATED_BY, COL_VERSION_VECTOR, COL_LINKS};
-    size_t i = 0;
-
-    for (i = 0; i < sizeof cols / sizeof cols[0]; i++) {
-        JsonValue *v = NULL;
-        bool shape_bad = false;
-
-        if ((size_t)cols[i] < row->ncells) {
-            JsonReadStatus st = json_field(row, cols[i], &v, &shape_bad);
-
-            jsonread_free(v);
-            if (st != JSONREAD_OK) {
-                return st;
-            }
-        }
-    }
-    return JSONREAD_OK;
-}
-
-/* 1 for a wrong-count row to stay a bad record, 0 for a NUL escape in it, -1 out of memory. */
-static int wrong_count_status(const CsvRow *row)
-{
-    JsonReadStatus st = cells_nul_probe(row);
-
-    if (st == JSONREAD_ERR_NUL) {
-        return 0;
-    }
-    return (st == JSONREAD_ERR_OOM) ? -1 : 1;
-}
-
-/* One data row into doc->entries (and doc->links). 1 fine, 0 not an export (a NUL escape in a
-   JSON cell), -1 out of memory. */
+/* One data row into doc->entries (and doc->links). 1 fine, -1 out of memory. A row with a NUL byte
+   is a bad record, and so is one with a \u0000 escape in a JSON cell (the cell is then no JSON for
+   the field's own message): decision:2026-12-30-pr96-nul-makes-the-record-bad. */
 static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_t *cap)
 {
     JsonValue slots[IF_COUNT];
@@ -285,10 +254,15 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     if (m->file == NULL) {
         return -1;
     }
+    if (row->has_nul) {
+        m->bad = true;
+        m->bad_message = IMPORT_MSG_NUL;
+        return 1;
+    }
     if (row->ncells != (size_t)CSV_COLUMNS) {
         m->bad = true;
         m->bad_message = "column count does not match the header";
-        return wrong_count_status(row);
+        return 1;
     }
     memset(&poison, 0, sizeof(poison));
     poison.type = JSON_BOOL; /* a cell that is no JSON: every shape check refuses it */
@@ -337,9 +311,6 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     jsonread_free(actor);
     jsonread_free(vvec);
     jsonread_free(links);
-    if (st == JSONREAD_ERR_NUL) {
-        return 0;
-    }
     if (fine) {
         return 1;
     }
@@ -368,8 +339,7 @@ static char *settings_path(const char *path)
     return out;
 }
 
-/* All rows of bytes into doc. 1 fine, 0 not an export (the header, or a NUL escape), -1 out of
-   memory. */
+/* All rows of bytes into doc. 1 fine, 0 not an export (the header), -1 out of memory. */
 static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc *doc)
 {
     const char *p = bytes;
@@ -388,7 +358,7 @@ static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc 
     if (!row_read(&p, end, &line, &row)) {
         return -1;
     }
-    header = header_ok(&row);
+    header = (bool)(!row.has_nul && header_ok(&row)); /* a NUL in the header: no record to skip */
     row_free(&row);
     if (!header) {
         return import_not_export(doc, base);
@@ -403,9 +373,6 @@ static int rows_read(const char *bytes, size_t len, const char *base, ImportDoc 
         row_free(&row);
         if (rc < 0) {
             return -1;
-        }
-        if (rc == 0) {
-            return import_not_export(doc, base);
         }
     }
     return 1;
@@ -433,13 +400,7 @@ int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno)
         return -1; /* doc holds only io_path */
     }
     free(settings);
-    if (memchr(bytes, '\0', len) != NULL) {
-        /* A NUL would cut a cell short, with no error
-         * (decision:plan23-review-g3-nul-is-import-parse). */
-        rc = import_not_export(doc, import_basename_of(path));
-    } else {
-        rc = rows_read(bytes, len, import_basename_of(path), doc);
-    }
+    rc = rows_read(bytes, len, import_basename_of(path), doc);
     free(bytes);
     if (rc == 1) {
         rc = (import_validate_memories(doc->entries, doc->nentries) == 0) ? 1 : -1;
