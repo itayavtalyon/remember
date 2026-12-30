@@ -3,6 +3,7 @@
 #include "api_table.h"
 #include "appio.h"
 #include "cli.h"
+#include "cmd_plugin.h"
 #include "diag.h"
 #include "events.h"
 #include "exit_codes.h"
@@ -548,11 +549,15 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
     EngineSaved saved;
 
     engine_save(&saved);
+    /* A library call has no terminal: a NULL confirm is a refusal, never a typed-name prompt
+       on the host's stdin. */
+    cmd_plugin_set_terminal(0);
     parse_request(&req, request_json);
     reply = req.message != NULL
                 ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
                 : dispatch_request(h, r);
     jsonread_free(req.root);
+    cmd_plugin_set_terminal(-1);
     engine_restore(&saved);
     if (rc_out != NULL) {
         *rc_out = rc;
