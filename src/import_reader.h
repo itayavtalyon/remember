@@ -67,6 +67,9 @@ const char *import_entry_skip_reason(mode_t mode);
 /* Whole-file failure: "<base>" isn't a remember export. Returns 0. */
 int import_not_export(ImportDoc *doc, const char *base);
 
+/* Whether text holds a JSON \u0000 escape, wherever the value stops being JSON. */
+bool import_has_nul_escape(const char *text, size_t len);
+
 /* The settings file beside the export (ST-8.3a): its bytes become doc->settings_doc. 1 on
    success or when no file is there, -1 with *sys_errno set when it cannot be read. */
 int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno);

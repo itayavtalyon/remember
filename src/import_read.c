@@ -574,9 +574,32 @@ static bool link_bad(ImportLink *out, const char *message)
     return true;
 }
 
+/* Whether text holds a JSON \u0000 escape (a backslash that is not itself escaped, then u0000),
+   wherever the value stops being JSON: the record is bad (decision:2026-12-30-pr96-nul-makes-the-
+   record-bad). Known fields are read by the JSON reader, which refuses the escape itself. */
+bool import_has_nul_escape(const char *text, size_t len)
+{
+    static const char k_escape[] = "\\u0000";
+    size_t i = 0;
+
+    while (i < len) {
+        if (text[i] == '\\') {
+            if (i + sizeof k_escape - 1U <= len &&
+                memcmp(text + i, k_escape, sizeof k_escape - 1U) == 0) {
+                return true;
+            }
+            i += 2U; /* the backslash and what it escapes */
+        } else {
+            i++;
+        }
+    }
+    return false;
+}
+
 static bool link_from_object(const JsonValue *obj, const char *file, ImportLink *out)
 {
     FieldStatus st = FIELD_OK;
+    const JsonValue *from = NULL;
 
     memset(out, 0, sizeof(*out));
     out->line = (obj != NULL) ? obj->line : 1;
@@ -593,11 +616,12 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     if (out->bad) {
         return true;
     }
-    if (jsonread_member(obj, "from") != NULL && jsonread_member(obj, "from")->type == JSON_NULL) {
+    from = jsonread_member(obj, "from");
+    if (from != NULL && from->type == JSON_NULL) {
         /* decision:2026-12-30-pr96-null-link-from-is-invalid: a link needs both ends */
         return link_bad(out, "invalid link");
     }
-    st = optional_string(jsonread_member(obj, "from"), &out->from);
+    st = optional_string(from, &out->from);
     if (st == FIELD_OK) {
         st = optional_string(jsonread_member(obj, "to"), &out->to);
     }

@@ -456,6 +456,8 @@ TEST(import_csv_a_nul_escape_in_a_json_cell_is_a_bad_record)
     then_csv_row_bad(Q(ID_A) ",," Q("b") ",,," Q(
                          "{\"\"kind\"\":\"\"agent\"\",\"\"id\"\":\"\"\\u0000\"\"}") ",,,,,,,\r\n",
                      "invalid actor");
+    then_csv_row_bad(Q(ID_A) ",," Q("b") ",,," Q("nope \"\"\\u0000\"\"") ",,,,,,,\r\n",
+                     "invalid actor"); /* an escape after text that is no JSON */
     then_csv_row_bad(Q(ID_A) ",," Q("b") "," Q("[\"\"a\\u0000b\"\"]") "\r\n",
                      "column count does not match the header");
     then_csv_row_bad(Q(ID_A) ",,,,,,,,,,,," Q("[{\"\"to\"\":\"\"\\u0000\"\"}]") ",x\r\n",

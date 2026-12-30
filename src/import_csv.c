@@ -238,6 +238,9 @@ static JsonReadStatus updated_by_status(const CsvRow *row)
     }
     st = jsonread_parse(c, strlen(c), &v);
     jsonread_free(v);
+    if (st == JSONREAD_ERR_SYNTAX && import_has_nul_escape(c, strlen(c))) {
+        return JSONREAD_ERR_NUL; /* an escape after text that is no JSON */
+    }
     return st;
 }
 

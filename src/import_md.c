@@ -157,28 +157,6 @@ typedef struct {
     char pad_[4]; /* explicit tail padding (kept -Wpadded-clean) */
 } FmLine;
 
-/* Whether text holds a JSON \u0000 escape (a backslash that is not itself escaped, then u0000),
-   wherever the value stops being JSON: the record is bad (decision:2026-12-30-pr96-nul-makes-the-
-   record-bad). Known fields are read by the JSON reader, which refuses the escape itself. */
-static bool has_nul_escape(const char *text, size_t len)
-{
-    static const char k_escape[] = "\\u0000";
-    size_t i = 0;
-
-    while (i < len) {
-        if (text[i] == '\\') {
-            if (i + sizeof k_escape - 1U <= len &&
-                memcmp(text + i, k_escape, sizeof k_escape - 1U) == 0) {
-                return true;
-            }
-            i += 2U; /* the backslash and what it escapes */
-        } else {
-            i++;
-        }
-    }
-    return false;
-}
-
 static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
 {
     const char *s = fml->text;
@@ -201,7 +179,7 @@ static LineStatus fm_line(Fields *f, const FmLine *fml, char **unknown)
     }
     name = name_find(s, nlen);
     if (name == NULL) {
-        if (has_nul_escape(colon + 2, n - nlen - 2U)) {
+        if (import_has_nul_escape(colon + 2, n - nlen - 2U)) {
             return LINE_BAD;
         }
         if (*unknown == NULL) {
