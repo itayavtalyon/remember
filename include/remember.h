@@ -65,8 +65,9 @@ typedef struct RememberEnv {
 
 /* Open a handle on the brain at brain_path. Returns 0 and sets *out, or returns 1, sets *out to
    NULL and sets *error_json to a remember-message failure (free it with remember_free). out must
-   not be NULL; error_json may be NULL when the caller does not want the failure. Nothing past
-   env->struct_size is read. */
+   not be NULL (else it fails with invalid_argument); error_json may be NULL when the caller does
+   not want the failure, and is set to NULL on success. A struct_size above sizeof(RememberEnv)
+   fails with invalid_argument. Nothing past env->struct_size is read. */
 int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle **out,
                   char **error_json);
 

@@ -47,6 +47,7 @@ void remember_close(RememberHandle *h)
 /* Handle-API open failures. A host reads these, not the user. */
 static const char k_open_fix_env[] = "Pass a RememberEnv with struct_size and data_dir set.";
 static const char k_open_fix_size[] = "Set struct_size to sizeof(RememberEnv).";
+static const char k_open_fix_out[] = "Pass the address of a RememberHandle pointer.";
 static const char k_open_fix_path[] = "Give an absolute path.";
 static const char k_open_fix_value[] = "Use only the REMEMBER_FLAG_ and REMEMBER_CAP_ bits and a "
                                        "busy_timeout_ms of 0 to 60000.";
@@ -59,8 +60,8 @@ enum {
     DEFAULT_BUSY_TIMEOUT_MS = 2000, /* X1-14 A */
     MAX_BUSY_TIMEOUT_MS = 60000,    /* the CLI's --busy-timeout range */
     KNOWN_FLAGS = REMEMBER_FLAG_NO_CREATE,
-    KNOWN_CAPS =
-        REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS | REMEMBER_CAP_DAEMON
+    KNOWN_CAPS = REMEMBER_CAP_PROCESSES | REMEMBER_CAP_SOCKETS | REMEMBER_CAP_HOOKS |
+        REMEMBER_CAP_DAEMON
 };
 
 static bool is_absolute(const char *path)
@@ -86,6 +87,12 @@ static const char *check_env(const RememberEnv *env, const char *brain_path, con
     if (env->struct_size < ENV_MIN_SIZE) {
         *fix = k_open_fix_size;
         return "the env's struct_size is too small.";
+    }
+    /* decision:2026-12-28-remember-pr94-library-api-spec-holes, S3 B: a newer, larger header is
+       refused, whatever its trailing bytes hold. Wording awaits approval. */
+    if (env->struct_size > sizeof(RememberEnv)) {
+        *fix = k_open_fix_size;
+        return "the env's struct_size is larger than this build's RememberEnv.";
     }
     optional[0] = env->user_db_path;
     optional[1] = env->runtime_dir;
@@ -214,10 +221,18 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
     char *failure = NULL;
     int rc = 0;
 
-    *out = NULL;
+    if (out != NULL) {
+        *out = NULL;
+    }
     engine_save(&saved);
-    /* Initialize SQLite once, before any handle can open it on another thread. */
-    if (store_sqlite_library_init() != 0) {
+    if (out == NULL) {
+        /* decision:2026-12-28-remember-pr94-library-api-spec-holes, S4 A. Wording awaits approval.
+         */
+        failure = app_failure_reply("brain.open", DIAG_INVALID_ARGUMENT,
+                                    "remember_open got no out.", k_open_fix_out);
+        rc = 1;
+    } else if (store_sqlite_library_init() != 0) {
+        /* Initialize SQLite once, before any handle can open it on another thread. */
         failure = app_failure_reply("brain.open", DIAG_INTERNAL, "SQLite could not start.",
                                     diag_code_fix(DIAG_INTERNAL));
         rc = 1;

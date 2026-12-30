@@ -197,6 +197,90 @@ TEST(open_small_struct_size_fails)
     fixture_free(&f);
 }
 
+/* decision:2026-12-28-remember-pr94-library-api-spec-holes, S3 B: a larger struct_size is refused
+   whatever its trailing bytes hold. */
+TEST(open_larger_struct_size_fails)
+{
+    Fixture f;
+
+    given_fixture(&f);
+    f.env.struct_size = (uint32_t)sizeof(RememberEnv) + 1U;
+    assert_open_fails(&f.env, f.brain,
+                      "the env's struct_size is larger than this build's RememberEnv.",
+                      "Set struct_size to sizeof(RememberEnv).");
+    fixture_free(&f);
+}
+
+/* S4 A: out == NULL is invalid_argument, and error_json is NULL after a success. */
+TEST(open_null_out_fails_invalid_argument)
+{
+    Fixture f;
+    char *error_json = NULL;
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, NULL, &error_json), 1);
+    ASSERT_TRUE(error_json != NULL);
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "", "\"code\":\"invalid_argument\"");
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "",
+                        "\"message\":\"remember_open got no out.\"");
+    remember_free(error_json);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, NULL, NULL), 1);
+    fixture_free(&f);
+}
+
+TEST(open_success_sets_error_json_to_null)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = (char *)&error_json; /* not NULL: a success must overwrite it */
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(h != NULL);
+    ASSERT_TRUE(error_json == NULL);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S5 A: a NULL request is an invalid_argument envelope, not a NULL reply. */
+TEST(call_null_request_is_invalid_argument)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    reply = remember_call(h, NULL);
+    ASSERT_TRUE(reply != NULL);
+    ASSERT_STR_CONTAINS(reply != NULL ? reply : "", "\"type\":\"unknown.result\"");
+    ASSERT_STR_CONTAINS(reply != NULL ? reply : "", "\"code\":\"invalid_argument\"");
+    remember_free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S7 A: an empty optional path is relative (invalid_argument); ".." segments are not looked at. */
+TEST(open_empty_optional_path_fails_and_dotdot_segments_pass)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char dotted[600];
+
+    given_fixture(&f);
+    f.env.runtime_dir = "";
+    assert_open_fails(&f.env, f.brain, "a path in the env is not an absolute path.",
+                      "Give an absolute path.");
+    (void)snprintf(dotted, sizeof(dotted), "%s/../plugins", f.data_dir);
+    f.env.runtime_dir = NULL;
+    f.env.plugins_dir = dotted;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(h != NULL);
+    remember_close(h);
+    fixture_free(&f);
+}
+
 TEST(open_relative_data_dir_fails)
 {
     Fixture f;
@@ -2058,6 +2142,33 @@ TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
     fixture_free(&f);
 }
 
+/* S6 A: brains.json is a file write, not a commit: progress is not asked for it, so it cannot
+   cancel brain.prune, and the one commit of an add is the only call (the brains.json note a
+   write leaves is not counted). */
+TEST(call_progress_is_not_asked_for_brains_json_writes)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("brain.prune", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"type\":\"brain.prune.result\",\"data\":");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 0);
+    log.cancel_at = 0;
+    reply = call(h, REQ("memory.add", "{\"body\":\"one\"}"));
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1); /* the brains.json write beside the add asked nothing */
+    remember_close(h);
+    fixture_free(&f);
+}
+
 /* ---- threads --------------------------------------------------------------------------------- */
 
 /* A call that waits inside its commit check until the test lets it go, so the test knows the
@@ -3131,6 +3242,11 @@ void register_library_api_tests(void)
     RUN_TEST(open_fails_when_sqlite_cannot_start);
     RUN_TEST(open_null_env_fails_invalid_argument);
     RUN_TEST(open_small_struct_size_fails);
+    RUN_TEST(open_larger_struct_size_fails);
+    RUN_TEST(open_null_out_fails_invalid_argument);
+    RUN_TEST(open_empty_optional_path_fails_and_dotdot_segments_pass);
+    RUN_TEST(open_success_sets_error_json_to_null);
+    RUN_TEST(call_null_request_is_invalid_argument);
     RUN_TEST(open_relative_data_dir_fails);
     RUN_TEST(open_relative_brain_or_optional_path_fails);
     RUN_TEST(open_unknown_flag_capability_or_long_timeout_fails);
@@ -3173,6 +3289,7 @@ void register_library_api_tests(void)
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
+    RUN_TEST(call_progress_is_not_asked_for_brains_json_writes);
     RUN_TEST(call_progress_is_not_asked_of_a_read);
     RUN_TEST(list_over_several_bins_pages_with_a_cursor);
     RUN_TEST(call_member_types_are_checked_and_null_is_absent);
