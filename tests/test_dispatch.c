@@ -2382,7 +2382,6 @@ TEST(an_acknowledged_halt_is_not_reported_again)
     char *db = NULL;
     char *out = NULL;
     char *err = NULL;
-    Store *s = NULL;
     char sql[20000];
     char chain[12000];
     size_t used = 0;
@@ -2401,7 +2400,8 @@ TEST(an_acknowledged_halt_is_not_reported_again)
     sql_exec(db, sql);
     use_spy();
     for (pass = 0; pass < 2; pass++) {
-        s = open_db(db);
+        Store *s = open_db(db);
+
         ASSERT_EQ_INT(dispatch_run(s), 0);
         store_close(s);
         ASSERT_EQ_INT(run_at(db, false, get, 2, &out, &err), 0);
