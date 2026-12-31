@@ -5275,9 +5275,21 @@ void store_outbox_free(StoreOutboxRow *rows, size_t n)
     free(rows);
 }
 
-StoreStatus store_outbox_set_recipients(Store *s, const char *event_id, const char *recipients)
+/* One outbox write of the dispatcher. It is not a write of the call, and the call's own commit is
+   already done, so commit_check isn't asked. */
+static StoreStatus outbox_exec(Store *s, const char *sql, const char *const *binds, int nbinds)
 {
     char err_unused[1];
+    int rc = 0;
+
+    (void)sqlite3_commit_hook(s->db, NULL, NULL);
+    rc = exec_bound(s->db, sql, binds, nbinds, err_unused, 0U, &s->last);
+    watch_commits(s, s->db);
+    return rc == 0 ? STORE_OK : STORE_ERR_SQLITE;
+}
+
+StoreStatus store_outbox_set_recipients(Store *s, const char *event_id, const char *recipients)
+{
     const char *binds[2];
 
     if (s == NULL || event_id == NULL || recipients == NULL) {
@@ -5285,27 +5297,18 @@ StoreStatus store_outbox_set_recipients(Store *s, const char *event_id, const ch
     }
     binds[0] = recipients;
     binds[1] = event_id;
-    if (exec_bound(s->db, "UPDATE outbox SET recipients = ?1 WHERE event_id = ?2;", binds, 2,
-                   err_unused, 0U, &s->last) != 0) {
-        return STORE_ERR_SQLITE;
-    }
-    return STORE_OK;
+    return outbox_exec(s, "UPDATE outbox SET recipients = ?1 WHERE event_id = ?2;", binds, 2);
 }
 
 StoreStatus store_outbox_delete(Store *s, const char *event_id)
 {
-    char err_unused[1];
     const char *binds[1];
 
     if (s == NULL || event_id == NULL) {
         return STORE_ERR_INTERNAL;
     }
     binds[0] = event_id;
-    if (exec_bound(s->db, "DELETE FROM outbox WHERE event_id = ?1;", binds, 1, err_unused, 0U,
-                   &s->last) != 0) {
-        return STORE_ERR_SQLITE;
-    }
-    return STORE_OK;
+    return outbox_exec(s, "DELETE FROM outbox WHERE event_id = ?1;", binds, 1);
 }
 
 StoreStatus store_set_events(Store *s, const StoreEvents *cfg)
