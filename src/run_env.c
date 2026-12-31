@@ -311,6 +311,13 @@ int run_env_make(const RunEnvIn *in, RunEnv *out)
     if (rc == 0 && in->key != NULL && env_put(out, &n, &cap, "REMEMBER_KEY", in->key) != 0) {
         rc = -1; // coverage: ignore - OOM building the run environment
     }
+    if (rc == 0 &&
+        ((in->home != NULL && env_put(out, &n, &cap, "HOME", in->home) != 0) ||
+         (in->xdg_data_home != NULL &&
+          env_put(out, &n, &cap, "XDG_DATA_HOME", in->xdg_data_home) != 0) ||
+         (in->user_db != NULL && env_put(out, &n, &cap, "REMEMBER_USER_DB", in->user_db) != 0))) {
+        rc = -1; // coverage: ignore - OOM building the run environment
+    }
     path = getenv("PATH"); // NOLINT(concurrency-mt-unsafe)
     if (rc == 0 && path != NULL && env_put(out, &n, &cap, "PATH", path) != 0) {
         rc = -1; // coverage: ignore - OOM building the run environment

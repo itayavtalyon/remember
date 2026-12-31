@@ -2253,6 +2253,175 @@ TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two)
     free(db);
 }
 
+/* A plugin whose action adds a memory with the real CLI in its first run, and writes the depth of
+   every run to <db>.depths. The add starts no dispatcher of its own: the one that runs it goes on
+   with the new event. */
+static void install_writer(void)
+{
+    char doc[8192];
+    char bin[PATH_MAX]; /* the run starts in the plugin folder */
+
+    ASSERT_TRUE(realpath(g_remember_bin, bin) != NULL);
+    snprintf(doc, sizeof(doc),
+             "{\"format\":\"remember-plugin\",\"version\":1,\"name\":\"hooker\","
+             "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
+             "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/sh\",\"-c\","
+             "\"echo $REMEMBER_HOOK_DEPTH $REMEMBER_EVENT >> $REMEMBER_DB.depths; "
+             "[ $REMEMBER_HOOK_DEPTH = 1 ] || exit 0; "
+             "REMEMBER_TEST_NO_DISPATCH=1 %s add child-of-$REMEMBER_ID; exit 0\"]}}]}",
+             bin);
+    write_hooker(doc);
+}
+
+static void assert_child_write_reaches_plugins(const char *db, const char *body)
+{
+    char *depths_path = harness_side_path(db, ".depths");
+    char *depths = NULL;
+    char *left = NULL;
+    size_t len = 0;
+    const char *add[] = {"add", body};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    (void)unlink(depths_path);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    cmd_result_free(&r);
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    depths = harness_read_file(depths_path, &len);
+    ASSERT_STREQ(depths != NULL ? depths : "", "1 memory.created\n2 memory.created\n");
+    left = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(left != NULL ? left : "", "0");
+    (void)unlink(depths_path);
+    free(left);
+    free(depths);
+    free(depths_path);
+}
+
+/* A write inside a run emits events to every match, the writer included. The command finds the
+   plugins with the data dir the run hands it: under XDG_DATA_HOME, then under HOME alone. */
+TEST(cli_a_write_inside_a_run_reaches_the_plugins)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char under_home[4096];
+    char under_xdg[4096];
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_writer();
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    assert_child_write_reaches_plugins(db, "under XDG_DATA_HOME");
+    snprintf(under_xdg, sizeof(under_xdg), "%s/remember", root);
+    snprintf(under_home, sizeof(under_home), "%s/.remember", root);
+    ASSERT_EQ_INT(rename(under_xdg, under_home), 0);
+    unsetenv("XDG_DATA_HOME");
+    assert_child_write_reaches_plugins(db, "under HOME");
+    setenv("XDG_DATA_HOME", root, 1);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The sweep after a write inside a run queues memory.expired, like the sweep of any command. */
+TEST(cli_an_expiry_marked_inside_a_run_is_delivered)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *depths_path = NULL;
+    char *depths = NULL;
+    size_t len = 0;
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    const char *add[] = {"add", "parent"};
+    const char *due[] = {"add", "due", "--ttl", "1h"};
+    const char *go[] = {"dispatch"};
+    CmdResult r;
+
+    spy_reset();
+    root = home_begin(&db);
+    r = cli(db, due, 4);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    install_writer();
+    r = cli(db, on, 6);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    r = cli(db, add, 2);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    sql_exec(db, "UPDATE entries SET expires_at = '2020-01-01T00:00:00.000Z' "
+                 "WHERE expires_at IS NOT NULL;");
+    r = cli(db, go, 1);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    cmd_result_free(&r);
+    depths_path = harness_side_path(db, ".depths");
+    depths = harness_read_file(depths_path, &len);
+    ASSERT_STR_CONTAINS(depths != NULL ? depths : "", "memory.expired");
+    (void)unlink(depths_path);
+    free(depths);
+    free(depths_path);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The halted row stays in the outbox for 7 days. A later pass must not report the halt again. */
+TEST(an_acknowledged_halt_is_not_reported_again)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    Store *s = NULL;
+    char sql[20000];
+    char chain[12000];
+    size_t used = 0;
+    int pass = 0;
+    const char *get[] = {"get", "1"};
+    const char *ack[] = {"plugin", "status", "--ack", "hooker"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "loop");
+    fill_chain_100(chain, sizeof(chain), &used);
+    snprintf(sql, sizeof(sql),
+             "UPDATE outbox SET payload = replace(payload, '\"chain\":[]', '\"chain\":%s');",
+             chain);
+    sql_exec(db, sql);
+    use_spy();
+    for (pass = 0; pass < 2; pass++) {
+        s = open_db(db);
+        ASSERT_EQ_INT(dispatch_run(s), 0);
+        store_close(s);
+        ASSERT_EQ_INT(run_at(db, false, get, 2, &out, &err), 0);
+        if (pass == 0) {
+            ASSERT_STR_CONTAINS(err, "was stopped after 100 hook runs");
+        } else {
+            ASSERT_STREQ(err, "");
+        }
+        drop_capture(&out);
+        drop_capture(&err);
+        ASSERT_EQ_INT(run_at(db, false, ack, 4, &out, &err), 0);
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 /* The trust hash looks "main.sh" up in the plugin folder, so the run must too: in the user's
    folder the same word names another file. */
 TEST(an_action_without_a_working_directory_runs_in_the_plugin_folder)
@@ -3251,6 +3420,9 @@ void register_dispatch_tests(void)
     RUN_TEST(local_events_start_before_sync_and_sync_before_import);
     RUN_TEST(dispatch_edges_cover_halt_index_trust_and_refusals);
     RUN_TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two);
+    RUN_TEST(cli_a_write_inside_a_run_reaches_the_plugins);
+    RUN_TEST(cli_an_expiry_marked_inside_a_run_is_delivered);
+    RUN_TEST(an_acknowledged_halt_is_not_reported_again);
     RUN_TEST(an_action_without_a_working_directory_runs_in_the_plugin_folder);
     RUN_TEST(a_manifest_with_another_plugins_name_is_untrusted);
     RUN_TEST(a_brain_that_cannot_be_written_starts_no_run);

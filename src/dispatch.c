@@ -1207,6 +1207,40 @@ static void reload_registry(Store *store, SettingsRegistry **own)
     settings_registry_free(fresh);
 }
 
+typedef struct {
+    char home[REMEMBER_PATH_MAX];
+    char xdg_data_home[REMEMBER_PATH_MAX];
+    char user_db[REMEMBER_PATH_MAX];
+} RunPaths;
+
+/* The variables that lead a remember command of the plugin to the data dir and the user.db of this
+   command, absolute because the process runs in another folder. Without them that command knows no
+   plugin, so its write queues no event, and the sweep after it expires memories with no event. */
+static int run_paths(RunPaths *paths, RunEnvIn *spec)
+{
+    static const char k_leaf[] = "/remember"; /* the CLI's data dir is $XDG_DATA_HOME/remember */
+    const EngineEnv *env = app_env();
+    size_t len = 0;
+
+    if (env == NULL || util_absolute_path(env->pub.data_dir, paths->xdg_data_home,
+                                          sizeof(paths->xdg_data_home)) != 0) {
+        return -1; // coverage: ignore - the pre-flight has read the data dir already
+    }
+    len = strlen(paths->xdg_data_home);
+    if (len > strlen(k_leaf) && strcmp(paths->xdg_data_home + len - strlen(k_leaf), k_leaf) == 0) {
+        paths->xdg_data_home[len - strlen(k_leaf)] = '\0';
+        spec->xdg_data_home = paths->xdg_data_home;
+    }
+    if (env->home_dir != NULL &&
+        util_absolute_path(env->home_dir, paths->home, sizeof(paths->home)) == 0) {
+        spec->home = paths->home;
+    }
+    if (util_absolute_path(env->pub.user_db_path, paths->user_db, sizeof(paths->user_db)) == 0) {
+        spec->user_db = paths->user_db;
+    }
+    return 0;
+}
+
 /* BUILD_READY and *job is ready (pointers owned by *env and *argv_out). BUILD_SKIP: do not run
    (persistent). BUILD_REFUSED: the pre-flight failed (a missing action, a missing or
    non-executable command, or a trust failure) and was reported; the run must not start.
@@ -1223,6 +1257,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     PreflightPlugin loaded;
     const PluginEntry *act = NULL;
     RunEnvIn spec;
+    RunPaths paths;
     char data_dir[REMEMBER_PATH_MAX];
     char command[REMEMBER_PATH_MAX];
     char run_id[ID_CAP];
@@ -1355,7 +1390,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     spec.store = store;
     spec.depth = facts->depth + 1;
     spec.reset_chain = reset_chain;
-    if (run_env_make(&spec, env) != 0) {
+    if (run_paths(&paths, &spec) != 0 || run_env_make(&spec, env) != 0) {
         free(stderr_path);
         preflight_close(&loaded);
         return -1;
@@ -1896,11 +1931,16 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
                     continue;
                 }
                 if (!step.run_now) {
-                    apply_step(&recips[r], &step, now);
-                    changed = true;
                     if (step.delete_row) {
                         drop = true;
                     }
+                    if (step.state == recips[r].state) {
+                        /* Ended in an earlier pass. A halt that the user has acknowledged must not
+                           be reported again. */
+                        continue;
+                    }
+                    apply_step(&recips[r], &step, now);
+                    changed = true;
                     if (step.state == OUTBOX_HALTED) {
                         char plugin[PLUGIN_NAME_CAP + 1];
                         char action[PLUGIN_NAME_CAP + 1];

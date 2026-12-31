@@ -9,8 +9,9 @@
 /*
  * The environment and stdin of one once-run (plan 35, H-5.2, R3.6, R3.10).
  * argv is the manifest command. env is only the REMEMBER_* variables below,
- * plus PATH when the process has one, so a command can be found. Neither
- * carries body or tag text: those stay in the event on stdin.
+ * the variables that name the data dir and user.db, plus PATH when the process
+ * has one, so a command can be found. Neither carries body or tag text: those
+ * stay in the event on stdin.
  */
 
 typedef struct {
@@ -25,6 +26,9 @@ typedef struct {
     const char *memory_id;
     const char *key; /* NULL when the memory has no key */
     const char *db_path;
+    const char *home;          /* HOME; NULL when the command has none */
+    const char *xdg_data_home; /* XDG_DATA_HOME; NULL when the data dir is under home */
+    const char *user_db;       /* REMEMBER_USER_DB; NULL: not set */
     const char *plugin;
     const char *plugin_version;
     const char *entry; /* action name */
