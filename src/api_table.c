@@ -219,7 +219,7 @@ static const ApiMember k_plugin_remove[] = {
     END_MEMBERS};
 
 static const ApiMember k_plugin_log[] = {{.name = "name", .flag = NULL, .kind = API_POS},
-                                         {.name = "follow", .flag = "--follow", .kind = API_BOOL},
+                                         {.name = "follow", .flag = "--follow", .kind = API_NEVER},
                                          {.name = "since", .flag = "--since", .kind = API_STR},
                                          END_MEMBERS};
 
@@ -468,6 +468,12 @@ static int fail_type(Builder *b, const char *name, const char *want)
     return fail(b, k_fix_member, str_fmt("the member \"%s\" must be %s.", name, want));
 }
 
+/* A member a call takes only as false (or not at all). */
+static int refuse_true(Builder *b, const char *name, const JsonValue *v)
+{
+    return v->type == JSON_BOOL && !v->u.boolean ? 0 : fail_type(b, name, "false");
+}
+
 static const char *string_of(const JsonValue *v)
 {
     return v->type == JSON_STRING ? v->u.string.bytes : NULL;
@@ -595,6 +601,8 @@ static int take_member(Builder *b, const ApiMember *m, const JsonValue *v)
     case API_BIN1:
     case API_BINN:
         return take_bins(b, v, m->kind == API_BINN);
+    case API_NEVER:
+        return refuse_true(b, m->name, v);
     case API_BOOL:
     case API_HOOKS:
         if (v->type != JSON_BOOL) {

@@ -27,6 +27,9 @@ int plugin_resolve_plugins_dir(char *out, size_t cap);
 /* -1: ask isatty. 0 or 1: force the --dev terminal check (tests). */
 void cmd_plugin_set_terminal(int force);
 
+/* The value last given to cmd_plugin_set_terminal on this thread (-1: ask isatty). */
+int cmd_plugin_terminal(void);
+
 /* How many extra times `plugin log --follow` waits for more input before it stops.
    -1 is the real wait on stdin. A test sets 1 so the follow loop runs once more. */
 void plugin_log_set_follow_rounds(int rounds);

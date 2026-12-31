@@ -106,6 +106,14 @@ static int commit_hook(void *arg)
     return s->commit_check(s->commit_ctx);
 }
 
+/* Asks commit_check before each commit on db: s->db, or a user.db opened for a write of s. */
+static void watch_commits(Store *s, sqlite3 *db)
+{
+    if (s->commit_check != NULL) {
+        (void)sqlite3_commit_hook(db, commit_hook, s);
+    }
+}
+
 /* Directory mode for the DB parent (rwx for owner only). */
 enum { DB_DIR_MODE = 0700 };
 /* ISO-8601 UTC timestamp helper: minimum buffer and the ".mmmZ" fraction suffix. */
@@ -1701,6 +1709,14 @@ StoreStatus store_device_new(Store *s, char *prev_out, size_t prev_len, bool *ha
         set_err(err, errlen, "out of memory");
         return STORE_ERR_OOM;
     }
+    /* The id is a file, which a refused COMMIT can't take back: ask before writing it, and not
+       again for the empty transaction. */
+    if (s->commit_check != NULL && s->commit_check(s->commit_ctx) != 0) {
+        free(next);
+        rollback_quiet(s->db);
+        set_err(err, errlen, "cancelled");
+        return STORE_ERR_SQLITE;
+    }
     if (write_sidecar(side, minted, err, errlen) != 0) {
         free(next);
         rollback_quiet(s->db);
@@ -1708,10 +1724,12 @@ StoreStatus store_device_new(Store *s, char *prev_out, size_t prev_len, bool *ha
     }
     free(s->device_id);
     s->device_id = next;
+    (void)sqlite3_commit_hook(s->db, NULL, NULL);
     if (exec_sql(s->db, "COMMIT;", err, errlen, &s->last) != 0) {
         /* The transaction wrote nothing. The sidecar is already the new id. */
         rollback_quiet(s->db);
     }
+    watch_commits(s, s->db);
     fill_device_previous(prev_out, had_prev, file_rc, previous);
     return STORE_OK;
 }
@@ -3062,7 +3080,7 @@ Store *store_open_opts(const char *path, const StoreOpenOpts *opts, char *err, s
     if (opts != NULL && opts->commit_check != NULL) {
         s->commit_check = opts->commit_check;
         s->commit_ctx = opts->commit_ctx;
-        (void)sqlite3_commit_hook(db, commit_hook, s);
+        watch_commits(s, db);
     }
     if (err != NULL && errlen > 0U) {
         err[0] = '\0';
@@ -5294,6 +5312,7 @@ StoreStatus store_set_events(Store *s, const StoreEvents *cfg)
 {
     char err_unused[1];
     size_t i = 0;
+    int rc = 0;
 
     s->ev = *cfg;
     s->ev_batch_id[0] = '\0';
@@ -5302,10 +5321,14 @@ StoreStatus store_set_events(Store *s, const StoreEvents *cfg)
     if (cfg->rules == NULL || cfg->rules->count == 0U || !store_is_writable(s)) {
         return STORE_OK;
     }
-    for (i = 0; i < sizeof(k_ev_arm_sql) / sizeof(k_ev_arm_sql[0]); i++) {
-        if (exec_sql(s->db, k_ev_arm_sql[i], err_unused, 0U, &s->last) != 0) {
-            return STORE_ERR_SQLITE;
-        }
+    /* Temp tables and triggers write nothing to the brain, so commit_check isn't asked. */
+    (void)sqlite3_commit_hook(s->db, NULL, NULL);
+    for (i = 0; rc == 0 && i < sizeof(k_ev_arm_sql) / sizeof(k_ev_arm_sql[0]); i++) {
+        rc = exec_sql(s->db, k_ev_arm_sql[i], err_unused, 0U, &s->last);
+    }
+    watch_commits(s, s->db);
+    if (rc != 0) {
+        return STORE_ERR_SQLITE;
     }
     s->ev_armed = true;
     return STORE_OK;
@@ -12627,9 +12650,7 @@ static int open_user_write(Store *brain, const char *path, sqlite3 **out, char *
         *out = NULL;
         return -1;
     }
-    if (brain->commit_check != NULL) {
-        (void)sqlite3_commit_hook(*out, commit_hook, brain);
-    }
+    watch_commits(brain, *out);
     return 0;
 }
 
@@ -12835,6 +12856,7 @@ static SettingStatus reset_on_layer(Store *brain, const char *user_db, const cha
             out->changed = false;
             return SETTING_OK;
         }
+        watch_commits(brain, udb);
         if (begin_user_tx(udb, err, errlen) != SETTING_OK) {
             (void)sqlite3_close(udb);
             setting_fail(out, SETTING_ERR_STORE);

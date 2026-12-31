@@ -1,5 +1,6 @@
 #include "appio.h"
 #include "cli_env.h"
+#include "cmd_plugin.h"
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
@@ -194,6 +195,90 @@ TEST(open_small_struct_size_fails)
         ASSERT_TRUE(h != NULL);
         remember_close(h);
     }
+    fixture_free(&f);
+}
+
+/* decision:2026-12-28-remember-pr94-library-api-spec-holes, S3 B: a larger struct_size is refused
+   whatever its trailing bytes hold. */
+TEST(open_larger_struct_size_fails)
+{
+    Fixture f;
+
+    given_fixture(&f);
+    f.env.struct_size = (uint32_t)sizeof(RememberEnv) + 1U;
+    assert_open_fails(&f.env, f.brain,
+                      "the env's struct_size is larger than this build's RememberEnv.",
+                      "Set struct_size to sizeof(RememberEnv).");
+    fixture_free(&f);
+}
+
+/* S4 A: out == NULL is invalid_argument, and error_json is NULL after a success. */
+TEST(open_null_out_fails_invalid_argument)
+{
+    Fixture f;
+    char *error_json = NULL;
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, NULL, &error_json), 1);
+    ASSERT_TRUE(error_json != NULL);
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "", "\"code\":\"invalid_argument\"");
+    ASSERT_STR_CONTAINS(error_json != NULL ? error_json : "",
+                        "\"message\":\"remember_open got no out.\"");
+    remember_free(error_json);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, NULL, NULL), 1);
+    fixture_free(&f);
+}
+
+TEST(open_success_sets_error_json_to_null)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = (char *)&error_json; /* not NULL: a success must overwrite it */
+
+    given_fixture(&f);
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(h != NULL);
+    ASSERT_TRUE(error_json == NULL);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S5 A: a NULL request is an invalid_argument envelope, not a NULL reply. */
+TEST(call_null_request_is_invalid_argument)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    reply = remember_call(h, NULL);
+    ASSERT_TRUE(reply != NULL);
+    ASSERT_STR_CONTAINS(reply != NULL ? reply : "", "\"type\":\"unknown.result\"");
+    ASSERT_STR_CONTAINS(reply != NULL ? reply : "", "\"code\":\"invalid_argument\"");
+    remember_free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S7 A: an empty optional path is relative (invalid_argument); ".." segments are not looked at. */
+TEST(open_empty_optional_path_fails_and_dotdot_segments_pass)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char dotted[600];
+
+    given_fixture(&f);
+    f.env.runtime_dir = "";
+    assert_open_fails(&f.env, f.brain, "a path in the env is not an absolute path.",
+                      "Give an absolute path.");
+    (void)snprintf(dotted, sizeof(dotted), "%s/../plugins", f.data_dir);
+    f.env.runtime_dir = NULL;
+    f.env.plugins_dir = dotted;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    ASSERT_TRUE(h != NULL);
+    remember_close(h);
     fixture_free(&f);
 }
 
@@ -1991,6 +2076,13 @@ static int progress_log(void *ctx, const char *phase, uint64_t done, uint64_t to
     return log->cancel_at != 0 && log->calls >= log->cancel_at ? 1 : 0;
 }
 
+/* Starts the count again; the call cancel_at answers non-zero (0: none). */
+static void restart_log(ProgressLog *log, int cancel_at)
+{
+    log->calls = 0;
+    log->cancel_at = cancel_at;
+}
+
 TEST(call_progress_cancel_rolls_back)
 {
     Fixture f;
@@ -2053,6 +2145,347 @@ TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
     log.cancel_at = 0;
     reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
     ASSERT_STR_CONTAINS(reply, "\"value\":20");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* A user setting's reset opens user.db like its set, so the host can cancel it too (record 4988).
+ */
+TEST(call_progress_cancel_rolls_back_a_user_setting_reset)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}")));
+    restart_log(&log, 1);
+    reply = call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    restart_log(&log, 0);
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":9");
+    free(reply);
+    restart_log(&log, 0);
+    free(call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}")));
+    ASSERT_EQ_INT(log.calls, 1);
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":20");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* One memory that is due and not marked expired yet. */
+static void given_due_memory(const Fixture *f, const char *brain)
+{
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+
+    ASSERT_EQ_INT(remember_open(&f->env, brain, &h, &error_json), 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"due\",\"expires\":\"2999-01-01\"}")));
+    remember_close(h);
+    free(harness_sqlite_query_line(brain, "UPDATE entries SET expires_at = '2020-01-01T00:00:00Z' "
+                                          "RETURNING local_id;"));
+}
+
+static void assert_marked(const char *brain, const char *want)
+{
+    char *n = harness_sqlite_query_line(
+        brain, "SELECT count(*) FROM entries WHERE expired_at IS NOT NULL;");
+
+    ASSERT_STREQ(n != NULL ? n : "", want);
+    free(n);
+}
+
+/* brain.sweep with all asks before each brain's commit; a cancel at the first stops there
+   (record 4990). */
+TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *dir = NULL;
+    char *reply = NULL;
+    char host[512];
+    char second[512];
+    char last[512];
+    char last_id[600];
+
+    given_fixture(&f);
+    dir = dir_of_path(f.brain);
+    (void)snprintf(last, sizeof(last), "%s/last.db", dir);
+    (void)snprintf(last_id, sizeof(last_id), "%s.d/device_id", last);
+    (void)snprintf(host, sizeof(host), "%s/host.db", dir);
+    (void)snprintf(second, sizeof(second), "%s/second.db", dir);
+    given_due_memory(&f, f.brain);
+    given_due_memory(&f, second);
+    given_due_memory(&f, last);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, host, &h, &error_json), 0);
+    restart_log(&log, 1);
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    ASSERT_STR_NOT_CONTAINS(reply, "second.db");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    assert_marked(f.brain, "0");
+    assert_marked(second, "0");
+    restart_log(&log, 2);
+    /* An open writes a missing id file, so this file shows whether the last brain was opened. */
+    ASSERT_EQ_INT(unlink(last_id), 0);
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    ASSERT_TRUE(access(last_id, F_OK) != 0);
+    assert_marked(f.brain, "1");
+    assert_marked(second, "0");
+    restart_log(&log, 0);
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"expired\":2");
+    free(reply);
+    assert_marked(second, "1");
+    free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* An enabled plugin arms temp triggers on every open: those write nothing to the brain, so the
+   host isn't asked for them. */
+TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *count = NULL;
+
+    given_fixture(&f);
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set",
+                     "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
+    restart_log(&log, 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"one\"}")));
+    ASSERT_EQ_INT(log.calls, 1);
+    count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(count != NULL ? count : "", "1");
+    free(count);
+    restart_log(&log, 0);
+    free(call(h, REQ("memory.list", "{}")));
+    ASSERT_EQ_INT(log.calls, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The device id is a file: a cancelled device.new leaves the old one. */
+TEST(call_progress_cancel_keeps_the_device_id)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *before = NULL;
+    char *after = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    before = call(h, REQ("device.get", "{}"));
+    restart_log(&log, 1);
+    reply = call(h, REQ("device.new", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    restart_log(&log, 0);
+    after = call(h, REQ("device.get", "{}"));
+    ASSERT_STREQ(after, before);
+    free(after);
+    restart_log(&log, 0);
+    reply = call(h, REQ("device.new", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"data\":");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    after = call(h, REQ("device.get", "{}"));
+    ASSERT_TRUE(strcmp(after, before) != 0);
+    free(after);
+    /* Progress is asked again after device.new: here for the sweep that follows a command. */
+    free(call(h, REQ("memory.add", "{\"body\":\"due\"}")));
+    free(harness_sqlite_query_line(
+        f.brain, "UPDATE entries SET expires_at = '2020-01-01T00:00:00.000Z' RETURNING local_id;"));
+    restart_log(&log, 2);
+    free(call(h, REQ("device.new", "{}")));
+    ASSERT_EQ_INT(log.calls, 2);
+    assert_marked(f.brain, "0");
+    free(before);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* plugin.log with follow would never answer, so a call refuses it (record 5016). */
+TEST(plugin_log_refuses_follow)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"invalid_argument\"");
+    ASSERT_STR_CONTAINS(reply, "the member \\\"follow\\\" must be false.");
+    free(reply);
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":\"no\"}"));
+    ASSERT_STR_CONTAINS(reply, "the member \\\"follow\\\" must be false.");
+    free(reply);
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":false}"));
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":"
+                        "\"plugin.log.result\",\"data\":{\"entries\":[]}}\n");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The spec says a call that changes nothing may still be asked: a settings import whose file holds
+   what the brain already has commits an empty transaction (review of #105). */
+TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing)
+{
+    Fixture f;
+    ProgressLog log = {.cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *dir = NULL;
+    char *reply = NULL;
+    char request[768];
+
+    given_fixture(&f);
+    given_seeded_brain(&f);
+    CLI(&f, "settings", "set", "remember.search.max_results", "7", "--scope", "brain");
+    given_input_files(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    h = given_handle(&f);
+    dir = dir_of_path(f.brain);
+    (void)snprintf(request, sizeof(request),
+                   "{\"format\":\"remember-message\",\"version\":1,\"type\":\"setting.import\","
+                   "\"data\":{\"file\":\"%s/settings.json\",\"scope\":\"brain\"}}",
+                   dir);
+    reply = call(h, request);
+    ASSERT_STR_CONTAINS(reply, "\"written\":0");
+    ASSERT_STR_CONTAINS(reply, "\"unchanged\":1");
+    ASSERT_TRUE(log.calls >= 1);
+    free(reply);
+    free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The spec says a copy of another listed brain gets a new brain id when it is opened, and that the
+   host's progress is asked for it (review of #105). */
+TEST(call_progress_is_asked_for_the_new_id_of_a_copied_brain)
+{
+    Fixture f;
+    ProgressLog log = {.cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *dir = NULL;
+    char *error_json = NULL;
+    char *reply = NULL;
+    char copy[512];
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    free(call(h, REQ("memory.add", "{\"body\":\"x\",\"key\":\"k\"}")));
+    remember_close(h);
+    dir = dir_of_path(f.brain);
+    (void)snprintf(copy, sizeof(copy), "%s/copy.db", dir);
+    ASSERT_EQ_INT(harness_copy_file(f.brain, copy), 0);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, copy, &h, &error_json), 0);
+    remember_free(error_json);
+    reply = call(h, REQ("memory.list", "{}"));
+    ASSERT_TRUE(log.calls >= 1);
+    free(reply);
+    free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S6 A: brains.json is a file write, not a commit: progress is not asked for it, so it cannot
+   cancel brain.prune, and the brains.json note beside an add asks nothing. */
+TEST(call_progress_is_not_asked_for_brains_json_writes)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("memory.add", "{\"body\":\"one\"}"));
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1); /* the brains.json note beside the add asked nothing */
+    reply = call(h, REQ("brain.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, f.brain);
+    free(reply);
+    ASSERT_EQ_INT(unlink(f.brain), 0);
+    log.cancel_at = 1;
+    reply = call(h, REQ("brain.prune", "{}"));
+    ASSERT_TRUE(strstr(reply, "cancelled") == NULL);
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    reply = call(h, REQ("brain.list", "{}"));
+    ASSERT_TRUE(strstr(reply, f.brain) == NULL);
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* S6 A: a cancel rolls back only the transaction it refused; commits already made stay. */
+TEST(call_progress_cancel_keeps_the_commits_made_before_it)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":7,"
+                                       "\"scope\":\"brain\"}"));
+    free(reply);
+    reply = call(h, REQ("setting.set", "{\"key\":\"remember.search.candidate_pool\",\"value\":500,"
+                                       "\"scope\":\"brain\"}"));
+    free(reply);
+    log.calls = 0;
+    log.cancel_at = 2;
+    reply = call(h, REQ("setting.reset", "{\"all\":true,\"scope\":\"brain\",\"yes\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"cancelled\"");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 2);
+    reply = call(h, REQ("setting.list", "{\"scope\":\"brain\",\"changed\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"count\":1,");
+    ASSERT_STR_CONTAINS(reply, "\"changed\":true");
     free(reply);
     remember_close(h);
     fixture_free(&f);
@@ -2887,6 +3320,60 @@ TEST(a_call_from_a_progress_callback_on_another_handle_leaves_both_replies_whole
     fixture_free(&inner);
 }
 
+/* A library call has no terminal: a NULL confirm is a refusal, never a typed-name prompt on the
+   host's stdin (review of #105). The override holds in the call, also after a nested call, and the
+   value the thread had before is back afterwards. */
+typedef struct {
+    NestedCall nested;
+    int seen_in;
+    int seen_after_nested;
+} TerminalSeen;
+
+static int progress_sees_terminal(void *ctx, const char *phase, uint64_t done, uint64_t total)
+{
+    TerminalSeen *t = (TerminalSeen *)ctx;
+
+    (void)phase;
+    (void)done;
+    (void)total;
+    t->seen_in = cmd_plugin_terminal();
+    if (t->nested.reply == NULL) {
+        t->nested.reply = remember_call(t->nested.other, t->nested.request);
+        t->seen_after_nested = cmd_plugin_terminal();
+    }
+    return 0;
+}
+
+TEST(a_library_call_has_no_terminal_also_after_a_nested_call)
+{
+    Fixture outer;
+    Fixture inner;
+    TerminalSeen seen = {.nested = {.request = REQ("memory.add", "{\"body\":\"inner\"}")},
+                         .seen_in = -2,
+                         .seen_after_nested = -2};
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&inner);
+    seen.nested.other = given_handle(&inner);
+    given_fixture(&outer);
+    outer.env.progress = progress_sees_terminal;
+    outer.env.callback_ctx = &seen;
+    h = given_handle(&outer);
+    cmd_plugin_set_terminal(1);
+    reply = call(h, REQ("memory.add", "{\"body\":\"outer\"}"));
+    ASSERT_EQ_INT(seen.seen_in, 0);
+    ASSERT_EQ_INT(seen.seen_after_nested, 0);
+    ASSERT_EQ_INT(cmd_plugin_terminal(), 1);
+    cmd_plugin_set_terminal(-1);
+    free(reply);
+    remember_free(seen.nested.reply);
+    remember_close(h);
+    remember_close(seen.nested.other);
+    fixture_free(&outer);
+    fixture_free(&inner);
+}
+
 static int progress_opens_again(void *ctx, const char *phase, uint64_t done, uint64_t total)
 {
     NestedCall *nested = (NestedCall *)ctx;
@@ -3131,6 +3618,11 @@ void register_library_api_tests(void)
     RUN_TEST(open_fails_when_sqlite_cannot_start);
     RUN_TEST(open_null_env_fails_invalid_argument);
     RUN_TEST(open_small_struct_size_fails);
+    RUN_TEST(open_larger_struct_size_fails);
+    RUN_TEST(open_null_out_fails_invalid_argument);
+    RUN_TEST(open_empty_optional_path_fails_and_dotdot_segments_pass);
+    RUN_TEST(open_success_sets_error_json_to_null);
+    RUN_TEST(call_null_request_is_invalid_argument);
     RUN_TEST(open_relative_data_dir_fails);
     RUN_TEST(open_relative_brain_or_optional_path_fails);
     RUN_TEST(open_unknown_flag_capability_or_long_timeout_fails);
@@ -3153,6 +3645,7 @@ void register_library_api_tests(void)
     RUN_TEST(members_are_cli_long_names_with_underscores);
     RUN_TEST(yes_member_only_on_requests_whose_cli_has_yes);
     RUN_TEST(plugin_add_trust_plugin_hook_null_confirm_exit_5);
+    RUN_TEST(a_library_call_has_no_terminal_also_after_a_nested_call);
     RUN_TEST(plugin_rows_with_a_confirm_callback_ask_and_install);
     RUN_TEST(plugin_enable_null_confirm_does_not_ask);
     RUN_TEST(enabling_a_plugin_checks_trust_of_the_env_plugins_dir_not_the_data_dir_default);
@@ -3173,6 +3666,15 @@ void register_library_api_tests(void)
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
+    RUN_TEST(call_progress_cancel_rolls_back_a_user_setting_reset);
+    RUN_TEST(call_progress_cancel_stops_a_sweep_of_all_brains);
+    RUN_TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled);
+    RUN_TEST(call_progress_cancel_keeps_the_device_id);
+    RUN_TEST(plugin_log_refuses_follow);
+    RUN_TEST(call_progress_is_not_asked_for_brains_json_writes);
+    RUN_TEST(call_progress_is_asked_for_the_new_id_of_a_copied_brain);
+    RUN_TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing);
+    RUN_TEST(call_progress_cancel_keeps_the_commits_made_before_it);
     RUN_TEST(call_progress_is_not_asked_of_a_read);
     RUN_TEST(list_over_several_bins_pages_with_a_cursor);
     RUN_TEST(call_member_types_are_checked_and_null_is_absent);
