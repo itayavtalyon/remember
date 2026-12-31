@@ -62,8 +62,15 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
    tried once more with every hyphenated word quoted ("CA-Q05" reads as a column filter, which
    fails). When the retry parses, the word is found and there is no warning. Otherwise the
    warning stays as before. */
-static char *search_json(const char *db, const char *query)
+typedef struct {
+    const char *db;
+    const char *query;
+} SearchCall;
+
+static char *search_json(SearchCall call)
 {
+    const char *db = call.db;
+    const char *query = call.query;
     const char *const args[] = {"--json", "search", query};
     CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
     char *out = NULL;
@@ -84,7 +91,7 @@ TEST(union_search_hyphenated_word_is_found_without_a_warning)
 
     given_add(db, other, COUNT_OF(other));
     given_add(db, note, COUNT_OF(note));
-    out = search_json(db, "CA-Q05");
+    out = search_json((SearchCall){db, "CA-Q05"});
     ASSERT_STR_CONTAINS(out, "\"count\":1,");
     ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
@@ -100,7 +107,7 @@ TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning)
     char *out = NULL;
 
     given_add(db, note, COUNT_OF(note));
-    out = search_json(db, "sync-key");
+    out = search_json((SearchCall){db, "sync-key"});
     ASSERT_STR_CONTAINS(out, "\"body\":\"sync-key is stored here\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
     free(out);
@@ -117,7 +124,7 @@ TEST(union_search_hyphen_retry_keeps_the_and_operator)
 
     given_add(db, one, COUNT_OF(one));
     given_add(db, both, COUNT_OF(both));
-    out = search_json(db, "CA-Q05 AND together");
+    out = search_json((SearchCall){db, "CA-Q05 AND together"});
     ASSERT_STR_CONTAINS(out, "\"count\":1,");
     ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 and cards together\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
@@ -141,7 +148,7 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
         at += (size_t)snprintf(query + at, sizeof(query) - at, "a-b ");
     }
     (void)snprintf(query + at, sizeof(query) - at, "OR zz-last");
-    out = search_json(db, query);
+    out = search_json((SearchCall){db, query});
     ASSERT_STR_CONTAINS(out, "\"body\":\"zz-last is the word at the end\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
     free(out);
@@ -156,14 +163,14 @@ TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
     static const int counts[] = {257, 258, TERMS};
     char query[QUERY_BYTES];
 
-    for (size_t c = 0U; c < COUNT_OF(counts); c++) {
+    for (size_t ci = 0U; ci < COUNT_OF(counts); ci++) {
         size_t at = (size_t)snprintf(query, sizeof(query), "a-b");
         char *out = NULL;
 
-        for (int i = 1; i < counts[c]; i++) {
+        for (int i = 1; i < counts[ci]; i++) {
             at += (size_t)snprintf(query + at, sizeof(query) - at, " NOT a-b");
         }
-        out = search_json(db, query);
+        out = search_json((SearchCall){db, query});
         ASSERT_STR_CONTAINS(out, "raw_query_ignored");
         free(out);
     }
@@ -174,12 +181,12 @@ TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
 TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails)
 {
     char *db = given_examples();
-    char *out = search_json(db, "foo AND");
+    char *out = search_json((SearchCall){db, "foo AND"});
 
     ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
                              "\"fts5: syntax error near \\\"\\\"\"");
     free(out);
-    out = search_json(db, "CA-Q05 AND");
+    out = search_json((SearchCall){db, "CA-Q05 AND"});
     ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
                              "\"no such column: Q05\"");
     free(out);
@@ -195,7 +202,7 @@ TEST(union_search_negated_column_filter_stays_negated)
     char *out = NULL;
 
     given_add(db, note, COUNT_OF(note));
-    out = search_json(db, "text - key : a-b");
+    out = search_json((SearchCall){db, "text - key : a-b"});
     ASSERT_STR_CONTAINS(out, "\"count\":0,");
     free(out);
     free(db);
@@ -210,7 +217,7 @@ TEST(union_search_backslash_before_a_hyphen_is_not_an_escape)
     char *out = NULL;
 
     given_add(db, note, COUNT_OF(note));
-    out = search_json(db, "CA\\-Q05");
+    out = search_json((SearchCall){db, "CA\\-Q05"});
     ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
     free(out);

@@ -765,8 +765,15 @@ TEST(search_label_null_arguments_are_internal)
 
 /* ---- search_quote_hyphens (E2.1a retry) ---------------------------------- */
 
-static void then_quoted(const char *in, const char *want)
+typedef struct {
+    const char *in;
+    const char *want;
+} QuoteCase;
+
+static void then_quoted(QuoteCase qc)
 {
+    const char *in = qc.in;
+    const char *want = qc.want;
     char *out = NULL;
 
     ASSERT_EQ_INT(search_quote_hyphens(in, &out), SEARCH_OK);
@@ -781,31 +788,31 @@ static void then_quoted(const char *in, const char *want)
 
 TEST(search_quote_hyphens_quotes_every_hyphenated_word_and_keeps_the_spaces)
 {
-    then_quoted("CA-Q05", "\"CA-Q05\"");
-    then_quoted("a-b  c-d\te", "\"a-b\"  \"c-d\"\te");
-    then_quoted("  CA-Q05 AND cards ", "  \"CA-Q05\" AND cards ");
-    then_quoted("x\\-y", "\"x\\-y\"");
+    then_quoted((QuoteCase){"CA-Q05", "\"CA-Q05\""});
+    then_quoted((QuoteCase){"a-b  c-d\te", "\"a-b\"  \"c-d\"\te"});
+    then_quoted((QuoteCase){"  CA-Q05 AND cards ", "  \"CA-Q05\" AND cards "});
+    then_quoted((QuoteCase){"x\\-y", "\"x\\-y\""});
 }
 
 TEST(search_quote_hyphens_leaves_explicit_syntax_and_plain_words_alone)
 {
-    then_quoted("", NULL);
-    then_quoted("foo AND bar", NULL);
-    then_quoted("key:a-b", NULL);
-    then_quoted("\"a-b\"", NULL);
-    then_quoted("(a-b)", NULL);
-    then_quoted("a-b*", NULL);
-    then_quoted("^a-b", NULL);
-    then_quoted("a+b-c", NULL);
-    then_quoted("{key}-x", NULL);
-    then_quoted("x-y key:a-b", "\"x-y\" key:a-b");
-    then_quoted("a(b-c", NULL);
-    then_quoted("a)b-c", NULL);
-    then_quoted("a{b-c", NULL);
-    then_quoted("a}b-c", NULL);
-    then_quoted("- -- ---", NULL);
-    then_quoted("NEAR(foo a-b, 5)", NULL);
-    then_quoted("- key a-b", "- key \"a-b\"");
+    then_quoted((QuoteCase){"", NULL});
+    then_quoted((QuoteCase){"foo AND bar", NULL});
+    then_quoted((QuoteCase){"key:a-b", NULL});
+    then_quoted((QuoteCase){"\"a-b\"", NULL});
+    then_quoted((QuoteCase){"(a-b)", NULL});
+    then_quoted((QuoteCase){"a-b*", NULL});
+    then_quoted((QuoteCase){"^a-b", NULL});
+    then_quoted((QuoteCase){"a+b-c", NULL});
+    then_quoted((QuoteCase){"{key}-x", NULL});
+    then_quoted((QuoteCase){"x-y key:a-b", "\"x-y\" key:a-b"});
+    then_quoted((QuoteCase){"a(b-c", NULL});
+    then_quoted((QuoteCase){"a)b-c", NULL});
+    then_quoted((QuoteCase){"a{b-c", NULL});
+    then_quoted((QuoteCase){"a}b-c", NULL});
+    then_quoted((QuoteCase){"- -- ---", NULL});
+    then_quoted((QuoteCase){"NEAR(foo a-b, 5)", NULL});
+    then_quoted((QuoteCase){"- key a-b", "- key \"a-b\""});
 }
 
 TEST(search_quote_hyphens_reports_oom)

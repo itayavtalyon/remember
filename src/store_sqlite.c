@@ -6158,7 +6158,7 @@ cleanup:
  * hyphenated word quoted it may parse; then *r becomes that text and the warning is dropped. When
  * it does not parse either, or there is no such word, r and the warning stay as they were.
  */
-static StoreStatus search_retry_hyphens(Store *s, char **r, char **warning)
+static StoreStatus search_retry_hyphens(Store *s, char **r, SearchResult *res)
 {
     char *quoted = NULL;
     char *again = NULL;
@@ -6188,13 +6188,27 @@ static StoreStatus search_retry_hyphens(Store *s, char **r, char **warning)
     }
     if (st == STORE_OK && again == NULL) {
         free(*r);
-        free(*warning);
+        free(res->warning);
         *r = quoted;
-        *warning = NULL;
+        res->warning = NULL;
         return STORE_OK;
     }
     free(again);
     free(quoted);
+    return st;
+}
+
+/* E2.1a: probe R, and when it does not parse give the hyphen retry its chance. */
+static StoreStatus search_raw_part(Store *s, char **r, SearchResult *res)
+{
+    StoreStatus st = STORE_OK;
+
+    if ((*r)[0] != '\0') {
+        st = search_probe_raw(s->db, *r, &res->warning, &s->last);
+    }
+    if (st == STORE_OK && res->warning != NULL) {
+        st = search_retry_hyphens(s, r, res);
+    }
     return st;
 }
 
@@ -6480,12 +6494,7 @@ SearchResult store_search(Store *s, const SearchQuery *q, const char *now)
         res.page.st = STORE_ERR_SQLITE;
         goto cleanup;
     }
-    if (r[0] != '\0') {
-        res.page.st = search_probe_raw(s->db, r, &res.warning, &s->last);
-    }
-    if (res.page.st == STORE_OK && res.warning != NULL) {
-        res.page.st = search_retry_hyphens(s, &r, &res.warning);
-    }
+    res.page.st = search_raw_part(s, &r, &res);
     if (res.page.st == STORE_OK) {
         search_match(p, (res.warning == NULL) ? r : "", match, match_cap);
         if (match[0] != '\0') {
