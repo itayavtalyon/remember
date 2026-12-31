@@ -647,7 +647,7 @@ TEST(import_csv_reads_the_settings_file_beside_it)
     char *dst = given_brain();
     CmdResult r;
 
-    write_beside(dst, "-s.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
+    write_beside(dst, "-s.csv.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
     r = import_one_csv(dst);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,\"unchanged\":0,\"skipped\":0}");
@@ -675,9 +675,9 @@ TEST(import_csv_reads_no_other_settings_file_name)
     CmdResult r;
 
     write_beside(dst, "-settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
-    write_beside(dst, "-s.csv.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+    write_beside(dst, "-s.csv.settings.json.bak", SETTINGS_DOC(POOL_ROW("400", "null")));
     if (fs_is_case_sensitive(dst)) {
-        write_beside(dst, "-S.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
+        write_beside(dst, "-S.csv.settings.json", SETTINGS_DOC(POOL_ROW("400", "null")));
     }
     r = import_one_csv(dst);
     ASSERT_EQ_INT(r.exit_code, 0);
@@ -687,14 +687,57 @@ TEST(import_csv_reads_no_other_settings_file_name)
     free(dst);
 }
 
-TEST(import_csv_settings_file_that_is_no_settings_document_fails_the_import)
+/* An old-style sidecar (extension stripped) is refused, never read. */
+TEST(import_csv_old_style_settings_file_is_refused)
 {
     char *dst = given_brain();
-    char *settings = harness_side_path(dst, "-s.settings.json");
+    char *old = harness_side_path(dst, "-s.settings.json");
+    char *want_path = harness_side_path(dst, "-s.csv.settings.json");
     char want[PATH_BUF];
     CmdResult r;
 
-    write_beside(dst, "-s.settings.json", "{}");
+    write_beside(dst, "-s.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
+    r = import_one_csv(dst);
+    (void)snprintf(want, sizeof want,
+                   "\"message\":\"\\\"%s\\\" is an old CSV settings file name.\"", old);
+    ASSERT_EQ_INT(r.exit_code, 1);
+    ASSERT_STR_CONTAINS(r.out, "\"code\":\"import_parse\"");
+    ASSERT_STR_CONTAINS(r.out, want);
+    (void)snprintf(want, sizeof want, "\"fix\":\"Rename it to \\\"%s\\\", then try again.\"",
+                   want_path);
+    ASSERT_STR_CONTAINS(r.out, want);
+    then_empty_brain(dst);
+    then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    cmd_result_free(&r);
+    free(want_path);
+    free(old);
+    free(dst);
+}
+
+/* When the current sidecar is present, a leftover old-style name is not read. */
+TEST(import_csv_current_settings_file_wins_over_an_old_style_name)
+{
+    char *dst = given_brain();
+    CmdResult r;
+
+    write_beside(dst, "-s.settings.json", SETTINGS_DOC(POOL_ROW("1", "null")));
+    write_beside(dst, "-s.csv.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
+    r = import_one_csv(dst);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,\"unchanged\":0,\"skipped\":0}");
+    then_query(dst, "SELECT value FROM settings;", "400");
+    cmd_result_free(&r);
+    free(dst);
+}
+
+TEST(import_csv_settings_file_that_is_no_settings_document_fails_the_import)
+{
+    char *dst = given_brain();
+    char *settings = harness_side_path(dst, "-s.csv.settings.json");
+    char want[PATH_BUF];
+    CmdResult r;
+
+    write_beside(dst, "-s.csv.settings.json", "{}");
     r = import_one_csv(dst);
     (void)snprintf(want, sizeof want, "\"message\":\"\\\"%s\\\" isn't a remember settings file.\"",
                    settings);
@@ -714,7 +757,7 @@ TEST(import_csv_bad_setting_value_is_skipped_and_the_rest_writes)
     char *dst = given_brain();
     CmdResult r;
 
-    write_beside(dst, "-s.settings.json",
+    write_beside(dst, "-s.csv.settings.json",
                  SETTINGS_DOC(POOL_ROW("\"nope\"", "null") "," SETTING_ROW(
                      "remember.search.max_results", "9", "null")));
     r = import_one_csv(dst);
@@ -729,7 +772,7 @@ TEST(import_csv_bad_setting_value_is_skipped_and_the_rest_writes)
 TEST(import_csv_settings_file_that_cannot_be_read_names_the_path)
 {
     char *dst = given_brain();
-    char *settings = harness_side_path(dst, "-s.settings.json");
+    char *settings = harness_side_path(dst, "-s.csv.settings.json");
     char want[PATH_BUF];
     CmdResult r;
 
@@ -2012,7 +2055,7 @@ TEST(import_csv_a_settings_file_that_cannot_be_read_survives_every_allocation_fa
 {
     char *dst = given_brain();
     char *src = harness_side_path(dst, "-sweepbad.csv");
-    char *set = harness_side_path(dst, "-sweepbad.settings.json");
+    char *set = harness_side_path(dst, "-sweepbad.csv.settings.json");
     const char *text = CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", "");
 
     write_bytes(src, text, strlen(text));
@@ -2028,7 +2071,7 @@ TEST(import_csv_reader_survives_every_allocation_failure)
 {
     char *dst = given_brain();
     char *src = harness_side_path(dst, "-sweep.csv");
-    char *set = harness_side_path(dst, "-sweep.settings.json");
+    char *set = harness_side_path(dst, "-sweep.csv.settings.json");
     const char *text =
         CSV_HEAD "\r\n" ROW(Q(ID_A), Q("k"), Q("a,\"\"q\"\""), Q("[\"\"t\"\"]"), "",
                             Q("[{\"\"to\"\":\"\"" ID_B "\"\",\"\"kind\"\":\"\"cites\"\"}]"))
@@ -2105,8 +2148,8 @@ TEST(import_md_a_settings_json_that_cannot_be_checked_survives_every_allocation_
     free(dst);
 }
 
-/* A CSV whose name is so long that "<name>.settings.json" cannot exist is a CSV with no settings
-   file (ENAMETOOLONG proves nothing is there), not a failure. */
+/* A CSV whose name is so long that "<CSV file name>.settings.json" cannot exist is a CSV with no
+   settings file (ENAMETOOLONG proves nothing is there), not a failure. */
 TEST(import_csv_with_a_very_long_name_has_no_settings_file)
 {
     enum { STEM = 251 };
@@ -2133,7 +2176,7 @@ TEST(import_csv_with_a_very_long_name_has_no_settings_file)
    file": the import names the path (decision:2026-12-29-pr96-long-settings-path-error). */
 TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse)
 {
-    enum { PART = 100, STEM_MAX = 241, DEPTH = 41, SETTINGS_EXTRA = 10, SLACK = 5 };
+    enum { PART = 100, STEM_MAX = 241, DEPTH = 41, SETTINGS_EXTRA = 14, SLACK = 5 };
     char *dst = given_brain();
     char *dir = given_dir(dst, "-deepcsv");
     char path[PATH_MAX + PATH_BUF];
@@ -2142,7 +2185,7 @@ TEST(import_csv_in_a_folder_path_too_long_to_check_is_import_parse)
     size_t made[DEPTH];
     char real[PATH_MAX];
     size_t len = 0;
-    /* the CSV path fits PATH_MAX, its ".settings.json" sibling (10 bytes longer) does not */
+    /* the CSV path fits PATH_MAX, its ".settings.json" sibling (14 bytes longer) does not */
     size_t total = (size_t)PATH_MAX - SLACK;
     int depth = 0;
     CmdResult r;
@@ -2308,6 +2351,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_reads_the_settings_file_beside_it);
     RUN_TEST(import_csv_without_a_settings_file_writes_no_settings_row);
     RUN_TEST(import_csv_reads_no_other_settings_file_name);
+    RUN_TEST(import_csv_old_style_settings_file_is_refused);
+    RUN_TEST(import_csv_current_settings_file_wins_over_an_old_style_name);
     RUN_TEST(import_csv_settings_file_that_is_no_settings_document_fails_the_import);
     RUN_TEST(import_csv_bad_setting_value_is_skipped_and_the_rest_writes);
     RUN_TEST(import_csv_settings_file_that_cannot_be_read_names_the_path);

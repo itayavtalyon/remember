@@ -63,7 +63,7 @@ Links (amended D34, JE-5.1 replaces the old "no endpoint bump"):
 
 Events and `cause.origin` `import` are plan 25. This plan sets the fields in the write table. It does not insert outbox rows until plan 25's insert exists. Call the same write path plan 21 uses so the field changes stay one implementation.
 
-Settings inside a JSON, Markdown, or CSV export (007 ST-8.3a): read the JSON `settings` member, the Markdown folder's `settings.json`, or `<CSV basename>.settings.json` beside the CSV file (`brain.csv` → `brain.settings.json`; read no other name, and read a stale matching file as the user's file). Each is a `remember-settings-export` version 1 document. Apply ST-8.4 to ST-8.7, the same as `settings import --scope brain`. An absent member or file writes no settings row. 006 E7.11 is dead. Do not apply E12.6. User rows never appear. A brain tombstone imports as a tombstone.
+Settings inside a JSON, Markdown, or CSV export (007 ST-8.3a): read the JSON `settings` member, the Markdown folder's `settings.json`, or `<CSV file name>.settings.json` beside the CSV file (`brain.csv` → `brain.csv.settings.json`; the whole file name is kept, extension included; read no other current name, and read a stale matching file as the user's file). An old-style sidecar (`brain.settings.json` beside `brain.csv`) is never read: when the current file is absent and the old name exists, import fails loudly (`import_parse`). Each is a `remember-settings-export` version 1 document. Apply ST-8.4 to ST-8.7, the same as `settings import --scope brain`. An absent member or file writes no settings row. 006 E7.11 is dead. Do not apply E12.6. User rows never appear. A brain tombstone imports as a tombstone.
 
 Whole-file failures roll back. Exit 1 `import_parse`. The brain is unchanged.
 
@@ -72,7 +72,7 @@ Whole-file failures roll back. Exit 1 `import_parse`. The brain is unchanged.
 - JSON root `entries` or `links` is present, not null, and not an array, or `brain_id` is present, not null, and not a canonical UUID (`decision:plan23-review-g4-shape-is-import-parse`).
 - Any JSON string or member name holds `\u0000` (`decision:plan23-review-g3-nul-is-import-parse`).
 - CSV header is not the JE-8.3 header.
-- The JSON `settings` member, Markdown `settings.json`, or the matching `<CSV basename>.settings.json` is present and is not a settings document (007 ST-8.4). A missing `settings.json` is not an error.
+- The JSON `settings` member, Markdown `settings.json`, or the matching `<CSV file name>.settings.json` is present and is not a settings document (007 ST-8.4). A missing `settings.json` is not an error.
 
 A parsed file with bad records commits the good records and exits 0. `errors` lists each bad record.
 
@@ -171,7 +171,7 @@ Tests: `tests/test_import_formats.c`, suite `import_formats`. Unit tests for the
 | from-db v6 | `id` is copied. The v6 prefix row follows ST-8.6. |
 | sidecar | The destination device id is unchanged after each format. |
 | brain id | Empty target takes the file `brain_id`. A non-empty target keeps its own. |
-| settings | The plan 22 one-tombstone export imports into an empty brain as a tombstone in all three formats. A JSON export without `settings` imports with no settings row. A Markdown folder without `settings.json`, or a CSV without its matching `<basename>.settings.json`, imports. A `settings.json` beside `brain.csv` is not read. A bad value is skipped with `setting_invalid` and the other rows are written. A `settings` member that is not a settings document fails with `import_parse` and the brain is unchanged. |
+| settings | The plan 22 one-tombstone export imports into an empty brain as a tombstone in all three formats. A JSON export without `settings` imports with no settings row. A Markdown folder without `settings.json`, or a CSV without its matching `<CSV file name>.settings.json`, imports. A `settings.json` beside `brain.csv` is not read. An old-style `brain.settings.json` beside `brain.csv` is refused, never used. A bad value is skipped with `setting_invalid` and the other rows are written. A `settings` member that is not a settings document fails with `import_parse` and the brain is unchanged. |
 
 008 verification 12's settings half is the `settings` test above.
 

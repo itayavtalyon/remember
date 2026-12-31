@@ -3,12 +3,14 @@
 #include "import_reader.h"
 #include "import_validate.h"
 #include "jsonread.h"
+#include "util.h"
 
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include "test_alloc.h" /* IWYU pragma: keep */
 
@@ -336,26 +338,84 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     return -1;
 }
 
-/* The settings file beside path: <basename without .csv>.settings.json in the same folder.
-   Heap, or NULL out of memory. */
+/* The settings file beside path: <CSV file name>.settings.json in the same folder.
+   The whole file name is kept, extension included
+   (decision:2026-12-24-export-sidecar-names-keep-extension). Heap, or NULL out of memory. */
 static char *settings_path(const char *path)
 {
-    size_t len = strlen(path);
-    const char *suffix = ".csv";
-    size_t slen = strlen(suffix);
     static const char k_tail[] = ".settings.json";
-    char *out = NULL;
+    size_t len = strlen(path);
+    char *out = (char *)malloc(len + sizeof(k_tail));
 
-    if (len >= slen && strcmp(path + len - slen, suffix) == 0) {
-        len -= slen;
-    }
-    out = (char *)malloc(len + sizeof(k_tail));
     if (out == NULL) {
         return NULL;
     }
     memcpy(out, path, len);
     memcpy(out + len, k_tail, sizeof(k_tail));
     return out;
+}
+
+/* The pre-2026-12-24 sidecar name: strip the last extension of the file name, then
+   ".settings.json". NULL when that name is the current name (no extension to strip)
+   or out of memory with *oom set. Heap otherwise. */
+static char *old_settings_path(const char *path, bool *oom)
+{
+    const char *slash = strrchr(path, '/');
+    const char *base = (slash != NULL) ? slash + 1 : path;
+    const char *dot = strrchr(base, '.');
+    static const char k_tail[] = ".settings.json";
+    size_t keep = 0;
+    char *out = NULL;
+
+    *oom = false;
+    if (dot == NULL || dot == base) {
+        return NULL; /* no extension, or a leading-dot name: old and new names match */
+    }
+    keep = (size_t)(dot - path);
+    out = (char *)malloc(keep + sizeof(k_tail));
+    if (out == NULL) {
+        *oom = true;
+        return NULL;
+    }
+    memcpy(out, path, keep);
+    memcpy(out + keep, k_tail, sizeof(k_tail));
+    return out;
+}
+
+/* When the current settings file is absent and the old-style name is present, refuse
+   the import. Never read the old name. 1 continue, 0 parse refused, -1 I/O or OOM. */
+static int refuse_old_settings(const char *csv_path, const char *settings, ImportDoc *doc,
+                               int *sys_errno)
+{
+    bool oom = false;
+    char *old = old_settings_path(csv_path, &oom);
+    mode_t mode = 0;
+    int state = 0;
+
+    if (oom) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    if (old == NULL) {
+        return 1;
+    }
+    state = import_path_state(old, &mode, doc, sys_errno);
+    if (state < 0) {
+        free(old);
+        return -1;
+    }
+    if (state == 0) {
+        free(old);
+        return 1;
+    }
+    doc->parse_message = str_fmt("\"%s\" is an old CSV settings file name.", old);
+    doc->parse_fix = str_fmt("Rename it to \"%s\", then try again.", settings);
+    free(old);
+    if (doc->parse_message == NULL || doc->parse_fix == NULL) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    return 0;
 }
 
 /* All rows of bytes into doc. 1 fine, 0 not an export (the header), -1 out of memory. */
@@ -417,6 +477,15 @@ int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno)
         free(settings);
         free(bytes);
         return -1; /* doc holds only io_path */
+    }
+    if (doc->settings_doc == NULL) {
+        int refused = refuse_old_settings(path, settings, doc, sys_errno);
+
+        if (refused != 1) {
+            free(settings);
+            free(bytes);
+            return refused; /* 0: parse_message names the old sidecar; -1: I/O or OOM */
+        }
     }
     free(settings);
     rc = rows_read(bytes, len, import_basename_of(path), doc);

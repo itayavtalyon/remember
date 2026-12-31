@@ -173,7 +173,7 @@ Plain output is one block per key: the header with type, range and default (the 
 
 Prints the document `{format: "remember-settings-export", version: 1, exported_at, settings[]}` on stdout. Rows sort by key, brain before user on one key. A brain row carries `device_id`, the sorted `version_vector` and `deleted_at`, so a tombstone travels. A user row carries `device_id` `""` and `version_vector` `{}`. With `--json`, a success is the same document, not an envelope. A failure is the envelope. `--scope brain` works without `HOME`.
 
-`remember export` nests that document for the brain layer only, including tombstones. JSON always has the member. Markdown `settings.json` and the CSV file `<basename>.settings.json` are written only when the brain has rows (007 ST-8.3).
+`remember export` nests that document for the brain layer only, including tombstones. JSON always has the member. Markdown `settings.json` and the CSV file `<CSV file name>.settings.json` are written only when the brain has rows (007 ST-8.3). The CSV sidecar keeps the whole file name, extension included (`brain.csv` → `brain.csv.settings.json`; `decision:2026-12-24-export-sidecar-names-keep-extension`).
 
 ### import
 

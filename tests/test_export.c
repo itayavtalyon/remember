@@ -1015,7 +1015,7 @@ TEST(export_out_is_never_the_brain)
     (void)snprintf(wal, sizeof wal, "%s-wal", g.db);
     (void)snprintf(hard, sizeof hard, "%s/hard.db", g.dir);
     (void)snprintf(csv, sizeof csv, "%s/side.csv", g.dir);
-    (void)snprintf(manifest, sizeof manifest, "%s/side.manifest.json", g.dir);
+    (void)snprintf(manifest, sizeof manifest, "%s/side.csv.manifest.json", g.dir);
     ASSERT_EQ_INT(link(g.db, hard), 0);
     ASSERT_EQ_INT(link(g.db, manifest), 0);
     {
@@ -1291,8 +1291,9 @@ TEST(export_csv_every_bin)
     ASSERT_STREQ(
         text, CSV_HEADER CSV_ROW_ALPHA CSV_ROW_WEEKLY CSV_ROW_WORDS CSV_ROW_EXPIRED CSV_ROW_GONE);
     free(text);
-    /* decision:plan22-export-bins-header: brain.csv -> brain.manifest.json */
-    manifest = read_in(g.dir, "brain.manifest.json");
+    /* decision:2026-12-24-export-sidecar-names-keep-extension: brain.csv -> brain.csv.manifest.json
+     */
+    manifest = read_in(g.dir, "brain.csv.manifest.json");
     ASSERT_STREQ(manifest, DOC_HEAD "\"bins\":{\"live\":3,\"expired\":1,\"deleted\":1}}\n");
     free(manifest);
     given_free(&g);
@@ -1390,22 +1391,26 @@ TEST(export_md_csv_brain_without_links)
     free(db);
 }
 
-/* The basename drops its last extension only; a leading dot is no extension. */
+/* Sidecar names keep the whole file name, extension included. */
 TEST(export_csv_manifest_names)
 {
     static const ManifestName cases[] = {
         {"brain", "brain.manifest.json"},
-        {"brain.tar.csv", "brain.tar.manifest.json"},
+        {"brain.csv", "brain.csv.manifest.json"},
+        {"brain.tar.csv", "brain.tar.csv.manifest.json"},
         {".csv", ".csv.manifest.json"},
         {"d.x/brain", "d.x/brain.manifest.json"},
+        {"out.a", "out.a.manifest.json"},
+        {"out.b", "out.b.manifest.json"},
+        {"data", "data.manifest.json"},
     };
     Given g = given_fixture("d.x");
+    char *text = NULL;
     size_t i = 0;
 
     ASSERT_EQ_INT(mkdir(g.out, 0700), 0);
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char out[PATH_BUF];
-        char *text = NULL;
         const char *args[] = {"export", "--format", "csv", "--out", out};
         CmdResult r;
 
@@ -1417,6 +1422,45 @@ TEST(export_csv_manifest_names)
         ASSERT_TRUE(text != NULL);
         free(text);
     }
+    /* out.a and out.b keep distinct sidecars; a later export must not replace the earlier one. */
+    text = read_in(g.dir, "out.a.manifest.json");
+    ASSERT_TRUE(text != NULL);
+    free(text);
+    text = read_in(g.dir, "out.b.manifest.json");
+    ASSERT_TRUE(text != NULL);
+    free(text);
+    given_free(&g);
+}
+
+/* Settings sidecars keep the whole --out name: brain.csv, out.a, out.b, data. */
+TEST(export_csv_settings_sidecar_keeps_the_whole_file_name)
+{
+    static const ManifestName cases[] = {
+        {"brain.csv", "brain.csv.settings.json"},
+        {"out.a", "out.a.settings.json"},
+        {"out.b", "out.b.settings.json"},
+        {"data", "data.settings.json"},
+    };
+    Given g = given_tombstone("brain.csv");
+    char *text = NULL;
+    size_t i = 0;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char out[PATH_BUF];
+        const char *args[] = {"export", "--format", "csv", "--out", out};
+        CmdResult r;
+
+        (void)snprintf(out, sizeof out, "%s/%s", g.dir, cases[i].out);
+        r = export_run(g.db, args, sizeof args / sizeof args[0]);
+        ASSERT_EQ_INT(r.exit_code, 0);
+        cmd_result_free(&r);
+        text = read_in(g.dir, cases[i].manifest);
+        ASSERT_TRUE(text != NULL);
+        free(text);
+    }
+    text = read_in(g.dir, "out.a.settings.json");
+    ASSERT_TRUE(text != NULL);
+    free(text);
     given_free(&g);
 }
 
@@ -1425,7 +1469,7 @@ TEST(export_csv_manifest_names)
 TEST(export_csv_existing_manifest)
 {
     Given g = given_fixture("brain.csv");
-    char *manifest = harness_side_path(g.dir, "/brain.manifest.json");
+    char *manifest = harness_side_path(g.dir, "/brain.csv.manifest.json");
     char *text = NULL;
     const char *base[] = {"export", "--format", "csv", "--out", g.out};
     const char *force[] = {"--json", "export", "--format", "csv", "--out", g.out, "--force"};
@@ -1442,7 +1486,7 @@ TEST(export_csv_existing_manifest)
     r = export_run(g.db, force, sizeof force / sizeof force[0]);
     ASSERT_EQ_INT(r.exit_code, 0);
     cmd_result_free(&r);
-    text = read_in(g.dir, "brain.manifest.json");
+    text = read_in(g.dir, "brain.csv.manifest.json");
     ASSERT_STR_CONTAINS(text, "{\"format\":\"remember-export\"");
     free(text);
     ASSERT_EQ_INT(remove(manifest), 0);
@@ -1469,7 +1513,9 @@ TEST(export_help)
         "--include-trash",
         "--exclude-archived",
         "--force             Replace PATH if it exists (for md, only an earlier export)",
-        "memory.export.result"};
+        "memory.export.result",
+        ("CSV also writes <name>.manifest.json beside the file, and <name>.settings.json when the "
+         "brain has settings. <name> is the whole file name, extension included.")};
     size_t i = 0;
     CmdResult r = run_remember(db, general, sizeof general / sizeof general[0], NULL);
 
@@ -1626,7 +1672,7 @@ TEST(export_settings_tombstone_matches_example)
     ASSERT_STREQ(
         csv, CSV_HEADER CSV_ROW_ALPHA CSV_ROW_WEEKLY CSV_ROW_WORDS CSV_ROW_EXPIRED CSV_ROW_GONE);
     free(csv);
-    settings = read_in(g.dir, "brain.settings.json");
+    settings = read_in(g.dir, "brain.csv.settings.json");
     ASSERT_TRUE(settings != NULL);
     use_example_time(settings);
     ASSERT_STREQ(settings, SETTINGS_TOMBSTONE "\n");
@@ -1645,14 +1691,14 @@ TEST(export_settings_empty_omits_the_files)
     char tree[TREE_BUF];
     CmdResult r;
 
-    write_side(g.dir, "/brain.settings.json", "OLD\n");
+    write_side(g.dir, "/brain.csv.settings.json", "OLD\n");
     {
         const char *args[] = {"export", "--format", "csv", "--out", g.out};
         r = export_run(g.db, args, sizeof args / sizeof args[0]);
     }
     ASSERT_EQ_INT(r.exit_code, 0);
     cmd_result_free(&r);
-    old = read_in(g.dir, "brain.settings.json");
+    old = read_in(g.dir, "brain.csv.settings.json");
     ASSERT_STREQ(old, "OLD\n");
     free(old);
     {
@@ -1674,19 +1720,19 @@ TEST(export_settings_existing_file_without_force)
     char *csv = NULL;
     CmdResult r;
 
-    write_side(g.dir, "/brain.settings.json", "OLD\n");
+    write_side(g.dir, "/brain.csv.settings.json", "OLD\n");
     {
         const char *args[] = {"export", "--format", "csv", "--out", g.out};
         r = export_run(g.db, args, sizeof args / sizeof args[0]);
     }
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.err, "output already exists: ");
-    ASSERT_STR_CONTAINS(r.err, "brain.settings.json");
+    ASSERT_STR_CONTAINS(r.err, "brain.csv.settings.json");
     cmd_result_free(&r);
     csv = read_in(g.dir, "brain.csv");
     ASSERT_TRUE(csv == NULL);
     free(csv);
-    csv = read_in(g.dir, "brain.settings.json");
+    csv = read_in(g.dir, "brain.csv.settings.json");
     ASSERT_STREQ(csv, "OLD\n");
     free(csv);
     given_free(&g);
@@ -1754,7 +1800,7 @@ TEST(export_settings_file_fault_keeps_the_old_output)
     }
     ASSERT_EQ_INT(r.exit_code, 0);
     cmd_result_free(&r);
-    before = read_in(g.dir, "brain.settings.json");
+    before = read_in(g.dir, "brain.csv.settings.json");
     ASSERT_TRUE(before != NULL);
     // NOLINTBEGIN(concurrency-mt-unsafe) the child inherits this process-global
     (void)setenv("REMEMBER_TEST_EXPORT_FAIL", "write#3", 1);
@@ -1766,9 +1812,9 @@ TEST(export_settings_file_fault_keeps_the_old_output)
     // NOLINTEND(concurrency-mt-unsafe)
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"code\":\"io_error\"");
-    ASSERT_STR_CONTAINS(r.out, "brain.settings.json");
+    ASSERT_STR_CONTAINS(r.out, "brain.csv.settings.json");
     cmd_result_free(&r);
-    now = read_in(g.dir, "brain.settings.json");
+    now = read_in(g.dir, "brain.csv.settings.json");
     ASSERT_STREQ(now, before);
     ASSERT_EQ_INT(count_strays(g.dir), 0);
     free(now);
@@ -1826,6 +1872,7 @@ void register_export_tests(void)
     RUN_TEST(export_csv_escapes_formula_cells);
     RUN_TEST(export_md_csv_brain_without_links);
     RUN_TEST(export_csv_manifest_names);
+    RUN_TEST(export_csv_settings_sidecar_keeps_the_whole_file_name);
     RUN_TEST(export_csv_existing_manifest);
     RUN_TEST(export_help);
     RUN_TEST(export_md_missing_folder);
