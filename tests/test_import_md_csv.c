@@ -699,11 +699,13 @@ TEST(import_csv_old_style_settings_file_is_refused)
     write_beside(dst, "-s.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
     r = import_one_csv(dst);
     (void)snprintf(want, sizeof want,
-                   "\"message\":\"\\\"%s\\\" is an old CSV settings file name.\"", old);
+                   "\"message\":\"\\\"%s\\\" may be an old settings file for this CSV.\"", old);
     ASSERT_EQ_INT(r.exit_code, 1);
     ASSERT_STR_CONTAINS(r.out, "\"code\":\"import_parse\"");
     ASSERT_STR_CONTAINS(r.out, want);
-    (void)snprintf(want, sizeof want, "\"fix\":\"Rename it to \\\"%s\\\", then try again.\"",
+    (void)snprintf(want, sizeof want,
+                   "\"fix\":\"If it is, rename it to \\\"%s\\\". If it isn't, move it to another "
+                   "folder. Then try again.\"",
                    want_path);
     ASSERT_STR_CONTAINS(r.out, want);
     then_empty_brain(dst);
@@ -711,6 +713,63 @@ TEST(import_csv_old_style_settings_file_is_refused)
     cmd_result_free(&r);
     free(want_path);
     free(old);
+    free(dst);
+}
+
+/* A CSV with its own <CSV file name>.manifest.json was written with the current names, so the
+   old-style name beside it belongs to another export ("work" beside "work.csv"). */
+TEST(import_csv_with_a_current_manifest_ignores_the_settings_file_of_another_export)
+{
+    char *dst = given_brain();
+    CmdResult r;
+
+    write_beside(dst, "-s.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
+    write_beside(dst, "-s.csv.manifest.json", "{}");
+    r = import_one_csv(dst);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"inserted\":1");
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":0,\"unchanged\":0,\"skipped\":0}");
+    then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    cmd_result_free(&r);
+    free(dst);
+}
+
+/* Only the file name has an extension: a dot in the folder's name makes no old-style name, and
+   a leading dot is not an extension. */
+TEST(import_csv_a_dot_in_the_folder_or_at_the_start_makes_no_old_style_name)
+{
+    static const char k_csv[] = CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", "");
+    static const char *const k_names[] = {"bare", ".csv"};
+    static const char *const k_other[] = {"/../dot.settings.json", "/.settings.json"};
+    char *dst = given_brain();
+    char *top = harness_side_path(dst, "-dots");
+    char dir[PATH_BUF];
+    char other[PATH_BUF];
+    char path[PATH_BUF];
+    const char *args[] = {"--json", "import", "--from-csv", path};
+    size_t i = 0;
+
+    (void)snprintf(dir, sizeof dir, "%s/dot.d", top);
+    ASSERT_EQ_INT(mkdir(top, DIR_MODE), 0);
+    ASSERT_EQ_INT(mkdir(dir, DIR_MODE), 0);
+    for (i = 0; i < sizeof k_names / sizeof k_names[0]; i++) {
+        CmdResult r;
+
+        (void)snprintf(other, sizeof other, "%s%s", dir, k_other[i]);
+        write_bytes(other, SETTINGS_DOC(POOL_ROW("400", Q(T0))),
+                    strlen(SETTINGS_DOC(POOL_ROW("400", Q(T0)))));
+        (void)snprintf(path, sizeof path, "%s/%s", dir, k_names[i]);
+        write_bytes(path, k_csv, strlen(k_csv));
+        r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+        ASSERT_EQ_INT(r.exit_code, 0);
+        cmd_result_free(&r);
+        (void)remove(path);
+        (void)remove(other);
+    }
+    then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    ASSERT_EQ_INT(rmdir(dir), 0);
+    ASSERT_EQ_INT(rmdir(top), 0);
+    free(top);
     free(dst);
 }
 
@@ -2468,6 +2527,8 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_without_a_settings_file_writes_no_settings_row);
     RUN_TEST(import_csv_reads_no_other_settings_file_name);
     RUN_TEST(import_csv_old_style_settings_file_is_refused);
+    RUN_TEST(import_csv_with_a_current_manifest_ignores_the_settings_file_of_another_export);
+    RUN_TEST(import_csv_a_dot_in_the_folder_or_at_the_start_makes_no_old_style_name);
     RUN_TEST(import_csv_without_an_extension_reads_the_settings_file_beside_it);
     RUN_TEST(import_csv_without_an_extension_and_without_settings_imports);
     RUN_TEST(import_csv_leading_dot_name_reads_the_settings_file_beside_it);

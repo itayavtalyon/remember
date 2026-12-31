@@ -339,19 +339,36 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
     return -1;
 }
 
-/* The settings file beside path: <CSV file name>.settings.json in the same folder.
-   The whole file name is kept, extension included
+/* A file beside path: the whole CSV file name, extension included, then tail
    (decision:2026-12-24-export-sidecar-names-keep-extension). Heap, or NULL out of memory. */
-static char *settings_path(const char *path)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the CSV path, then the tail
+static char *beside_path(const char *path, const char *tail)
 {
-    static const char k_tail[] = ".settings.json";
-    size_t n = strlen(path) + sizeof(k_tail);
+    size_t n = strlen(path) + strlen(tail) + 1U;
     char *out = (char *)malloc(n);
 
     if (out != NULL) {
-        (void)snprintf(out, n, "%s%s", path, k_tail);
+        (void)snprintf(out, n, "%s%s", path, tail);
     }
     return out;
+}
+
+/* Whether <CSV file name>.manifest.json is beside path. Every export with the current names
+   writes it, so a CSV that has one and no settings file came from a brain without settings.
+   1 there, 0 absent, -1 I/O or OOM. */
+static int current_manifest(const char *path, ImportDoc *doc, int *sys_errno)
+{
+    char *manifest = beside_path(path, ".manifest.json");
+    mode_t mode = 0;
+    int state = 0;
+
+    if (manifest == NULL) {
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    state = import_path_state(manifest, &mode, doc, sys_errno);
+    free(manifest);
+    return state;
 }
 
 /* The pre-2026-12-24 sidecar name: strip the last extension of the file name, then
@@ -380,17 +397,22 @@ static char *old_settings_path(const char *path, bool *oom)
     return out;
 }
 
-/* When the current settings file is absent and the old-style name is present, refuse
-   the import. Never read the old name. 1 continue, 0 parse refused, -1 I/O or OOM. */
+/* When the current settings file and the current manifest are absent and the old-style name is
+   present, refuse the import: the old name may belong to this CSV or to another export, and
+   only the user knows. Never read the old name. 1 continue, 0 parse refused, -1 I/O or OOM. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) csv path, then the current sidecar path
 static int refuse_old_settings(const char *csv_path, const char *settings, ImportDoc *doc,
                                int *sys_errno)
 {
     bool oom = false;
-    char *old = old_settings_path(csv_path, &oom);
+    char *old = NULL;
     mode_t mode = 0;
-    int state = 0;
+    int state = current_manifest(csv_path, doc, sys_errno);
 
+    if (state != 0) {
+        return state;
+    }
+    old = old_settings_path(csv_path, &oom);
     if (oom) {
         *sys_errno = ENOMEM;
         return -1;
@@ -407,8 +429,10 @@ static int refuse_old_settings(const char *csv_path, const char *settings, Impor
         free(old);
         return 1;
     }
-    doc->parse_message = str_fmt("\"%s\" is an old CSV settings file name.", old);
-    doc->parse_fix = str_fmt("Rename it to \"%s\", then try again.", settings);
+    doc->parse_message = str_fmt("\"%s\" may be an old settings file for this CSV.", old);
+    doc->parse_fix = str_fmt("If it is, rename it to \"%s\". If it isn't, move it to another "
+                             "folder. Then try again.",
+                             settings);
     free(old);
     if (doc->parse_message == NULL || doc->parse_fix == NULL) {
         *sys_errno = ENOMEM;
@@ -471,7 +495,7 @@ int import_read_csv(const char *path, ImportDoc *doc, int *sys_errno)
         return -1;
     }
     *sys_errno = ENOMEM; /* every later -1 is out of memory */
-    settings = settings_path(path);
+    settings = beside_path(path, ".settings.json");
     if (settings == NULL || import_read_settings_file(settings, doc, sys_errno) < 0) {
         free(settings);
         free(bytes);

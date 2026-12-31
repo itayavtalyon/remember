@@ -56,4 +56,4 @@ Left for `plan:remember:unified-read`, which unifies every reader: a single Mark
 
 Item 16 (set the four decisions to `state:implemented`) waits for the review to pass.
 
-CSV sidecar names (`decision:2026-12-24-export-sidecar-names-keep-extension`): `--from-csv` reads `<CSV file name>.settings.json`. An old-style name (last extension stripped) is refused loudly and never read.
+CSV sidecar names (`decision:2026-12-24-export-sidecar-names-keep-extension`): `--from-csv` reads `<CSV file name>.settings.json`. An old-style name (last extension stripped) is never read, and it is refused loudly unless the CSV has its current manifest beside it.
