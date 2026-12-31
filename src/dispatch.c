@@ -15,6 +15,7 @@
 #include "plugin_trust.h"
 #include "preflight.h"
 #include "remember.h"
+#include "remember_env.h"
 #include "run_env.h"
 #include "settings.h"
 #include "store.h"
