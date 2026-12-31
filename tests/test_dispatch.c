@@ -103,37 +103,56 @@ static const char *env_get(char **envp, const char *key)
     return NULL;
 }
 
-static int spy_start(DispatchJob *job, int *handle, void *ctx)
+static const char *spy_text(const char *value)
 {
-    Spy *spy = (Spy *)ctx;
+    return value != NULL ? value : "";
+}
+
+static void spy_record(Spy *spy, const DispatchJob *job)
+{
     const char *id = env_get(job->envp, "REMEMBER_EVENT_ID");
     const char *cause = env_get(job->envp, "REMEMBER_CAUSE_HOOK");
     const char *depth = env_get(job->envp, "REMEMBER_HOOK_DEPTH");
+    const char *argv0 = "";
+
+    if (spy->calls >= SPY_CAP) {
+        return;
+    }
+    if (job->argv != NULL && job->argv[0] != NULL) {
+        argv0 = job->argv[0];
+    }
+    snprintf(spy->event_ids[spy->calls], SPY_TEXT, "%s", spy_text(id));
+    snprintf(spy->causes[spy->calls], SPY_TEXT, "%s", spy_text(cause));
+    snprintf(spy->depths[spy->calls], 32, "%s", spy_text(depth));
+    snprintf(spy->argv0[spy->calls], SPY_TEXT, "%s", argv0);
+    spy->started_at[spy->calls] = g_now;
+}
+
+static bool spy_has_secret(const char *text)
+{
+    return text != NULL &&
+           (strstr(text, "UNIQUEBODY") != NULL || strstr(text, "UNIQUETAG") != NULL);
+}
+
+static void spy_scan(char **items, bool *saw)
+{
     size_t i = 0;
 
-    if (spy->calls < SPY_CAP) {
-        snprintf(spy->event_ids[spy->calls], SPY_TEXT, "%s", id != NULL ? id : "");
-        snprintf(spy->causes[spy->calls], SPY_TEXT, "%s", cause != NULL ? cause : "");
-        snprintf(spy->depths[spy->calls], 32, "%s", depth != NULL ? depth : "");
-        snprintf(spy->argv0[spy->calls], SPY_TEXT, "%s",
-                 job->argv != NULL && job->argv[0] != NULL ? job->argv[0] : "");
-    }
-    for (i = 0; job->argv != NULL && job->argv[i] != NULL; i++) {
-        if (strstr(job->argv[i], "UNIQUEBODY") != NULL ||
-            strstr(job->argv[i], "UNIQUETAG") != NULL) {
-            spy->saw_body = true;
+    for (i = 0; items != NULL && items[i] != NULL; i++) {
+        if (spy_has_secret(items[i])) {
+            *saw = true;
         }
     }
-    for (i = 0; job->envp != NULL && job->envp[i] != NULL; i++) {
-        if (strstr(job->envp[i], "UNIQUEBODY") != NULL ||
-            strstr(job->envp[i], "UNIQUETAG") != NULL) {
-            spy->saw_tag = true;
-        }
-    }
+}
+
+static int spy_start(DispatchJob *job, int *handle, void *ctx)
+{
+    Spy *spy = (Spy *)ctx;
+
+    spy_record(spy, job);
+    spy_scan(job->argv, &spy->saw_body);
+    spy_scan(job->envp, &spy->saw_tag);
     spy->last_timeout_ms = job->timeout_ms;
-    if (spy->calls < SPY_CAP) {
-        spy->started_at[spy->calls] = g_now;
-    }
     spy->calls++;
     spy->busy++;
     if (spy->busy > spy->max_busy) {
