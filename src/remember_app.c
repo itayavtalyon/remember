@@ -569,6 +569,23 @@ static int call_commit_check(void *ctx)
     return 0;
 }
 
+/* A library call's progress callback is asked before each commit of the store opts opens. */
+static void ask_before_commits(StoreOpenOpts *opts)
+{
+    if (app_call() != NULL && app_call()->progress != NULL) {
+        opts->commit_check = call_commit_check;
+        opts->commit_ctx = app_call();
+    }
+}
+
+static bool call_cancelled(void)
+{
+    if (app_call() == NULL) {
+        return false;
+    }
+    return app_call()->cancelled;
+}
+
 /* Resolve path, optional sync-path warning, then open. Store stays path-pure. */
 static Store *open_store(const CliArgs *args, int *out_rc)
 {
@@ -602,10 +619,7 @@ static Store *open_store(const CliArgs *args, int *out_rc)
             NULL, 0U);
     }
     opts.no_create = args->globals.no_create;
-    if (app_call() != NULL && app_call()->progress != NULL) {
-        opts.commit_check = call_commit_check;
-        opts.commit_ctx = app_call();
-    }
+    ask_before_commits(&opts);
     /* Repair and export never create a brain (decision:plan16-repair-no-create,
        decision:plan22-export-no-create). */
     if (args->command == CLI_CMD_REPAIR || args->command == CLI_CMD_EXPORT) {
@@ -1040,10 +1054,16 @@ static int sweep_listed_brain(const void *ctx, const char *path, size_t *marked)
     StoreOpenOpts opts = {.busy_timeout_ms = busy_timeout_ms_of(all->args), .no_create = true};
     char err[ERR_TEXT_CAP];
     CommandEvents cev;
-    Store *s = store_open_opts(path, &opts, err, sizeof(err), NULL);
+    Store *s = NULL;
     StoreStatus st = STORE_OK;
 
+    /* The host cancelled at an earlier brain: the rest aren't opened. */
+    if (call_cancelled()) {
+        return -1;
+    }
     memset(&cev, 0, sizeof(cev));
+    ask_before_commits(&opts);
+    s = store_open_opts(path, &opts, err, sizeof(err), NULL);
     if (s == NULL) {
         (void)diag_sweep_failed(path);
         return -1;
@@ -1056,7 +1076,7 @@ static int sweep_listed_brain(const void *ctx, const char *path, size_t *marked)
              : STORE_ERR_INTERNAL;
     if (st == STORE_OK) {
         finish_events(s, &cev, 0);
-    } else {
+    } else if (!call_cancelled()) {
         (void)diag_sweep_failed(path);
     }
     store_close(s);

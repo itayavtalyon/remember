@@ -2143,6 +2143,203 @@ TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
     fixture_free(&f);
 }
 
+/* A user setting's reset opens user.db like its set, so the host can cancel it too (record 4988).
+ */
+TEST(call_progress_cancel_rolls_back_a_user_setting_reset)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    char *error_json = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}")));
+    log.calls = 0;
+    log.cancel_at = 1;
+    reply = call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    log.cancel_at = 0;
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":9");
+    free(reply);
+    log.calls = 0;
+    free(call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}")));
+    ASSERT_EQ_INT(log.calls, 1);
+    reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"value\":20");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* One memory that is due and not marked expired yet. */
+static void given_due_memory(const Fixture *f, const char *brain)
+{
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+
+    ASSERT_EQ_INT(remember_open(&f->env, brain, &h, &error_json), 0);
+    free(call(h, REQ("memory.add", "{\"body\":\"due\",\"expires\":\"2999-01-01\"}")));
+    remember_close(h);
+    free(harness_sqlite_query_line(brain, "UPDATE entries SET expires_at = '2020-01-01T00:00:00Z' "
+                                          "RETURNING local_id;"));
+}
+
+static void assert_marked(const char *brain, const char *want)
+{
+    char *n = harness_sqlite_query_line(
+        brain, "SELECT count(*) FROM entries WHERE expired_at IS NOT NULL;");
+
+    ASSERT_STREQ(n != NULL ? n : "", want);
+    free(n);
+}
+
+/* brain.sweep with all asks before each brain's commit; a cancel at the first stops there
+   (record 4990). */
+TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *dir = NULL;
+    char *reply = NULL;
+    char host[512];
+    char second[512];
+
+    given_fixture(&f);
+    dir = dir_of_path(f.brain);
+    (void)snprintf(host, sizeof(host), "%s/host.db", dir);
+    (void)snprintf(second, sizeof(second), "%s/second.db", dir);
+    given_due_memory(&f, f.brain);
+    given_due_memory(&f, second);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, host, &h, &error_json), 0);
+    log.calls = 0;
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    ASSERT_STR_NOT_CONTAINS(reply, "second.db");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    assert_marked(f.brain, "0");
+    assert_marked(second, "0");
+    log.calls = 0;
+    log.cancel_at = 2;
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    assert_marked(f.brain, "1");
+    assert_marked(second, "0");
+    log.cancel_at = 0;
+    reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"expired\":1");
+    free(reply);
+    assert_marked(second, "1");
+    free(dir);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* An enabled plugin arms temp triggers on every open: those write nothing to the brain, so the
+   host isn't asked for them. */
+TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *count = NULL;
+
+    given_fixture(&f);
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set",
+                     "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
+    log.calls = 0;
+    free(call(h, REQ("memory.add", "{\"body\":\"one\"}")));
+    ASSERT_EQ_INT(log.calls, 1);
+    count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(count != NULL ? count : "", "1");
+    free(count);
+    log.calls = 0;
+    free(call(h, REQ("memory.list", "{}")));
+    ASSERT_EQ_INT(log.calls, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The device id is a file: a cancelled device.new leaves the old one. */
+TEST(call_progress_cancel_keeps_the_device_id)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *before = NULL;
+    char *after = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    before = call(h, REQ("device.get", "{}"));
+    log.calls = 0;
+    log.cancel_at = 1;
+    reply = call(h, REQ("device.new", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
+    free(reply);
+    log.cancel_at = 0;
+    after = call(h, REQ("device.get", "{}"));
+    ASSERT_STREQ(after, before);
+    free(after);
+    log.calls = 0;
+    reply = call(h, REQ("device.new", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"data\":");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 1);
+    after = call(h, REQ("device.get", "{}"));
+    ASSERT_TRUE(strcmp(after, before) != 0);
+    free(after);
+    free(before);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* plugin.log with follow would never answer, so a call refuses it (record 5016). */
+TEST(plugin_log_refuses_follow)
+{
+    Fixture f;
+    RememberHandle *h = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    h = given_handle(&f);
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":true}"));
+    ASSERT_STR_CONTAINS(reply, "\"code\":\"invalid_argument\"");
+    ASSERT_STR_CONTAINS(reply, "the member \\\"follow\\\" must be false.");
+    free(reply);
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":\"no\"}"));
+    ASSERT_STR_CONTAINS(reply, "the member \\\"follow\\\" must be false.");
+    free(reply);
+    reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":false}"));
+    ASSERT_STR_CONTAINS(reply, "\"type\":\"plugin.log.result\",\"data\":");
+    free(reply);
+    remember_close(h);
+    fixture_free(&f);
+}
+
 /* The spec says a call that changes nothing may still be asked: a settings import whose file holds
    what the brain already has commits an empty transaction (review of #105). */
 TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing)
@@ -3448,6 +3645,11 @@ void register_library_api_tests(void)
     RUN_TEST(keep_local_with_two_local_versions_fails_invalid_argument_and_lists_versions);
     RUN_TEST(call_progress_cancel_rolls_back);
     RUN_TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db);
+    RUN_TEST(call_progress_cancel_rolls_back_a_user_setting_reset);
+    RUN_TEST(call_progress_cancel_stops_a_sweep_of_all_brains);
+    RUN_TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled);
+    RUN_TEST(call_progress_cancel_keeps_the_device_id);
+    RUN_TEST(plugin_log_refuses_follow);
     RUN_TEST(call_progress_is_not_asked_for_brains_json_writes);
     RUN_TEST(call_progress_is_asked_for_the_new_id_of_a_copied_brain);
     RUN_TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing);
