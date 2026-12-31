@@ -1506,6 +1506,9 @@ TEST(export_help)
     char *db = make_temp_db_path();
     const char *general[] = {"--help"};
     const char *topic[] = {"help", "export"};
+    static const char k_csv_help[] =
+        "CSV also writes <name>.manifest.json beside the file, and <name>.settings.json when the "
+        "brain has settings. <name> is the whole file name, extension included.";
     static const char *const flags[] = {
         "--format FMT",
         "--out PATH",
@@ -1514,8 +1517,7 @@ TEST(export_help)
         "--exclude-archived",
         "--force             Replace PATH if it exists (for md, only an earlier export)",
         "memory.export.result",
-        ("CSV also writes <name>.manifest.json beside the file, and <name>.settings.json when the "
-         "brain has settings. <name> is the whole file name, extension included.")};
+        k_csv_help};
     size_t i = 0;
     CmdResult r = run_remember(db, general, sizeof general / sizeof general[0], NULL);
 
