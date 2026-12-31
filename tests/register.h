@@ -44,6 +44,7 @@ void register_plugins_tests(void);
 void register_plugin_settings_tests(void);
 void register_plugin_trust_tests(void);
 void register_plugin_cli_tests(void);
+void register_dispatch_tests(void);
 void register_events_tests(void);
 void register_sweep_tests(void);
 void register_export_tests(void);

@@ -3434,6 +3434,7 @@ void register_plugins_tests(void)
     register_plugin_trust_tests();
 #ifdef REMEMBER_PLUGINS_DIAG_TEST
     register_plugin_cli_tests();
+    register_dispatch_tests();
 #endif
     register_events_tests();
     register_sweep_tests();

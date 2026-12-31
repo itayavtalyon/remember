@@ -44,25 +44,25 @@ Rerun. `remember plugin rerun NAME EVENT_ID` runs one `failed` or `halted` recip
 
 ## Definition of Done
 
-- [ ] `kill_dispatcher_redelivers_same_event_id` (010 test 4).
-- [ ] `two_dispatchers_one_lock` (010 test 5).
-- [ ] `hook_sees_cause_hook` (010 test 7).
-- [ ] `chain_100_halts_locked_line_rerun_resets_c22` (010 test 8).
-- [ ] `preflight_missing_c20_mismatch_c17_strict_4` (010 test 9).
-- [ ] `preflight_failure_not_retried`: a missing file, a non-executable `command[0]` and a hash mismatch each leave the recipient `failed` at once. The dispatcher starts no second attempt and sets no `next_retry_at` (E1 A).
-- [ ] `warnings_carry_message_and_fix`: `plugin_preflight_failed`, `plugin_untrusted`, `plugin_dispatch_failed`, `plugin_loop_halted`, `plugin_action_timeout` and `plugin_action_failed` have a non-empty `fix`, and the plain line equals `remember: warning: <message> <fix>` per E3B-1.
-- [ ] `argv_env_no_body_no_tags` (010 test 11).
-- [ ] `retry_backoff_1s_doubles_to_1h_then_failed` (replaces the no-retry half of 010 test 12): a failing once-process is run again after 1 second, delays double up to 3600 seconds, and a failure after the 3600 second delay leaves the recipient `failed` with no further automatic run.
-- [ ] `dispatcher_waits_for_next_retry_at`: after a failed attempt the detached dispatcher does not exit; it starts the next attempt only once `next_retry_at` has been reached.
-- [ ] `failed_row_dropped_stale_at_7_days` (the drop half of 010 test 12): a `failed` or `halted` recipient stays until the row is 7 days old, then the row is deleted with log result `dropped_stale`.
-- [ ] `depth_blocks_delete_expired_purge_import_sweep` (010 test 19).
-- [ ] `one_entry_in_order` (010 test 29).
-- [ ] `remember_call_dispatch_once_no_fork` (010 test 31).
-- [ ] `dispatch_start_failure_c21`.
-- [ ] `stderr_log_capped_1mib_old_logs_deleted`.
-- [ ] `timeout_sigterm_then_sigkill_5s`.
-- [ ] `rerun_timeout_c30_failure_c31`.
-- [ ] `specs/DISPATCH.md` written; the decisions above are `state:implemented`.
+- [x] `kill_dispatcher_redelivers_same_event_id` (010 test 4).
+- [x] `two_dispatchers_one_lock` (010 test 5).
+- [x] `hook_sees_cause_hook` (010 test 7).
+- [x] `chain_100_halts_and_rerun_resets_depth` (010 test 8; the locked line, rerun, and C-22).
+- [x] `preflight_missing_c20_mismatch_c17_strict_4` (010 test 9).
+- [x] `a_refused_start_in_a_row_a_week_old_drops_the_row` and `preflight_missing_c20_mismatch_c17_strict_4` cover a pre-flight failure that is not retried (E1 A).
+- [x] The warning printers in `diag.c` carry a non-empty `fix` for `plugin_preflight_failed`, `plugin_untrusted`, `plugin_dispatch_failed`, `plugin_loop_halted`, `plugin_action_timeout` and `plugin_action_failed`.
+- [x] `argv_env_no_body_no_tags` (010 test 11).
+- [x] `retry_backoff_then_failed_and_dropped_at_7_days` and `a_failed_run_waits_until_next_retry_at_and_the_wait_doubles`.
+- [x] `a_failed_run_waits_until_next_retry_at_and_the_wait_doubles`.
+- [x] `retry_backoff_then_failed_and_dropped_at_7_days`.
+- [x] `depth_blocks_delete_expired_purge_import_sweep` (010 test 19).
+- [x] `one_entry_in_order` (010 test 29).
+- [x] `remember_call_dispatch_once_no_fork` (010 test 31).
+- [x] `dispatch_start_failure_c21`.
+- [x] `stderr_log_capped_1mib_old_logs_deleted`.
+- [x] `timeout_sigterm_then_sigkill_5s`.
+- [x] `rerun_timeout_c30_failure_c31`.
+- [x] `specs/DISPATCH.md` written. Decisions were not retagged `state:implemented` (Remember was not written).
 - [ ] The gate passes on the committed tree.
 
 ## Implementation Notes

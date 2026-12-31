@@ -416,6 +416,26 @@ Approved. `remember: ` is the printer prefix. `warning:` marks P34-01 as a warni
 | P34-20 | `plugin hook`, when the plugins folder does not let this user create the plugin's folder (EACCES or EPERM). Stderr. Code `cannot_open`. Exit 1. Settled by Story Weaver 2026-12-24 (`decision:2026-12-24-pr92-permission-copy-wording`). | `remember: can't create the plugin's folder because you don't have permission to write in the plugins folder. Give yourself write permission on the plugins folder, then try again.` | `can't create the plugin's folder because you don't have permission to write in the plugins folder.` | `Give yourself write permission on the plugins folder, then try again.` |
 | P34-21 | `plugin hook NAME`, when `plugins/NAME` exists but is not a plugin folder (a stray file, a dangling symlink, a link to a file). Stderr. Code `invalid_argument`. Exit 1. Nothing is touched. Settled by Story Weaver 2026-12-24 (`decision:2026-12-24-pr92-stray-entry-wording`; Itay chose to name the entry, `decision:2026-12-23-pr92-stray-entry-name-it`). | `remember: "plugins/<name>" is there, but it isn't a plugin folder. Move or delete "plugins/<name>", then try again.` | `"plugins/<name>" is there, but it isn't a plugin folder.` | `Move or delete "plugins/<name>", then try again.` |
 
+## Plan 35
+
+Approved 2026-11-30 (Itay, PR #93). `remember: ` is the printer prefix. `warning:` marks a warning. Message and fix are printed together. Approved sentences that were already locked (C-01, C-17, C-20, C-22, C-31, the locked `plugin_loop_halted` line) are not in this table.
+
+| Id | Where | Code | Approved text |
+|---|---|---|---|
+| P35-01 | `remember --help`, the `dispatch` command summary. | | `Deliver queued plugin and hook events` |
+| P35-02 | Warning `plugin_dispatch_failed` (C-21), the `fix`. Stderr, and the JSON `fix`. | `plugin_dispatch_failed` | `Run 'remember dispatch' to deliver the queued events.` |
+| P35-03 | Warning `plugin_action_timeout` (C-30), the `fix`. Printed only by `plugin rerun`. | `plugin_action_timeout` | `Raise the action timeout in plugin.json, then run 'remember plugin rerun' again.` |
+| P35-04 | `remember dispatch` with an argument. Stderr. | `usage` | `dispatch takes no arguments` |
+| P35-05 | `plugin rerun` without a name and an event id. Stderr. | `usage` | `plugin rerun needs a name and an event id` |
+
+Pending (no approved sentence yet; the rebuild needs these for fail-loud paths the #93 review named):
+
+| Id | Where | Why it is pending |
+|---|---|---|
+| P35-P1 | `remember dispatch` when `<brain>.d/outbox.lock` cannot be opened (I/O, path too long). | F10: a lock failure other than busy must not exit 0 in silence. No C-xx row exists. Until Story Weaver words it, the command prints `remember: internal error` and exits 1. |
+| P35-P2 | `plugin rerun` when the dispatcher holds `outbox.lock`. | Q6: rerun must not write the outbox row under a running dispatcher. No approved "try again" sentence exists. Until then, rerun waits up to the lock timeout and then prints C-22. |
+| P35-P3 | `remember help dispatch` body. | Help lines for new verbs stay a draft (`decision:open-2026-11-20-help-text-new-verbs`). The summary P35-01 is approved. |
+
 ## Plan 23a (approved)
 
 Settled by Story Weaver, 2026-12-20 (the plan 23a question record): the `import_parse` sentence for a settings file beside a Markdown or CSV import (`"<path>" isn't a remember settings file.`, fix `Fix the settings file, then try again.`) and the README line for `--from-md`, `--from-csv` and `--from-db`.

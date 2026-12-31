@@ -11,7 +11,7 @@ The engine reads no `HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR` or `XDG_CONFIG_HO
 | Callback | Type | Called |
 |---|---|---|
 | `remember_confirm_fn` | `bool (void *ctx, const char *kind, const char *name, const char *body)` | by plugin trust (plan 33); no code calls it yet. A NULL callback never counts as a yes (`decision:g2-13`). |
-| `remember_dispatch_fn` | `void (void *ctx, const char *brain_path)` | by the dispatcher (plan 35); never called by this library yet (`decision:2026-11-11-handle-api-scope`). |
+| `remember_dispatch_fn` | `void (void *ctx, const char *brain_path)` | after a write commits, once, with the brain path (`decision:2026-11-11-handle-api-scope`). A NULL callback leaves the rows for the next CLI command or `remember brain sweep`. The engine never forks. |
 | `remember_token_fn` | `int (void *ctx, const char *helper_id, char *buf, size_t buflen)` | by the sync credential lookup (ST-3.2). |
 | `remember_progress_fn` | `int (void *ctx, const char *phase, uint64_t done, uint64_t total)` | before a write commits (§ Progress and cancel). |
 
@@ -74,7 +74,7 @@ Plan 34's plugin commands are on `main`, so `remember_call` runs the same CLI pi
 
 `plugin.warm` (`plugin`, `wait_ms`) is still a stub: it replies `{"started":[],"running":[],"skipped":[]}`. Plan 36 starts the plugins; `wait_ms` is a whole number of milliseconds and waits for nothing yet.
 
-Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, `plugin.rerun`, `plugin.reindex`, `plugin.test`) and answers `unknown_request_type`. `dispatch`, `help`, `version`, `daemon` and `settings export` have no request.
+Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, `plugin.reindex`, `plugin.test`) and answers `unknown_request_type`. `dispatch`, `help`, `version`, `daemon` and `settings export` have no request. `plugin.rerun` is on `main`.
 
 ## Errors
 
