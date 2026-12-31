@@ -2580,7 +2580,6 @@ TEST(a_rerun_that_fails_leaves_the_event_failed)
     char *out = NULL;
     char *err = NULL;
     char *id = NULL;
-    char *state = NULL;
     int round = 0;
 
     spy_reset();
@@ -2595,6 +2594,7 @@ TEST(a_rerun_that_fails_leaves_the_event_failed)
     g_spy.exit_code = 9;
     for (round = 1; round <= 2; round++) {
         const char *rerun[] = {"plugin", "rerun", "hooker", id};
+        char *state = NULL;
 
         ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
         ASSERT_STR_CONTAINS(err, "failed");
