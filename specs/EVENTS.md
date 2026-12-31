@@ -70,7 +70,7 @@ Every command that changes a memory takes `--hooks` and `--no-hooks`. Both toget
 
 H-3, [PLUGIN-PROTOCOL.md](PLUGIN-PROTOCOL.md) R3.2 to R3.11.
 
-`payload` is the `data` object with `event_id`, `event_type`, `occurred_at`, `detected_at`, `batch_id`, `cause`, `brain`, `memory`, `changes`, `truncated`, `truncated_fields` and `limits`. It has no `plugin`, `entry`, `data_dir` or `settings`: plan 35 adds those for each recipient.
+`payload` is the `data` object with `event_id`, `event_type`, `occurred_at`, `detected_at`, `batch_id`, `cause`, `brain`, `memory`, `changes`, `truncated`, `truncated_fields` and `limits`. It has no `plugin`, `entry`, `data_dir` or `settings`. The dispatcher adds those four for each recipient when it writes the event to the once-process stdin ([DISPATCH.md](DISPATCH.md)).
 
 - `occurred_at` and `detected_at` are the write time.
 - `batch_id` is one UUID for a command, made with its first row, also for a command that changes one memory (`decision:2026-11-18-plan31-grill-link-direction-batch-id`). The schema's null is never written.

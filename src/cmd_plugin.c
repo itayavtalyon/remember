@@ -6,6 +6,7 @@
 #include "commands.h"
 #include "commands_common.h"
 #include "diag.h"
+#include "dispatch.h"
 #include "events.h"
 #include "exit_codes.h"
 #include "fileio.h"
@@ -130,6 +131,11 @@ static const char *pick(bool cond, const char *yes, const char *otherwise)
 void cmd_plugin_set_host(const RememberEnv *env)
 {
     g_host = env;
+}
+
+const RememberEnv *cmd_plugin_host(void)
+{
+    return g_host;
 }
 
 /* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
@@ -626,6 +632,12 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     return rc;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, then the name
+int plugin_index_clear_untrusted(const char *brain, const char *name)
+{
+    return clear_reason(brain, name, "untrusted");
+}
+
 static char *halt_file(const char *brain)
 {
     return sided(brain, ".d/loop-halted.json");
@@ -782,6 +794,279 @@ static void warn_halts(const char *brain, const char *only)
         }
     }
     halts_free(&halts);
+}
+
+static int halt_ready(const char *brain, char **path)
+{
+    char *parent = sided(brain, ".d");
+
+    *path = halt_file(brain);
+    if (*path == NULL || parent == NULL || mkdir_ok(parent) != 0) {
+        free(parent);
+        free(*path);
+        *path = NULL;
+        return -1;
+    }
+    free(parent);
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, the plugin name, the event
+static int halt_replace_event(Halts *halts, size_t slot, const char *event_id)
+{
+    char *dup = dup_text(event_id != NULL ? event_id : "");
+
+    if (dup == NULL) {
+        return -1;
+    }
+    free(halts->events[slot]);
+    halts->events[slot] = dup;
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugin name, then the event id
+static int halt_append(Halts *halts, const char *name, const char *event_id)
+{
+    char **new_names = (char **)realloc((void *)halts->names, (halts->n + 1U) * sizeof(*new_names));
+    char **new_events =
+        (char **)realloc((void *)halts->events, (halts->n + 1U) * sizeof(*new_events));
+
+    if (new_names == NULL || new_events == NULL) {
+        // coverage: ignore - realloc OOM keeps whichever array grew
+        if (new_names != NULL) {
+            halts->names = new_names; // coverage: ignore - realloc OOM
+        }
+        // coverage: ignore - realloc OOM
+        if (new_events != NULL) {
+            halts->events = new_events; // coverage: ignore - realloc OOM
+        }
+        return -1;
+    }
+    halts->names = new_names;
+    halts->events = new_events;
+    halts->names[halts->n] = dup_text(name);
+    halts->events[halts->n] = dup_text(event_id != NULL ? event_id : "");
+    if (halts->names[halts->n] == NULL || halts->events[halts->n] == NULL) {
+        free(halts->names[halts->n]);
+        free(halts->events[halts->n]);
+        return -1;
+    }
+    halts->n++;
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, the plugin name, the event
+int plugin_loop_halt_add(const char *brain, const char *name, const char *event_id)
+{
+    char *path = NULL;
+    Halts halts;
+    size_t i = 0;
+    int rc = -1;
+    bool found = false;
+
+    if (brain == NULL || name == NULL || halt_ready(brain, &path) != 0) {
+        return -1;
+    }
+    if (read_halts(path, &halts) != 0) {
+        free(path);
+        return -1;
+    }
+    for (i = 0; i < halts.n; i++) {
+        if (strcmp(halts.names[i], name) == 0) {
+            if (halt_replace_event(&halts, i, event_id) != 0) {
+                halts_free(&halts); // coverage: ignore - OOM replacing the halt event
+                free(path);
+                return -1;
+            }
+            found = true;
+            break;
+        }
+    }
+    if (!found && halt_append(&halts, name, event_id) != 0) {
+        halts_free(&halts); // coverage: ignore - OOM appending a halt
+        free(path);
+        return -1;
+    }
+    rc = replace_file(path, write_halts_doc, &halts);
+    halts_free(&halts);
+    free(path);
+    return rc;
+}
+
+int plugin_loop_halt_clear_name(const char *brain, const char *name)
+{
+    if (brain == NULL || name == NULL) {
+        return -1;
+    }
+    return ack_halt(brain, name);
+}
+
+int plugin_loop_halt_clear_event(const char *brain, const char *event_id)
+{
+    char *path = NULL;
+    Halts halts;
+    size_t i = 0;
+    size_t kept = 0;
+    int rc = -1;
+
+    if (brain == NULL || event_id == NULL || halt_ready(brain, &path) != 0) {
+        return -1;
+    }
+    if (read_halts(path, &halts) != 0) {
+        free(path);
+        return -1;
+    }
+    for (i = 0; i < halts.n; i++) {
+        if (strcmp(halts.events[i], event_id) == 0) {
+            free(halts.names[i]);
+            free(halts.events[i]);
+            continue;
+        }
+        halts.names[kept] = halts.names[i];
+        halts.events[kept] = halts.events[i];
+        kept++;
+    }
+    halts.n = kept;
+    rc = replace_file(path, write_halts_doc, &halts);
+    halts_free(&halts);
+    free(path);
+    return rc;
+}
+
+void plugin_loop_halt_warn(const char *brain)
+{
+    if (brain != NULL) {
+        warn_halts(brain, NULL);
+    }
+}
+
+static int index_write_bytes(const char *path, char *rewritten, size_t total)
+{
+    Blob blob;
+    int rc = -1;
+
+    rewritten[total] = '\0';
+    blob.bytes = rewritten;
+    blob.len = total;
+    rc = replace_file(path, write_blob, &blob);
+    free(rewritten);
+    return rc;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the index path, then the file bytes
+static int index_splice_reason(const char *path, const char *bytes, size_t len,
+                               const JsonValue *value)
+{
+    size_t after = 0;
+    const char *quoted = "\"untrusted\"";
+    size_t qlen = 0;
+    size_t total = 0;
+    char *rewritten = NULL;
+
+    if (value->src_at + value->src_len > len) {
+        return -1;
+    }
+    after = value->src_at + value->src_len;
+    qlen = strlen(quoted);
+    total = value->src_at + qlen + (len - after);
+    rewritten = (char *)malloc(total + 1U);
+    if (rewritten == NULL) {
+        return -1;
+    }
+    memcpy(rewritten, bytes, value->src_at);
+    memcpy(rewritten + value->src_at, quoted, qlen);
+    memcpy(rewritten + value->src_at + qlen, bytes + after, len - after);
+    return index_write_bytes(path, rewritten, total);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the index path, then the file bytes
+static int index_insert_reason(const char *path, const char *bytes, size_t len)
+{
+    size_t i = len;
+    const char *ins = NULL;
+    size_t ilen = 0;
+    size_t total = 0;
+    char *rewritten = NULL;
+
+    while (i > 0U && (bytes[i - 1U] == '\n' || bytes[i - 1U] == ' ' || bytes[i - 1U] == '\t' ||
+                      bytes[i - 1U] == '\r')) {
+        i--;
+    }
+    if (i == 0U || bytes[i - 1U] != '}') {
+        return -1;
+    }
+    ins = len > 2U && bytes[1] != '}' ? ",\"disabled_reason\":\"untrusted\""
+                                      : "\"disabled_reason\":\"untrusted\"";
+    ilen = strlen(ins);
+    total = (i - 1U) + ilen + (len - (i - 1U));
+    rewritten = (char *)malloc(total + 1U);
+    if (rewritten == NULL) {
+        return -1;
+    }
+    memcpy(rewritten, bytes, i - 1U);
+    memcpy(rewritten + i - 1U, ins, ilen);
+    memcpy(rewritten + i - 1U + ilen, bytes + i - 1U, len - (i - 1U));
+    return index_write_bytes(path, rewritten, total);
+}
+
+/* Set disabled_reason to untrusted without dropping the other index.json fields (H-13.2). */
+int plugin_index_set_untrusted(const char *brain, const char *name)
+{
+    char *path = NULL;
+    char *bytes = NULL;
+    size_t len = 0;
+    int err = 0;
+    JsonValue *root = NULL;
+    const JsonValue *value = NULL;
+    int rc = -1;
+
+    if (brain == NULL || name == NULL) {
+        return -1;
+    }
+    path = index_file(brain, name);
+    if (path == NULL) {
+        return -1;
+    }
+    {
+        char *folder = plugin_data_dir(brain, name);
+        char *plugins = sided(brain, ".d/plugins");
+
+        if (folder == NULL || plugins == NULL || mkdir_ok(plugins) != 0 || mkdir_ok(folder) != 0) {
+            free(folder);
+            free(plugins);
+            free(path);
+            return -1;
+        }
+        free(folder);
+        free(plugins);
+    }
+    if (fileio_read_regular(path, (size_t)PLUGIN_JSON_MAX, &bytes, &len, &err) != 0) {
+        static const char k_new[] = "{\"disabled_reason\":\"untrusted\"}\n";
+        Blob blob = {k_new, sizeof(k_new) - 1U};
+
+        rc = err == ENOENT ? replace_file(path, write_blob, &blob) : -1;
+        free(path);
+        return rc;
+    }
+    if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
+        jsonread_free(root);
+        free(bytes);
+        free(path);
+        return -1;
+    }
+    value = obj_get(root, "disabled_reason");
+    if (value != NULL && value->type == JSON_STRING &&
+        strcmp(value->u.string.bytes, "untrusted") == 0) {
+        rc = 0;
+    } else if (value != NULL) {
+        rc = index_splice_reason(path, bytes, len, value);
+    } else {
+        rc = index_insert_reason(path, bytes, len);
+    }
+    jsonread_free(root);
+    free(bytes);
+    free(path);
+    return rc;
 }
 
 /* ---- hooks.log ------------------------------------------------------------------------------ */
@@ -3533,6 +3818,8 @@ static const char *reply_of(CliSub sub)
         return "plugin.remove";
     case CLI_SUB_PLUGIN_LOG:
         return "plugin.log";
+    case CLI_SUB_PLUGIN_RERUN:
+        return "plugin.rerun";
     case CLI_SUB_NONE:
     case CLI_SUB_UNKNOWN:
     case CLI_SUB_SETTINGS_GET:
@@ -3607,6 +3894,19 @@ int cmd_plugin(Store *store, bool json, int rest_argc, const char **rest_argv)
         return cmd_remove(store, json, argc, args);
     case CLI_SUB_PLUGIN_LOG:
         return cmd_log(store, json, argc, args);
+    case CLI_SUB_PLUGIN_RERUN:
+        if (argc != 2) {
+            err_msg(DIAG_USAGE, "plugin rerun needs a name and an event id");
+            return REMEMBER_ERR;
+        }
+        {
+            int rc = dispatch_rerun(store, args[0], args[1]);
+
+            if (rc == 0 && json && fputs("{}", app_out()) == EOF) {
+                return REMEMBER_ERR;
+            }
+            return rc;
+        }
     case CLI_SUB_NONE:
     case CLI_SUB_UNKNOWN:
     case CLI_SUB_SETTINGS_GET:

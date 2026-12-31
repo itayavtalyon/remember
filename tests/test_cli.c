@@ -652,14 +652,14 @@ TEST(cli_verbs_rights_must_match_the_engine)
     char *brain = given_row_edit("brain list", "| none | none |", "| none | read |");
     char *set = given_row_edit("settings set", "| read-write |", "| read |");
     char *bad = given_row_edit("version", "| none | none |", "| none | write |");
-    char *planned = given_row_edit("dispatch", "| read-write |", "| write |");
+    char *planned = given_row_edit("daemon", "| read-write |", "| write |");
 
     assert_mismatch(get, 2, "rights differ from the engine: `remember get`\n");
     assert_mismatch(purge, 2, "rights differ from the engine: `remember purge`\n");
     assert_mismatch(brain, 2, "rights differ from the engine: `remember brain list`\n");
     assert_mismatch(set, 2, "rights differ from the engine: `remember settings set`\n");
     assert_mismatch(bad, 3, "rights is not none, read or read-write: `remember version`\n");
-    assert_mismatch(planned, 2, "rights is not none, read or read-write: `remember dispatch`\n");
+    assert_mismatch(planned, 2, "rights is not none, read or read-write: `remember daemon`\n");
     free(get);
     free(purge);
     free(brain);
@@ -752,12 +752,12 @@ TEST(cli_verbs_columns_must_match_the_table)
     char *members = given_row_edit("get", "`id`, `key`, `bin[]` |", "`id`, `key` |");
     char *rest = given_row_edit("list", "`GET /v1/memories` |", "`GET /v1/memorys` |");
     char *mcp = given_row_edit("list", "`remember_list` |", "`remember_lst` |");
-    char *plan = given_row_edit("dispatch", "| 35 |", "| 36 |");
+    char *plan = given_row_edit("daemon", "| 39 |", "| 36 |");
     char *dash = given_row_edit("dispatch",
-                                "read-write | - | - | 35 | New top-level verb, approved in "
+                                "read-write | - | - | main | New top-level verb, approved in "
                                 "`decision:2026-11-18-dispatch-user-facing`. It drains the outbox "
                                 "of one brain, which no noun owns. | - | - |",
-                                "read-write | - | - | 35 | New top-level verb, approved in "
+                                "read-write | - | - | main | New top-level verb, approved in "
                                 "`decision:2026-11-18-dispatch-user-facing`. It drains the outbox "
                                 "of one brain, which no noun owns. | `dispatch` | `a` |");
 
@@ -765,7 +765,7 @@ TEST(cli_verbs_columns_must_match_the_table)
     assert_mismatch(members, 1, "members differ from the table: get\n");
     assert_mismatch(rest, 1, "REST route differs from the table: list\n");
     assert_mismatch(mcp, 1, "MCP tool differs from the table: list\n");
-    assert_mismatch(plan, 1, "plan differs from the table: dispatch\n");
+    assert_mismatch(plan, 1, "plan differs from the table: daemon\n");
     /* A verb the table gives no request must not have one in the spec, nor members. */
     assert_mismatch(dash, 2, "request type differs from the table: dispatch\n");
     assert_mismatch(dash, 2, "members differ from the table: dispatch\n");
