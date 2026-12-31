@@ -169,9 +169,10 @@ static int fail_open(char **error_json, const char *message, const char *fix)
 typedef struct {
     AppSaved app;
     DiagSaved diag;
+    int terminal; /* cmd_plugin's forced terminal answer */
     bool processes;
     /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
 } EngineSaved;
 
 static void engine_save(EngineSaved *saved)
@@ -179,11 +180,13 @@ static void engine_save(EngineSaved *saved)
     app_state_save(&saved->app);
     diag_state_save(&saved->diag);
     saved->processes = events_processes();
+    saved->terminal = cmd_plugin_terminal();
 }
 
 static void engine_restore(const EngineSaved *saved)
 {
     events_set_processes(saved->processes);
+    cmd_plugin_set_terminal(saved->terminal);
     diag_state_restore(&saved->diag);
     app_state_restore(&saved->app);
 }
@@ -557,7 +560,6 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
                 ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
                 : dispatch_request(h, r);
     jsonread_free(req.root);
-    cmd_plugin_set_terminal(-1);
     engine_restore(&saved);
     if (rc_out != NULL) {
         *rc_out = rc;
