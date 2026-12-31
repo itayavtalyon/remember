@@ -2212,13 +2212,18 @@ TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
     char *reply = NULL;
     char host[512];
     char second[512];
+    char last[512];
+    char last_id[600];
 
     given_fixture(&f);
     dir = dir_of_path(f.brain);
+    (void)snprintf(last, sizeof(last), "%s/last.db", dir);
+    (void)snprintf(last_id, sizeof(last_id), "%s.d/device_id", last);
     (void)snprintf(host, sizeof(host), "%s/host.db", dir);
     (void)snprintf(second, sizeof(second), "%s/second.db", dir);
     given_due_memory(&f, f.brain);
     given_due_memory(&f, second);
+    given_due_memory(&f, last);
     f.env.progress = progress_log;
     f.env.callback_ctx = &log;
     ASSERT_EQ_INT(remember_open(&f.env, host, &h, &error_json), 0);
@@ -2232,14 +2237,17 @@ TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
     assert_marked(second, "0");
     log.calls = 0;
     log.cancel_at = 2;
+    /* An open writes a missing id file, so this file shows whether the last brain was opened. */
+    ASSERT_EQ_INT(unlink(last_id), 0);
     reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
     ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
     free(reply);
+    ASSERT_TRUE(access(last_id, F_OK) != 0);
     assert_marked(f.brain, "1");
     assert_marked(second, "0");
     log.cancel_at = 0;
     reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
-    ASSERT_STR_CONTAINS(reply, "\"expired\":1");
+    ASSERT_STR_CONTAINS(reply, "\"expired\":2");
     free(reply);
     assert_marked(second, "1");
     free(dir);
@@ -2311,6 +2319,15 @@ TEST(call_progress_cancel_keeps_the_device_id)
     after = call(h, REQ("device.get", "{}"));
     ASSERT_TRUE(strcmp(after, before) != 0);
     free(after);
+    /* Progress is asked again after device.new: here for the sweep that follows a command. */
+    free(call(h, REQ("memory.add", "{\"body\":\"due\"}")));
+    free(harness_sqlite_query_line(
+        f.brain, "UPDATE entries SET expires_at = '2020-01-01T00:00:00.000Z' RETURNING local_id;"));
+    log.calls = 0;
+    log.cancel_at = 2;
+    free(call(h, REQ("device.new", "{}")));
+    ASSERT_EQ_INT(log.calls, 2);
+    assert_marked(f.brain, "0");
     free(before);
     remember_close(h);
     fixture_free(&f);
@@ -2334,7 +2351,8 @@ TEST(plugin_log_refuses_follow)
     ASSERT_STR_CONTAINS(reply, "the member \\\"follow\\\" must be false.");
     free(reply);
     reply = call(h, REQ("plugin.log", "{\"name\":\"hooker\",\"follow\":false}"));
-    ASSERT_STR_CONTAINS(reply, "\"type\":\"plugin.log.result\",\"data\":");
+    ASSERT_STREQ(reply, "{\"format\":\"remember-message\",\"version\":1,\"type\":"
+                        "\"plugin.log.result\",\"data\":{\"entries\":[]}}\n");
     free(reply);
     remember_close(h);
     fixture_free(&f);

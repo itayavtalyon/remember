@@ -27,7 +27,8 @@ typedef void (*remember_dispatch_fn)(void *ctx, const char *brain_path);
    non-empty string with no control byte, inside buflen. Any other return, or a bad buffer, means
    no token. buf is never NULL and starts zeroed. A NULL callback means no token. */
 typedef int (*remember_token_fn)(void *ctx, const char *helper_id, char *buf, size_t buflen);
-/* Called just before a write transaction commits. A non-zero return cancels that write. */
+/* Called just before a write transaction commits, and before device.new writes the new id. A
+   non-zero return cancels that write. */
 typedef int (*remember_progress_fn)(void *ctx, const char *phase, uint64_t done, uint64_t total);
 
 /* RememberEnv::flags */

@@ -1076,7 +1076,7 @@ static int sweep_listed_brain(const void *ctx, const char *path, size_t *marked)
              : STORE_ERR_INTERNAL;
     if (st == STORE_OK) {
         finish_events(s, &cev, 0);
-    } else if (!call_cancelled()) {
+    } else {
         (void)diag_sweep_failed(path);
     }
     store_close(s);
