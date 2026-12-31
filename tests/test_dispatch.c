@@ -2255,7 +2255,8 @@ TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two)
 
 /* A plugin whose action adds a memory with the real CLI in its first run, and writes the depth of
    every run to <db>.depths. The add starts no dispatcher of its own: the one that runs it goes on
-   with the new event. */
+   with the new event. It runs beside the brain, because a coverage build leaves a profile in its
+   working directory, and a new file in the plugin folder ends the trust. */
 static void install_writer(void)
 {
     char doc[8192];
@@ -2267,7 +2268,7 @@ static void install_writer(void)
              "\"plugin_version\":\"1.0.0\",\"protocol\":1,\"actions\":[{\"name\":\"go\","
              "\"events\":[\"memory.*\"],\"run\":{\"command\":[\"/bin/sh\",\"-c\","
              "\"echo $REMEMBER_HOOK_DEPTH $REMEMBER_EVENT >> $REMEMBER_DB.depths; "
-             "[ $REMEMBER_HOOK_DEPTH = 1 ] || exit 0; "
+             "[ $REMEMBER_HOOK_DEPTH = 1 ] || exit 0; cd ${REMEMBER_DB%%/*}; "
              "REMEMBER_TEST_NO_DISPATCH=1 %s add child-of-$REMEMBER_ID; exit 0\"]}}]}",
              bin);
     write_hooker(doc);
