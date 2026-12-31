@@ -2304,8 +2304,14 @@ TEST(a_manifest_with_another_plugins_name_is_untrusted)
     ASSERT_EQ_INT(preflight_open("hooker", &plugin), 0);
     ASSERT_EQ_INT(preflight_command(&plugin, preflight_action(&plugin, "go"), path, sizeof(path)),
                   PREFLIGHT_OK);
-    preflight_close(&plugin);
     manifest = harness_hooker_manifest_path();
+    /* A symlink in the folder cannot be hashed: not the code that was allowed. */
+    snprintf(dir, sizeof(dir), "%s.lnk", manifest);
+    ASSERT_EQ_INT(symlink("/bin/sh", dir), 0);
+    ASSERT_EQ_INT(preflight_command(&plugin, preflight_action(&plugin, "go"), path, sizeof(path)),
+                  PREFLIGHT_UNTRUSTED);
+    ASSERT_EQ_INT(unlink(dir), 0);
+    preflight_close(&plugin);
     text = harness_read_file(manifest, &len);
     ASSERT_TRUE(text != NULL);
     at = strstr(manifest, "/hooker/plugin.json");
@@ -2915,6 +2921,14 @@ TEST(a_manifest_swapped_after_the_parse_is_untrusted)
     free(db);
 }
 
+static int start_fails(DispatchJob *job, int *handle, void *ctx)
+{
+    (void)job;
+    *handle = -1;
+    (void)ctx;
+    return -1;
+}
+
 /* The sweep after a command queues memory.expired. */
 TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatch)
 {
@@ -2943,6 +2957,23 @@ TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatc
     drop_capture(&err);
     ASSERT_EQ_INT(g_spy.calls, 2);
 
+    /* A start that fails after the sweep is said too. */
+    enable_and_add(db, "three");
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    sql_exec(db, k_expire);
+    dispatch_set_spawn(start_fails, spy_poll, &g_spy);
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 1);
+    ASSERT_STR_CONTAINS(err, "internal error");
+    drop_capture(&out);
+    drop_capture(&err);
+    use_spy();
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    g_spy.calls = 2;
+
     enable_and_add(db, "two");
     ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
     drop_capture(&out);
@@ -2957,6 +2988,163 @@ TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatc
     drop_capture(&out);
     drop_capture(&err);
     ASSERT_EQ_INT(g_host_calls, 1);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+static bool say_yes(void *ctx, const char *kind, const char *name, const char *body)
+{
+    (void)ctx;
+    (void)kind;
+    (void)name;
+    (void)body;
+    return true;
+}
+
+/* A plugin under development lives outside the plugins folder: trust.json names its folder. */
+TEST(a_dev_plugin_outside_the_plugins_folder_runs)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *manifest = NULL;
+    char *text = NULL;
+    char data[4096];
+    char folder[4096];
+    char path[4096];
+    size_t len = 0;
+    PluginTrustInstalled installed;
+    RememberEnv env;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    manifest = harness_hooker_manifest_path();
+    text = harness_read_file(manifest, &len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_EQ_INT(unlink(manifest), 0);
+    snprintf(folder, sizeof(folder), "%s/work", root);
+    snprintf(path, sizeof(path), "%s/plugin.json", folder);
+    harness_write_file(path, text);
+    snprintf(data, sizeof(data), "%s/remember", root);
+    memset(&env, 0, sizeof(env));
+    env.confirm = say_yes;
+    ASSERT_EQ_INT(plugin_trust_load_folder(folder, "hooker", PLUGIN_TRUST_KIND_PLUGIN,
+                                           getenv("PATH"), &installed),
+                  PLUGIN_TRUST_OK);
+    installed.subject.dev = true;
+    ASSERT_EQ_INT(plugin_trust_allow(data, &env, &installed.subject, "2026-11-22T10:00:00.000Z"),
+                  PLUGIN_TRUST_OK);
+    plugin_trust_installed_free(&installed);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_STREQ(g_spy.cwds[0], folder);
+    free(text);
+    free(manifest);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* index.json still says untrusted from a moment when the check failed: an upgrade that waited for
+   the user's yes, or another PATH. The check passes now, so the plugin runs and the reason goes. */
+TEST(an_old_untrusted_reason_does_not_keep_a_trusted_plugin_off)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *index = NULL;
+    char *body = NULL;
+    size_t len = 0;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    index = harness_side_path(db, ".d/plugins/hooker/index.json");
+    harness_write_file(index, "{\"keep\":1,\"disabled_reason\":\"untrusted\"}");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    body = harness_read_file(index, &len);
+    ASSERT_TRUE(body != NULL);
+    ASSERT_STR_CONTAINS(body, "\"disabled_reason\":null");
+    ASSERT_STR_CONTAINS(body, "\"keep\":1");
+    free(body);
+    /* A crash loop is not about trust: it stays. */
+    enable_and_add(db, "body");
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    store_close(s);
+    free(index);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* A dispatcher holds the outbox. A command that finds a refused plugin says so and writes nothing:
+   its copy of the recipients is older than what the dispatcher saves. */
+TEST(a_refusal_beside_a_running_dispatcher_does_not_write_the_row)
+{
+    char *root = NULL;
+    char *db = NULL;
+    int fd = -1;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    given_hooker_changed_since_trust();
+    ASSERT_EQ_INT(dispatch_lock(db, 0, &fd), 0);
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_after_write(s), 0);
+    assert_first_state(db, "pending");
+    dispatch_unlock(fd);
+    ASSERT_EQ_INT(dispatch_after_write(s), 0);
+    assert_first_state(db, "failed");
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(an_event_of_a_removed_plugin_is_dropped_after_a_week)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *count = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    /* g_now is 2023-11-14T22:13:20Z. */
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-11-08T22:13:00.000Z', recipients = "
+                 "'[{\"entry\":\"plugin/gone/go\",\"state\":\"pending\"}]';");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    assert_first_state(db, "pending");
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-11-07T22:13:00.000Z';");
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    count = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(count, "0");
+    free(count);
+    ASSERT_EQ_INT(g_spy.calls, 0);
     spy_reset();
     harness_remove_tree(root);
     free(root);
@@ -3027,6 +3215,10 @@ void register_dispatch_tests(void)
     RUN_TEST(a_brain_deleted_during_the_sleep_ends_the_dispatcher);
     RUN_TEST(a_manifest_swapped_after_the_parse_is_untrusted);
     RUN_TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatch);
+    RUN_TEST(a_dev_plugin_outside_the_plugins_folder_runs);
+    RUN_TEST(an_old_untrusted_reason_does_not_keep_a_trusted_plugin_off);
+    RUN_TEST(a_refusal_beside_a_running_dispatcher_does_not_write_the_row);
+    RUN_TEST(an_event_of_a_removed_plugin_is_dropped_after_a_week);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-pipe,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)

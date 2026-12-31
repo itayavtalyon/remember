@@ -12,6 +12,7 @@
 #include "output.h"
 #include "plugin_manifest.h" // IWYU pragma: keep
 #include "plugin_settings.h"
+#include "plugin_trust.h"
 #include "preflight.h"
 #include "remember.h"
 #include "run_env.h"
@@ -1105,23 +1106,31 @@ static void free_argv(char **argv);
 
 /* The pre-flight refused this recipient (H-6.2): C-17 for a trust failure, C-20 for a
    missing or non-executable command, and a failed line in the hooks log. */
-static void preflight_refused(const char *brain, const PreflightPlugin *loaded, const char *plugin,
-                              const char *action, const char *command, PreflightStatus st,
-                              const Recip *recip, const Payload *facts)
+static void warn_refused(const PreflightPlugin *loaded, const char *plugin, const char *command,
+                         PreflightStatus st)
 {
     if (st == PREFLIGHT_UNTRUSTED) {
         (void)diag_plugin_untrusted_warning(plugin);
-        (void)plugin_index_set_untrusted(brain, plugin);
     } else {
         (void)diag_plugin_preflight_failed(loaded->word, plugin,
                                            command[0] != '\0' ? command : loaded->folder,
                                            st == PREFLIGHT_MISSING);
     }
+}
+
+static void preflight_refused(const char *brain, const PreflightPlugin *loaded, const char *plugin,
+                              const char *action, const char *command, PreflightStatus st,
+                              const Recip *recip, const Payload *facts)
+{
+    warn_refused(loaded, plugin, command, st);
+    if (st == PREFLIGHT_UNTRUSTED) {
+        (void)plugin_index_set_untrusted(brain, plugin);
+    }
     log_line(brain, plugin, action, facts->event_type, "failed", "", recip->entry, facts->event_id,
              facts->memory_id, 0, facts->depth);
 }
 
-enum { BUILD_READY = 0, BUILD_SKIP = 1, BUILD_REFUSED = 2 };
+enum { BUILD_READY = 0, BUILD_SKIP = 1, BUILD_REFUSED = 2, BUILD_ABSENT = 3 };
 
 /* The brain as an absolute path, as the event names it. The process runs in another folder, where
    a relative path is another file. Symlinks stay: <brain>.d is beside the path that was given. */
@@ -1133,6 +1142,31 @@ static const char *brain_of(const Store *store, char *buf, size_t cap)
 /* The plugin registry as it is now. A dispatcher can live for days, and a plugin that was
    installed after it started is an unknown setting to the registry it opened with. *own is the
    registry that the last call loaded, or NULL. A folder that cannot be read leaves the last one. */
+static bool load_dev_settings(SettingsRegistry *reg)
+{
+    char data[REMEMBER_PATH_MAX];
+    char err[64];
+    char **folders = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    bool ok = true;
+
+    err[0] = '\0';
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
+        return false;
+    }
+    n = plugin_trust_dev_folders(data, &folders);
+    if (n == (size_t)-1) {
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        ok = plugin_settings_load_dev(folders[i], reg, NULL) == PLUGIN_SETTINGS_OK && ok;
+        free(folders[i]);
+    }
+    free((void *)folders);
+    return ok;
+}
+
 static void reload_registry(Store *store, SettingsRegistry **own)
 {
     char plugins[REMEMBER_PATH_MAX];
@@ -1144,7 +1178,8 @@ static void reload_registry(Store *store, SettingsRegistry **own)
         return;
     }
     fresh = settings_registry_new();
-    ok = fresh != NULL && plugin_settings_load(plugins, fresh, &sys) == PLUGIN_SETTINGS_OK;
+    ok = fresh != NULL && plugin_settings_load(plugins, fresh, &sys) == PLUGIN_SETTINGS_OK &&
+         load_dev_settings(fresh);
     if (ok) {
         SettingsRegistry *last = *own;
 
@@ -1192,8 +1227,10 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     }
     act = preflight_action(&loaded, action);
     if (loaded.absent || (act != NULL && act->run.persistent)) {
+        const int why = loaded.absent ? BUILD_ABSENT : BUILD_SKIP;
+
         preflight_close(&loaded);
-        return BUILD_SKIP;
+        return why;
     }
     st =
         act == NULL ? PREFLIGHT_MISSING : preflight_command(&loaded, act, command, sizeof(command));
@@ -1244,6 +1281,12 @@ static int build_job(Store *store, const char *brain, const char *payload, const
                 const JsonValue *reason = member(root, "disabled_reason");
 
                 off = reason != NULL && reason->type != JSON_NULL;
+                /* The check above has just passed, so this reason is out of date: an upgrade that
+                   was allowed since, trust given in another brain, or another PATH. */
+                if (off && reason->type == JSON_STRING &&
+                    strcmp(reason->u.string.bytes, "untrusted") == 0) {
+                    off = plugin_index_clear_untrusted(brain, plugin) != 0;
+                }
             }
             jsonread_free(root);
             free(bytes);
@@ -1414,7 +1457,7 @@ static bool already_checked(char (*checked)[EVENT_HOOK_CAP], size_t n, const cha
     return false;
 }
 
-static int preflight_rows(Store *store, const char *brain)
+static int preflight_listed(Store *store, const char *brain, bool locked)
 {
     /* The trust check hashes the plugin and its interpreter: once for an entry in one pass, not
        once for each queued event. The check right before each start is not shared. */
@@ -1482,6 +1525,13 @@ static int preflight_rows(Store *store, const char *brain)
                 preflight_close(&loaded);
                 continue;
             }
+            if (!locked) {
+                /* A dispatcher works on these rows: it refuses this one itself, and a write here
+                   would put back what it has just saved. The user still hears why. */
+                warn_refused(&loaded, plugin, path, st);
+                preflight_close(&loaded);
+                continue;
+            }
             recips[r].state = OUTBOX_FAILED;
             recips[r].backoff_s = 0;
             recips[r].has_retry = false;
@@ -1501,6 +1551,31 @@ static int preflight_rows(Store *store, const char *brain)
     }
     store_outbox_free(rows, n);
     return 0;
+}
+
+/* 0, or -1 when a row cannot be read or saved, or the lock file cannot be opened. */
+static int preflight_rows(Store *store, const char *brain)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    int fd = -1;
+    int held = 0;
+    int rc = 0;
+
+    if (store_outbox_list(store, &rows, &n) != STORE_OK) {
+        return -1;
+    }
+    store_outbox_free(rows, n);
+    if (n == 0U) {
+        return 0; /* nothing queued: no lock file beside a brain that has no plugins */
+    }
+    held = dispatch_lock(brain, 0, &fd);
+    if (held == -1) {
+        return -1;
+    }
+    rc = preflight_listed(store, brain, held == 0);
+    dispatch_unlock(fd);
+    return rc;
 }
 
 /* The entry's plugin is not one of this data dir: no dispatcher started here can run it. */
@@ -1642,6 +1717,41 @@ static int complete_lane(Store *store, const char *brain, const Lane *lane, cons
     return rc;
 }
 
+/* The rows in the order they run: local, then sync, then import, each in rowid order. Heap, or
+   NULL when memory runs out. */
+static size_t *local_first(const StoreOutboxRow *rows, size_t n)
+{
+    enum { RANKS = 3 };
+    size_t *order = (size_t *)malloc((n + 1U) * sizeof(*order));
+    int *ranks = (int *)malloc((n + 1U) * sizeof(*ranks));
+    size_t used = 0;
+    size_t i = 0;
+    int rank = 0;
+
+    if (order == NULL || ranks == NULL) {
+        free(order);
+        free(ranks);
+        return NULL;
+    }
+    for (i = 0; i < n; i++) {
+        Payload facts;
+
+        payload_clear(&facts);
+        (void)parse_payload(rows[i].payload, &facts);
+        ranks[i] = origin_rank(facts.origin);
+        payload_free(&facts);
+    }
+    for (rank = 0; rank < RANKS; rank++) {
+        for (i = 0; i < n; i++) {
+            if (ranks[i] == rank) {
+                order[used++] = i;
+            }
+        }
+    }
+    free(ranks);
+    return order;
+}
+
 static bool same_file(const char *path, const struct stat *before)
 {
     struct stat now;
@@ -1717,43 +1827,11 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
             rc = -1; // coverage: ignore - list failed after preflight already listed
             break;
         }
-        order = (size_t *)malloc((n > 0U ? n : 1U) * sizeof(*order));
+        order = local_first(rows, n);
         if (order == NULL) {
             store_outbox_free(rows, n);
             rc = -1; // coverage: ignore - OOM
             break;
-        }
-        for (i = 0; i < n; i++) {
-            order[i] = i;
-        }
-        for (i = 1; i < n; i++) {
-            size_t slot = i;
-            Payload facts;
-            int rank = 0;
-
-            payload_clear(&facts);
-            (void)parse_payload(rows[order[slot]].payload, &facts);
-            rank = origin_rank(facts.origin);
-            payload_free(&facts);
-            while (slot > 0U) {
-                Payload prev;
-                int prev_rank = 0;
-
-                payload_clear(&prev);
-                (void)parse_payload(rows[order[slot - 1U]].payload, &prev);
-                prev_rank = origin_rank(prev.origin);
-                payload_free(&prev);
-                if (prev_rank <= rank) {
-                    break;
-                }
-                {
-                    size_t tmp = order[slot];
-
-                    order[slot] = order[slot - 1U];
-                    order[slot - 1U] = tmp;
-                }
-                slot--;
-            }
         }
         for (i = 0; i < n && !abandon; i++) {
             StoreOutboxRow *row = &rows[order[i]];
@@ -1823,6 +1901,11 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
                     int built = build_job(store, brain, row->payload, &facts, &recips[r], false,
                                           &job, &env, &argv);
 
+                    /* An event whose plugin was removed, or is only in another data dir, waits as
+                       long as a failed one is kept. */
+                    if (built == BUILD_ABSENT && age >= (long long)OUTBOX_DROP_DAYS) {
+                        built = BUILD_REFUSED;
+                    }
                     if (built == BUILD_REFUSED && refuse_run(&recips[r], &facts, age, now, &step)) {
                         changed = true;
                         if (step.delete_row) {

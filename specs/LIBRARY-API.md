@@ -11,7 +11,7 @@ The engine reads no `HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR` or `XDG_CONFIG_HO
 | Callback | Type | Called |
 |---|---|---|
 | `remember_confirm_fn` | `bool (void *ctx, const char *kind, const char *name, const char *body)` | by plugin trust (plan 33); no code calls it yet. A NULL callback never counts as a yes (`decision:g2-13`). |
-| `remember_dispatch_fn` | `void (void *ctx, const char *brain_path)` | after a write commits, once, with the brain path (`decision:2026-11-11-handle-api-scope`). A NULL callback leaves the rows for the next CLI command or `remember brain sweep`. The engine never forks. |
+| `remember_dispatch_fn` | `void (void *ctx, const char *brain_path)` | once after a call that opened the brain, a read or a failed call included, when an event waits to be delivered; with the brain path (`decision:2026-11-11-handle-api-scope`). A NULL callback leaves the rows for the next CLI command or `remember brain sweep`. The engine never forks. |
 | `remember_token_fn` | `int (void *ctx, const char *helper_id, char *buf, size_t buflen)` | by the sync credential lookup (ST-3.2). |
 | `remember_progress_fn` | `int (void *ctx, const char *phase, uint64_t done, uint64_t total)` | before a write commits (§ Progress and cancel). |
 

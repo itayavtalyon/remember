@@ -46,6 +46,9 @@ void plugin_loop_halt_warn(const char *brain);
 
 /* disabled_reason untrusted in <brain>.d/plugins/<name>/index.json (H-9.5). */
 int plugin_index_set_untrusted(const char *brain, const char *name);
+/* Set an "untrusted" disabled_reason to null: the trust check passes again. Any other reason
+   stays. 0, or -1 when index.json could not be read or written. */
+int plugin_index_clear_untrusted(const char *brain, const char *name);
 
 #ifdef REMEMBER_TEST_HOOKS
 /* Test-only: the clock read after n more succeed fails (0 = the next one); -1 turns it off. */

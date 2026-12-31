@@ -228,7 +228,6 @@ DEFENSIVE = re.compile(
     |^\s*store_outbox_free\s*\(
     |^\s*outbox_row_clear\s*\(
     |^\s*_exit\s*\(
-    |^\s*return\s+PREFLIGHT_
     |^\s*vv_pairs_free\s*\(
     |^\s*import_row_free\s*\(
     |^\s*(free_items|free_members|free_value|free_tags)\s*\(   # plan 23: error-tail cleanup

@@ -1038,7 +1038,8 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
             (void)dispatch_after_write(s);
         } else if (fn_rc == 0 && dispatch_run(s) != 0) {
             /* The sweep's events, which came after the drain. */
-            fn_rc = REMEMBER_ERR; // coverage: ignore - the drain just before this one worked
+            err_msg(DIAG_INTERNAL, "internal error");
+            fn_rc = REMEMBER_ERR;
         }
         rc = fn_rc;
     }

@@ -626,6 +626,12 @@ static int clear_reason(const char *brain, const char *name, const char *only)
     return rc;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, then the name
+int plugin_index_clear_untrusted(const char *brain, const char *name)
+{
+    return clear_reason(brain, name, "untrusted");
+}
+
 static char *halt_file(const char *brain)
 {
     return sided(brain, ".d/loop-halted.json");

@@ -233,11 +233,12 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
     if (path != NULL && cap > 0U) {
         path[0] = '\0';
     }
-    if (plugin == NULL || entry == NULL || entry->run.argc == 0U || path == NULL) {
-        return PREFLIGHT_MISSING;
+    if (plugin == NULL || plugin->manifest == NULL || entry == NULL || entry->run.argc == 0U ||
+        path == NULL) {
+        return PREFLIGHT_MISSING; // coverage: ignore - callers pass an action of this manifest
     }
     if (command_path(plugin->folder, entry->run.argv[0], path, cap) != 0) {
-        return PREFLIGHT_ERROR;
+        return PREFLIGHT_ERROR; // coverage: ignore - a path past PATH_MAX, refused at the install
     }
     if (stat(path, &st) != 0) {
         return PREFLIGHT_MISSING;
@@ -247,10 +248,7 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
     }
     err[0] = '\0';
     if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
-        return PREFLIGHT_ERROR;
-    }
-    if (plugin->manifest == NULL) {
-        return PREFLIGHT_MISSING;
+        return PREFLIGHT_ERROR; // coverage: ignore - preflight_open resolved it already
     }
     /* The trust record of the plugin that this folder is installed as. The name in plugin.json is
        part of what is checked: another trusted plugin's name there must not vouch for this code. */
@@ -262,11 +260,9 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
         return PREFLIGHT_OK;
     }
     if (trust == PLUGIN_TRUST_OOM) {
-        return PREFLIGHT_ERROR;
+        return PREFLIGHT_ERROR; // coverage: ignore - OOM
     }
-    if (trust == PLUGIN_TRUST_UNTRUSTED || trust == PLUGIN_TRUST_UNREADABLE) {
-        return PREFLIGHT_UNTRUSTED;
-    }
-    return PREFLIGHT_MISSING;
+    /* A folder that cannot be hashed any more counts too: it could when the user allowed it. */
+    return PREFLIGHT_UNTRUSTED;
 }
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,misc-include-cleaner,readability-implicit-bool-conversion)
