@@ -58,6 +58,29 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
     free(db);
 }
 
+/* Itay chose to leave the hyphen warning as it is: a word with a hyphen is found by the prefix
+   part, and the raw part reads "CA-Q05" as CA minus the column Q05, so the result carries
+   raw_query_ignored. This pins today's behaviour; it changes nothing. */
+TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "CA-Q05 is the open question"};
+    const char *const args[] = {"--json", "search", "CA-Q05"};
+    CmdResult r;
+
+    given_add(db, note, COUNT_OF(note));
+    r = run_remember(db, args, COUNT_OF(args), NULL);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    ASSERT_STR_CONTAINS(r.out, "\"count\":1,");
+    ASSERT_STR_CONTAINS(r.out, "\"body\":\"CA-Q05 is the open question\"");
+    ASSERT_STR_CONTAINS(r.out, "\"warnings\":[{\"code\":\"raw_query_ignored\",\"message\":"
+                               "\"no such column: Q05\",\"fix\":\"Check the quotes and "
+                               "operators in your query, or search with plain words.\"}]");
+    cmd_result_free(&r);
+    free(db);
+}
+
 /* E2 verification / E3.1 / E3.3: no search input fails, and none prints
    the retired "invalid search query". "--" passes -x as text
    (decision:plan18-dash-query-needs-double-dash). */
@@ -393,6 +416,7 @@ TEST(union_search_dash_query_without_double_dash_is_an_unknown_option)
 void register_union_search_tests(void)
 {
     RUN_TEST(union_search_unparseable_raw_part_is_a_json_warning);
+    RUN_TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column);
     RUN_TEST(union_search_no_input_fails);
     RUN_TEST(union_search_long_query_succeeds);
     RUN_TEST(union_search_deep_nesting_is_a_warning);
