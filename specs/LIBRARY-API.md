@@ -74,7 +74,7 @@ Plan 34's plugin commands are on `main`, so `remember_call` runs the same CLI pi
 
 `plugin.warm` (`plugin`, `wait_ms`) is still a stub: it replies `{"started":[],"running":[],"skipped":[]}`. Plan 36 starts the plugins; `wait_ms` is a whole number of milliseconds and waits for nothing yet.
 
-Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, `plugin.reindex`, `plugin.test`) and answers `unknown_request_type`. `dispatch`, `help`, `version`, `daemon` and `settings export` have no request. `plugin.rerun` is on `main`.
+Every other request of `specs/API-SURFACE.md` that is not on `main` is reserved (`memory.archive`, `memory.unarchive`, `sync.pull`, `sync.peers`, `daemon.install`, `plugin.reindex`, `plugin.test`) and answers `unknown_request_type`. `dispatch`, `plugin rerun`, `help`, `version`, `daemon` and `settings export` have no request: the first two start plugin processes, and the engine never forks inside a host.
 
 ## Errors
 

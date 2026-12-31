@@ -5,6 +5,7 @@
 #include "harness.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
+#include "preflight.h"
 #include "process_env.h"
 #include "register.h"
 #include "remember.h"
@@ -31,7 +32,7 @@
 #include <unistd.h>
 
 /* Plan 35. The fake spawn stands in for fork; dispatch_execute is the real one. */
-// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-pipe,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
 
 enum { SPY_CAP = 8, SPY_TEXT = 160 };
 
@@ -50,6 +51,7 @@ typedef struct {
     char causes[SPY_CAP][SPY_TEXT];
     char depths[SPY_CAP][32];
     char argv0[SPY_CAP][SPY_TEXT];
+    char cwds[SPY_CAP][SPY_TEXT];
     char bodies_checked[SPY_TEXT];
 } Spy;
 
@@ -125,6 +127,7 @@ static void spy_record(Spy *spy, const DispatchJob *job)
     snprintf(spy->causes[spy->calls], SPY_TEXT, "%s", spy_text(cause));
     snprintf(spy->depths[spy->calls], 32, "%s", spy_text(depth));
     snprintf(spy->argv0[spy->calls], SPY_TEXT, "%s", argv0);
+    snprintf(spy->cwds[spy->calls], SPY_TEXT, "%s", spy_text(job->cwd));
     spy->started_at[spy->calls] = g_now;
 }
 
@@ -2245,6 +2248,495 @@ TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two)
     free(db);
 }
 
+/* The trust hash looks "main.sh" up in the plugin folder, so the run must too: in the user's
+   folder the same word names another file. */
+TEST(an_action_without_a_working_directory_runs_in_the_plugin_folder)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *folder = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    folder = harness_hooker_manifest_path();
+    snprintf(folder + strlen(folder) - strlen("plugin.json"), strlen("plugin.json") + 1U,
+             "main.sh");
+    harness_write_file(folder, "exit 0\n");
+    harness_install_hooker("{\"name\":\"go\",\"events\":[\"memory.*\"],\"run\":{\"command\":["
+                           "\"/bin/sh\",\"main.sh\"]}}");
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    folder[strlen(folder) - strlen("/main.sh")] = '\0';
+    ASSERT_STREQ(g_spy.cwds[0], folder);
+    free(folder);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* plugin.json in the folder "evil" says it is hooker, which the user allowed. */
+TEST(a_manifest_with_another_plugins_name_is_untrusted)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *manifest = NULL;
+    char *text = NULL;
+    char *at = NULL;
+    char dir[4096];
+    char path[4096];
+    size_t len = 0;
+    PreflightPlugin plugin;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    process_env_enter(&g_engine);
+    ASSERT_EQ_INT(preflight_open("hooker", &plugin), 0);
+    ASSERT_EQ_INT(preflight_command(&plugin, preflight_action(&plugin, "go"), path, sizeof(path)),
+                  PREFLIGHT_OK);
+    preflight_close(&plugin);
+    manifest = harness_hooker_manifest_path();
+    text = harness_read_file(manifest, &len);
+    ASSERT_TRUE(text != NULL);
+    at = strstr(manifest, "/hooker/plugin.json");
+    ASSERT_TRUE(at != NULL);
+    *at = '\0';
+    snprintf(dir, sizeof(dir), "%s/evil", manifest);
+    ASSERT_EQ_INT(mkdir(dir, 0700), 0);
+    snprintf(path, sizeof(path), "%s/plugin.json", dir);
+    harness_write_file(path, text);
+    ASSERT_EQ_INT(preflight_open("evil", &plugin), 0);
+    ASSERT_TRUE(plugin.manifest != NULL);
+    ASSERT_EQ_INT(preflight_command(&plugin, preflight_action(&plugin, "go"), path, sizeof(path)),
+                  PREFLIGHT_UNTRUSTED);
+    preflight_close(&plugin);
+    free(text);
+    free(manifest);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* One pending event, a trigger that refuses a write to the outbox, and one dispatcher. */
+static void run_with_refused_write(const char *trigger, int want_calls)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *count = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    sql_exec(db, trigger);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, want_calls);
+    count = harness_sqlite_query_line(db, "SELECT count(*) FROM outbox;");
+    ASSERT_STREQ(count, "1");
+    free(count);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(a_brain_that_cannot_be_written_starts_no_run)
+{
+    run_with_refused_write("CREATE TRIGGER no_update BEFORE UPDATE ON outbox BEGIN "
+                           "SELECT RAISE(ABORT, 'no'); END;",
+                           0);
+}
+
+TEST(a_result_that_cannot_be_saved_ends_the_drain_after_one_run)
+{
+    run_with_refused_write("CREATE TRIGGER no_delete BEFORE DELETE ON outbox BEGIN "
+                           "SELECT RAISE(ABORT, 'no'); END;",
+                           1);
+}
+
+/* The outbox read fails on its second row: one row was copied, none past it. */
+TEST(an_outbox_read_that_fails_midway_frees_what_it_read)
+{
+    char *root = NULL;
+    char *db = NULL;
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "one");
+    enable_and_add(db, "two");
+    s = open_db(db);
+    sql_exec(db, "UPDATE outbox SET payload = zeroblob(8) WHERE rowid = (SELECT max(rowid) FROM "
+                 "outbox);");
+    sql_exec(db, "ALTER TABLE outbox RENAME TO outbox_real; CREATE VIEW outbox AS SELECT rowid, "
+                 "event_id, seq, type, CASE WHEN typeof(payload) = 'blob' THEN "
+                 "abs(-9223372036854775807 - 1) ELSE payload END AS payload, recipients, "
+                 "created_at FROM outbox_real;");
+    ASSERT_TRUE(store_outbox_list(s, &rows, &n) != STORE_OK);
+    ASSERT_TRUE(rows == NULL);
+    store_close(s);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* Another dispatcher waits for this brain's retries: this one leaves the row and ends. */
+TEST(a_second_dispatcher_does_not_wait_beside_the_first)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *path = NULL;
+    char *state = NULL;
+    struct flock whole = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    int ready[2];
+    int done[2];
+    char byte = 0;
+    int status = 0;
+    pid_t pid = 0;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    path = harness_side_path(db, ".d/outbox.sleep.lock");
+    ASSERT_EQ_INT(pipe(ready), 0);
+    ASSERT_EQ_INT(pipe(done), 0);
+    pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        int fd = open(path, O_RDWR | O_CREAT, 0600);
+
+        (void)close(done[1]);
+        if (fd < 0 || fcntl(fd, F_SETLK, &whole) != 0 || write(ready[1], "x", 1) != 1) {
+            _exit(1);
+        }
+        (void)read(done[0], &byte, 1);
+        _exit(0);
+    }
+    (void)close(ready[1]);
+    (void)close(done[0]);
+    ASSERT_EQ_INT((int)read(ready[0], &byte, 1), 1);
+    use_spy();
+    g_spy.exit_code = 1;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_EQ_INT(g_slept_until, 0);
+    state = harness_sqlite_query_line(db, "SELECT json_extract(recipients, '$[0].state') FROM "
+                                          "outbox;");
+    ASSERT_STREQ(state, "pending");
+    free(state);
+    (void)close(done[1]);
+    ASSERT_EQ_INT(waitpid(pid, &status, 0), pid);
+    ASSERT_EQ_INT(status, 0);
+    /* The first one is gone: this one waits and retries. */
+    g_spy.exit_code = 0;
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 2);
+    ASSERT_TRUE(g_slept_until > 0);
+    store_close(s);
+    (void)close(ready[0]);
+    free(path);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* A wait longer than a slice wakes up in between, so a newer row does not wait for it. */
+TEST(a_long_wait_looks_at_the_outbox_in_between)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    /* g_now is 2023-11-14T22:13:20Z. */
+    sql_exec(db, "UPDATE outbox SET created_at = '2023-11-14T22:13:00.000Z', recipients = "
+                 "'[{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\",\"backoff_s\":60,"
+                 "\"next_retry_at\":\"2023-11-14T22:14:00.000Z\"}]';");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_EQ_INT(g_spy.started_at[0] - 1700000000, 40);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* Runs /bin/sh -c script with stderr in a new file, and gives the file's size. */
+static off_t run_script(const char *script, DispatchJob *job)
+{
+    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)script, NULL};
+    char errpath[] = "/tmp/dispatch-run-XXXXXX";
+    int fd = mkstemp(errpath);
+    struct stat st;
+
+    memset(&st, 0, sizeof(st));
+    ASSERT_TRUE(fd >= 0);
+    close(fd);
+    memset(job, 0, sizeof(*job));
+    job->argv = argv;
+    job->timeout_ms = 10000;
+    job->stderr_path = errpath;
+    ASSERT_EQ_INT(dispatch_execute(job), 0);
+    ASSERT_EQ_INT(stat(errpath, &st), 0);
+    unlink(errpath);
+    job->argv = NULL;
+    job->stderr_path = NULL;
+    return st.st_size;
+}
+
+TEST(the_last_stderr_of_a_child_is_logged)
+{
+    DispatchJob job;
+
+    spy_reset();
+    ASSERT_EQ_INT((int)run_script("head -c 60000 /dev/zero >&2; exit 4", &job), 60000);
+    ASSERT_EQ_INT(job.exit_code, 4);
+    spy_reset();
+}
+
+TEST(a_child_that_closes_stderr_does_not_keep_the_dispatcher_busy)
+{
+    DispatchJob job;
+    clock_t used = 0;
+
+    spy_reset();
+    used = clock();
+    ASSERT_EQ_INT((int)run_script("exec 2>&-; sleep 1", &job), 0);
+    ASSERT_TRUE(clock() - used < CLOCKS_PER_SEC / 4);
+    ASSERT_EQ_INT(job.exit_code, 0);
+    spy_reset();
+}
+
+TEST(a_child_gets_no_descriptor_of_the_caller)
+{
+    DispatchJob job;
+    int fd = open("/dev/null", O_RDONLY);
+    int high = fcntl(fd, F_DUPFD, 50);
+    char script[64];
+
+    spy_reset();
+    ASSERT_TRUE(high >= 50);
+    snprintf(script, sizeof(script), "[ ! -e /dev/fd/%d ]", high);
+    (void)run_script(script, &job);
+    ASSERT_EQ_INT(job.exit_code, 0);
+    close(high);
+    close(fd);
+    spy_reset();
+}
+
+TEST(a_caller_that_ignores_sigchld_still_gets_the_exit_code)
+{
+    DispatchJob job;
+    void (*saved)(int) = signal(SIGCHLD, SIG_IGN);
+
+    spy_reset();
+    (void)run_script("exit 7", &job);
+    ASSERT_FALSE(job.timed_out);
+    ASSERT_EQ_INT(job.exit_code, 7);
+    ASSERT_TRUE(signal(SIGCHLD, saved) == SIG_IGN);
+    spy_reset();
+}
+
+TEST(a_rerun_that_fails_leaves_the_event_failed)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *id = NULL;
+    char *state = NULL;
+    int round = 0;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    id = harness_sqlite_query_line(db, "SELECT event_id FROM outbox;");
+    ASSERT_TRUE(id != NULL);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"pending\"', "
+                 "'\"state\":\"failed\"');");
+    use_spy();
+    g_spy.exit_code = 9;
+    for (round = 1; round <= 2; round++) {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 0);
+        ASSERT_STR_CONTAINS(err, "failed");
+        drop_capture(&out);
+        drop_capture(&err);
+        ASSERT_EQ_INT(g_spy.calls, round);
+        state = harness_sqlite_query_line(
+            db, "SELECT json_extract(recipients, '$[0].state') FROM outbox;");
+        ASSERT_STREQ(state, "failed");
+        free(state);
+    }
+    /* A brain that cannot be written: nothing starts, and the reason is not "nothing to rerun". */
+    sql_exec(db, "CREATE TRIGGER no_update BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, "
+                 "'no'); END;");
+    {
+        const char *rerun[] = {"plugin", "rerun", "hooker", id};
+
+        ASSERT_EQ_INT(run_at(db, false, rerun, 4, &out, &err), 1);
+        ASSERT_STR_CONTAINS(err, "internal error");
+        drop_capture(&out);
+        drop_capture(&err);
+    }
+    ASSERT_EQ_INT(g_spy.calls, 2);
+    free(id);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+static void set_pending(const char *db)
+{
+    sql_exec(db, "UPDATE outbox SET recipients = "
+                 "'[{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\"}]';");
+}
+
+/* index.json may say disabled_reason. One that cannot be read must not switch the plugin on. */
+TEST(an_index_that_cannot_be_read_keeps_the_plugin_off)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *index = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    index = harness_side_path(db, ".d/plugins/hooker/index.json");
+    use_spy();
+    s = open_db(db);
+    harness_write_file(index, "{\"disabled_reason\":");
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    ASSERT_EQ_INT(unlink(index), 0);
+    ASSERT_EQ_INT(mkdir(index, 0700), 0);
+    set_pending(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    ASSERT_EQ_INT(rmdir(index), 0);
+    harness_write_file(index, "{\"disabled_reason\":null}");
+    set_pending(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    store_close(s);
+    free(index);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(a_row_that_cannot_be_read_warns_after_the_write)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    const char *add[] = {"add", "second"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    sql_exec(db, "UPDATE outbox SET recipients = 'not json';");
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(err, "Run 'remember dispatch'");
+    drop_capture(&out);
+    drop_capture(&err);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The plugin changed since the write, and the refusal cannot be saved: the row would be refused
+   and written again by every later command, so the command says that the delivery failed. */
+TEST(a_refusal_that_cannot_be_saved_warns)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    given_hooker_changed_since_trust();
+    sql_exec(db, "CREATE TRIGGER no_update BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, "
+                 "'no'); END;");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_after_write(s), -1);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    sql_exec(db, "CREATE TRIGGER no_delete BEFORE DELETE ON outbox BEGIN SELECT RAISE(ABORT, "
+                 "'no'); END;");
+    use_spy();
+    g_spy.hold = true;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_EQ_INT(g_spy.busy, 0);
+    /* The same with recipients that cannot be read when the run ends. */
+    sql_exec(db, "DROP TRIGGER no_delete; CREATE TRIGGER garble AFTER UPDATE ON outbox WHEN "
+                 "NEW.recipients <> 'x' BEGIN UPDATE outbox SET recipients = 'x'; END;");
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 2);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -2287,6 +2779,22 @@ void register_dispatch_tests(void)
     RUN_TEST(local_events_start_before_sync_and_sync_before_import);
     RUN_TEST(dispatch_edges_cover_halt_index_trust_and_refusals);
     RUN_TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two);
+    RUN_TEST(an_action_without_a_working_directory_runs_in_the_plugin_folder);
+    RUN_TEST(a_manifest_with_another_plugins_name_is_untrusted);
+    RUN_TEST(a_brain_that_cannot_be_written_starts_no_run);
+    RUN_TEST(a_result_that_cannot_be_saved_ends_the_drain_after_one_run);
+    RUN_TEST(an_outbox_read_that_fails_midway_frees_what_it_read);
+    RUN_TEST(a_second_dispatcher_does_not_wait_beside_the_first);
+    RUN_TEST(a_long_wait_looks_at_the_outbox_in_between);
+    RUN_TEST(the_last_stderr_of_a_child_is_logged);
+    RUN_TEST(a_child_that_closes_stderr_does_not_keep_the_dispatcher_busy);
+    RUN_TEST(a_child_gets_no_descriptor_of_the_caller);
+    RUN_TEST(a_caller_that_ignores_sigchld_still_gets_the_exit_code);
+    RUN_TEST(a_rerun_that_fails_leaves_the_event_failed);
+    RUN_TEST(an_index_that_cannot_be_read_keeps_the_plugin_off);
+    RUN_TEST(a_row_that_cannot_be_read_warns_after_the_write);
+    RUN_TEST(a_refusal_that_cannot_be_saved_warns);
+    RUN_TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain);
 }
 
-// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-pipe,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)

@@ -136,7 +136,9 @@ int preflight_open(const char *name, PreflightPlugin *out)
         return -1;
     }
     out->folder = strdup(folder);
-    if (out->folder == NULL) {
+    out->name = strdup(name);
+    if (out->folder == NULL || out->name == NULL) {
+        preflight_close(out);
         return -1;
     }
     if (snprintf(dev_path, sizeof(dev_path), "%s/plugin.json", folder) >= (int)sizeof(dev_path)) {
@@ -162,6 +164,7 @@ void preflight_close(PreflightPlugin *plugin)
     }
     plugin_manifest_free(plugin->manifest);
     free(plugin->folder);
+    free(plugin->name);
     memset(plugin, 0, sizeof(*plugin));
 }
 
@@ -228,7 +231,12 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
     if (plugin->manifest == NULL) {
         return PREFLIGHT_MISSING;
     }
-    trust = plugin_trust_check_installed_in(data, plugins, plugin->manifest->name,
+    /* The trust record of the plugin that this folder is installed as. The name in plugin.json is
+       part of what is checked: another trusted plugin's name there must not vouch for this code. */
+    if (strcmp(plugin->manifest->name, plugin->name) != 0) {
+        return PREFLIGHT_UNTRUSTED;
+    }
+    trust = plugin_trust_check_installed_in(data, plugins, plugin->name,
                                             getenv("PATH")); // NOLINT(concurrency-mt-unsafe)
     if (trust == PLUGIN_TRUST_OK) {
         return PREFLIGHT_OK;

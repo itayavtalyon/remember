@@ -5220,7 +5220,8 @@ StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
         if (rows[count].event_id == NULL || rows[count].type == NULL ||
             rows[count].payload == NULL || rows[count].recipients == NULL ||
             rows[count].created_at == NULL) {
-            step = SQLITE_NOMEM; // coverage: ignore - OOM copying an outbox row
+            outbox_row_clear(&rows[count]); // coverage: ignore - OOM copying an outbox row
+            step = SQLITE_NOMEM;            // coverage: ignore - OOM copying an outbox row
             break;
         }
         count++;
@@ -5234,9 +5235,6 @@ StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
         }
         for (i = 0; i < count; i++) {
             outbox_row_clear(&rows[i]);
-        }
-        if (count < cap && rows != NULL) {
-            outbox_row_clear(&rows[count]);
         }
         free(rows);
         return step == SQLITE_NOMEM ? STORE_ERR_OOM : STORE_ERR_SQLITE;

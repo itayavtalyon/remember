@@ -110,7 +110,11 @@ enum {
     STAMP_CAP = 32,
     ID_CAP = 48,
     KEY_CAP = 256,
-    POLL_SLICE_MS = 200
+    POLL_SLICE_MS = 200,
+    SLEEP_SLICE_S = 15,     /* a waiting dispatcher looks for new rows this often */
+    ERR_CHUNK = 3000,       /* one read of the child's stderr */
+    ERR_TAIL_MAX = 1048576, /* read after the child ended: a grandchild may hold the pipe open */
+    USER_FDS = 3            /* the first descriptor after stderr */
 };
 
 typedef struct {
@@ -369,8 +373,8 @@ static int mkdir_p(const char *path)
     return 0;
 }
 
-// cppcheck-suppress staticFunction
-int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
+/* Takes <brain><tail>. 0 and *fd, -1 on I/O, -2 when timeout_ms passes with it held. */
+static int side_lock(const char *brain_path, const char *tail, int timeout_ms, int *fd)
 {
     char path[REMEMBER_PATH_MAX];
     char parents[REMEMBER_PATH_MAX];
@@ -380,7 +384,7 @@ int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
         return -1;
     }
     *fd = -1;
-    if (snprintf(path, sizeof(path), "%s.d/outbox.lock", brain_path) >= (int)sizeof(path)) {
+    if (snprintf(path, sizeof(path), "%s%s", brain_path, tail) >= (int)sizeof(path)) {
         return -1;
     }
     (void)snprintf(parents, sizeof(parents), "%s", path);
@@ -393,6 +397,12 @@ int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
     }
     *fd = got;
     return 0;
+}
+
+// cppcheck-suppress staticFunction
+int dispatch_lock(const char *brain_path, int timeout_ms, int *fd)
+{
+    return side_lock(brain_path, ".d/outbox.lock", timeout_ms, fd);
 }
 
 // cppcheck-suppress staticFunction
@@ -439,6 +449,28 @@ __attribute__((noinline)) static int capped_write(FILE *out, size_t *wrote, cons
     return 0;
 }
 
+/* Every descriptor after stderr closes at the exec, so a file, a socket or a lock that the
+   caller holds does not stay open in the dispatcher or in a plugin. Runs in a forked child of the
+   single-threaded CLI. A folder that cannot be listed leaves them as they are. */
+static void close_user_fds_on_exec(void)
+{
+    DIR *dp = opendir("/dev/fd");
+    const struct dirent *ent = NULL;
+
+    if (dp == NULL) {
+        return;
+    }
+    while ((ent = readdir(dp)) != NULL) {
+        char *end = NULL;
+        long fd = strtol(ent->d_name, &end, 10);
+
+        if (end != ent->d_name && *end == '\0' && fd >= (long)USER_FDS && fd <= (long)INT_MAX) {
+            (void)fcntl((int)fd, F_SETFD, FD_CLOEXEC);
+        }
+    }
+    (void)closedir(dp);
+}
+
 static _Noreturn void child_exec(const DispatchJob *job, int in_read, int err_write)
 {
     int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
@@ -464,10 +496,30 @@ static _Noreturn void child_exec(const DispatchJob *job, int in_read, int err_wr
     if (devnull >= 0) {
         (void)close(devnull);
     }
+    close_user_fds_on_exec();
+    (void)signal(SIGCHLD, SIG_DFL);
     flush_child_profile();
     execve(job->argv[0], job->argv, job->envp != NULL ? job->envp : empty_env);
     flush_child_profile();
     _exit(127);
+}
+
+/* One read of the child's stderr into the log. *fd becomes -1 at the end of the stream: a child
+   that closed stderr would otherwise wake every poll. Bytes read, or 0. */
+static size_t take_stderr(int *fd, FILE *out, size_t *wrote)
+{
+    char buf[ERR_CHUNK];
+    ssize_t n = read(*fd, buf, sizeof(buf));
+
+    if (n > 0) {
+        (void)capped_write(out, wrote, buf, (size_t)n);
+        return (size_t)n;
+    }
+    if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
+        (void)close(*fd);
+        *fd = -1;
+    }
+    return 0;
 }
 
 static void note_status(DispatchJob *job, int status, bool timed_out)
@@ -501,6 +553,7 @@ int dispatch_execute(DispatchJob *job)
     const char *in_at = NULL;
     size_t in_left = 0;
     void (*saved_pipe)(int) = NULL;
+    void (*saved_child)(int) = NULL;
 
     if (job == NULL || job->argv == NULL || job->argv[0] == NULL) {
         return -1;
@@ -530,6 +583,9 @@ int dispatch_execute(DispatchJob *job)
             }
         }
     }
+    /* A caller that ignores SIGCHLD passes that on: the kernel then reaps the child, waitpid
+       never answers, and a run that ended well would count as timed out. */
+    saved_child = signal(SIGCHLD, SIG_DFL);
 #ifdef REMEMBER_TEST_CLI
     pid = env_flag("REMEMBER_TEST_EXEC_FORK_FAIL") ? (pid_t)-1 : fork();
 #else
@@ -537,6 +593,7 @@ int dispatch_execute(DispatchJob *job)
 #endif
     g_forks++;
     if (pid < 0) {
+        (void)signal(SIGCHLD, saved_child != SIG_ERR ? saved_child : SIG_DFL);
         if (err != NULL) {
             (void)fclose(err);
         }
@@ -564,6 +621,7 @@ int dispatch_execute(DispatchJob *job)
     in_left = strlen(in_at);
     /* A fresh pipe has no other status flags to keep. */
     (void)fcntl(in_fd, F_SETFL, O_NONBLOCK);
+    (void)fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
     feed_stdin(&in_fd, &in_at, &in_left);
     deadline = mono_ms() + (job->timeout_ms > 0 ? job->timeout_ms : 60000);
     while (!reaped && !timed_out) {
@@ -581,17 +639,8 @@ int dispatch_execute(DispatchJob *job)
         if (in_fd >= 0 && pfd[1].revents != 0) {
             feed_stdin(&in_fd, &in_at, &in_left);
         }
-        {
-            char buf[3000];
-            ssize_t n = 0;
-
-            buf[0] = '\0';
-            if (pr > 0 && pfd[0].revents != 0) {
-                n = read(err_pipe[0], buf, sizeof(buf));
-            }
-            /* A short or failed read still calls the writer. A negative count
-               is an empty chunk, so the call has one line for every poll. */
-            (void)capped_write(err, &wrote, buf, n > 0 ? (size_t)n : 0);
+        if (pr > 0 && err_pipe[0] >= 0 && pfd[0].revents != 0) {
+            (void)take_stderr(&err_pipe[0], err, &wrote);
         }
         if (waitpid(pid, &status, WNOHANG) == pid) {
             reaped = true;
@@ -604,11 +653,22 @@ int dispatch_execute(DispatchJob *job)
         (void)waitpid(pid, &status, 0);
         timed_out = true;
     }
+    /* What the child wrote just before it ended is still in the pipe. */
+    {
+        size_t tail = 0;
+        size_t got = 1U;
+
+        while (err_pipe[0] >= 0 && got > 0U && tail < (size_t)ERR_TAIL_MAX) {
+            got = take_stderr(&err_pipe[0], err, &wrote);
+            tail += got;
+        }
+    }
     if (in_fd >= 0) {
         (void)close(in_fd);
     }
     (void)signal(SIGPIPE, saved_pipe != SIG_ERR ? saved_pipe : SIG_DFL);
-    (void)close(err_pipe[0]);
+    (void)signal(SIGCHLD, saved_child != SIG_ERR ? saved_child : SIG_DFL);
+    dispatch_unlock(err_pipe[0]);
     if (err != NULL) {
         (void)fclose(err);
     }
@@ -1137,17 +1197,21 @@ static int build_job(Store *store, const char *brain, const char *payload, const
             (int)sizeof(data_dir)) {
             index = data_dir;
         }
-        if (!off && index != NULL &&
-            fileio_read_regular(index, (size_t)65536, &bytes, &len, &io) == 0) {
-            if (jsonread_parse(bytes, len, &root) == JSONREAD_OK && root->type == JSON_OBJECT) {
+        /* No index.json: nothing disabled the plugin. One that is there and cannot be read may
+           hold a disabled_reason, so the plugin stays off. */
+        off = off || index == NULL;
+        if (!off && fileio_read_regular(index, (size_t)65536, &bytes, &len, &io) == 0) {
+            if (jsonread_parse(bytes, len, &root) != JSONREAD_OK || root->type != JSON_OBJECT) {
+                off = true;
+            } else {
                 const JsonValue *reason = member(root, "disabled_reason");
 
-                if (reason != NULL && reason->type == JSON_STRING) {
-                    off = true;
-                }
+                off = reason != NULL && reason->type != JSON_NULL;
             }
             jsonread_free(root);
             free(bytes);
+        } else if (!off && !fileio_errno_means_absent(io)) {
+            off = true;
         }
         if (off) {
             log_line(brain, plugin, action, facts->event_type, "failed", "", recip->entry,
@@ -1219,16 +1283,15 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     job->argv = argv;
     job->envp = env->envp;
     job->stdin_text = env->stdin_json;
-    job->cwd = NULL;
-    if (act->working_directory[0] != '\0') {
-        job->cwd = strdup(act->working_directory);
-        if (job->cwd == NULL) {
-            free(stderr_path);
-            free_argv(argv);
-            run_env_free(env);
-            preflight_close(&loaded);
-            return -1;
-        }
+    /* The folder that the trust hash looks a relative argument up in: working_directory, or the
+       plugin folder. Never the folder the user is in, where "main.sh" is another file. */
+    job->cwd = strdup(act->working_directory[0] != '\0' ? act->working_directory : loaded.folder);
+    if (job->cwd == NULL) {
+        free(stderr_path);
+        free_argv(argv);
+        run_env_free(env);
+        preflight_close(&loaded);
+        return -1;
     }
     job->stderr_path = stderr_path;
     stderr_path = NULL;
@@ -1367,8 +1430,12 @@ static int preflight_rows(Store *store, const char *brain)
             preflight_refused(brain, &loaded, plugin, action, path, st, &recips[r], &facts);
             preflight_close(&loaded);
         }
-        if (changed) {
-            (void)save_recipients(store, &rows[i], recips, nr, false, false, brain, &facts);
+        if (changed &&
+            save_recipients(store, &rows[i], recips, nr, false, false, brain, &facts) != 0) {
+            free(recips);
+            payload_free(&facts);
+            store_outbox_free(rows, n);
+            return -1;
         }
         free(recips);
         payload_free(&facts);
@@ -1440,14 +1507,16 @@ static bool step_none(const Recip *recip, const Payload *facts, long long age, O
     return outbox_step(&in, step);
 }
 
-static void complete_lane(Store *store, const char *brain, const Lane *lane, const DispatchJob *job)
+/* 0, or -1 when the result could not be saved: the row still says pending. */
+static int complete_lane(Store *store, const char *brain, const Lane *lane, const DispatchJob *job)
 {
     StoreOutboxRow *rows = NULL;
     size_t n = 0;
     size_t i = 0;
+    int rc = 0;
 
     if (store_outbox_list(store, &rows, &n) != STORE_OK) {
-        return;
+        return -1;
     }
     for (i = 0; i < n; i++) {
         Recip *recips = NULL;
@@ -1465,6 +1534,7 @@ static void complete_lane(Store *store, const char *brain, const Lane *lane, con
             parse_payload(rows[i].payload, &facts) != 0) {
             free(recips);
             payload_free(&facts);
+            rc = -1;
             break;
         }
         for (r = 0; r < nr; r++) {
@@ -1484,8 +1554,8 @@ static void complete_lane(Store *store, const char *brain, const Lane *lane, con
                          recips[r].entry, facts.event_id, facts.memory_id, job->exit_code,
                          facts.depth + 1);
             }
-            (void)save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
-                                  brain, &facts);
+            rc = save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
+                                 brain, &facts);
             break;
         }
         free(recips);
@@ -1493,6 +1563,7 @@ static void complete_lane(Store *store, const char *brain, const Lane *lane, con
         break;
     }
     store_outbox_free(rows, n);
+    return rc;
 }
 
 static int drain(Store *store, const char *brain)
@@ -1500,6 +1571,7 @@ static int drain(Store *store, const char *brain)
     Lane lanes[LANE_MAX];
     size_t busy = 0;
     int lock_fd = -1;
+    int sleep_fd = -1;
     int rc = 0;
 
     memset(lanes, 0, sizeof(lanes));
@@ -1538,9 +1610,14 @@ static int drain(Store *store, const char *brain)
                 if (poll_job(lanes[lane].handle, &job) != 1) {
                     continue;
                 }
-                complete_lane(store, brain, &lanes[lane], &job);
+                if (complete_lane(store, brain, &lanes[lane], &job) != 0) {
+                    rc = -1;
+                }
                 lanes[lane].busy = false;
                 busy--;
+            }
+            if (rc != 0 && busy == 0U) {
+                break; /* a result that cannot be saved would run again, at once and forever */
             }
             continue;
         }
@@ -1664,6 +1741,14 @@ static int drain(Store *store, const char *brain)
                         release_job(&job, &env, argv);
                         continue;
                     }
+                    /* A brain that cannot be written keeps every row pending. Find that out before
+                       the run, not after it. */
+                    if (save_recipients(store, row, recips, nr, false, false, brain, &facts) != 0) {
+                        release_job(&job, &env, argv);
+                        rc = -1;
+                        abandon = true;
+                        break;
+                    }
                     g_started++;
                     if (start_job(&job, &handle) != 0) {
                         release_job(&job, &env, argv);
@@ -1694,8 +1779,9 @@ static int drain(Store *store, const char *brain)
                         release_job(&job, &env, argv);
                         continue;
                     }
+                    /* The wait counts from the end of the run. */
                     if (finish_run(&recips[r], &facts, age, false,
-                                   job.timed_out ? 1 : job.exit_code, now, &step)) {
+                                   job.timed_out ? 1 : job.exit_code, now_s(), &step)) {
                         changed = true;
                         if (step.delete_row) {
                             drop = true;
@@ -1716,33 +1802,55 @@ static int drain(Store *store, const char *brain)
                     release_job(&job, &env, argv);
                 }
             }
-            if (changed || drop) {
-                (void)save_recipients(store, row, recips, nr, drop, drop, brain, &facts);
+            if ((changed || drop) &&
+                save_recipients(store, row, recips, nr, drop, drop, brain, &facts) != 0) {
+                rc = -1; /* the row still says pending: another pass would run it again */
+                abandon = true;
             }
             free(recips);
             payload_free(&facts);
         }
         free(order);
         store_outbox_free(rows, n);
+        if (busy > 0U && !abandon) {
+            continue;
+        }
         if (abandon || rc != 0) {
             break;
-        }
-        if (busy > 0U) {
-            continue;
         }
         if (started) {
             continue;
         }
         if (earliest > now) {
-            dispatch_unlock(lock_fd);
-            sleep_until(earliest);
-            if (dispatch_lock(brain, 2000, &lock_fd) != 0) {
-                return 0;
+            int locked = 0;
+
+            /* One dispatcher waits for a brain. A second one leaves its rows to the one that
+               waits, which looks at the outbox every SLEEP_SLICE_S. */
+            if (sleep_fd < 0) {
+                locked = side_lock(brain, ".d/outbox.sleep.lock", 0, &sleep_fd);
+                if (locked != 0) {
+                    rc = locked == -2 ? 0 : -1;
+                    break;
+                }
             }
-            continue;
+            dispatch_unlock(lock_fd);
+            lock_fd = -1;
+            do {
+                long long soon = now_s() + (long long)SLEEP_SLICE_S;
+
+                sleep_until(earliest < soon ? earliest : soon);
+                locked = dispatch_lock(brain, 2000, &lock_fd);
+            } while (locked == -2); /* the holder may leave a row that waits, so do not give up */
+            rc = locked;
+            if (rc == 0) {
+                continue;
+            }
         }
         break;
     }
+    /* The sleep lock goes first: whoever gets the outbox lock next must not find a sleeper that
+       is about to end, and leave its rows to it. */
+    dispatch_unlock(sleep_fd);
     dispatch_unlock(lock_fd);
     return rc;
 }
@@ -1784,8 +1892,10 @@ static int detach_dispatcher(const Store *store)
     if (pid > 0) {
         int status = 0;
 
-        (void)waitpid(pid, &status, 0);
-        return 0;
+        /* ECHILD: the caller ignores SIGCHLD, so the status is gone and nothing says it failed. */
+        const bool known = waitpid(pid, &status, 0) == pid;
+
+        return known && (!WIFEXITED(status) || WEXITSTATUS(status) != 0) ? -1 : 0;
     }
     if (setsid() < 0) {
         _exit(127);
@@ -1847,6 +1957,7 @@ static int detach_dispatcher(const Store *store)
         }
     }
 #endif
+    close_user_fds_on_exec();
     flush_child_profile();
     // NOLINTNEXTLINE(clang-analyzer-optin.taint.GenericTaint) brain is the open store path
     execl(bin, bin, "--db", brain, "dispatch", (char *)NULL);
@@ -1864,6 +1975,8 @@ int dispatch_after_write(Store *store)
     }
     brain = store_path(store);
     if (preflight_rows(store, brain) != 0) {
+        /* A row that cannot be read or saved holds back every delivery of this brain. */
+        (void)diag_plugin_dispatch_failed();
         return -1;
     }
     if (!any_pending(store)) {
@@ -1972,6 +2085,11 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
                 rc = REMEMBER_ERR;
                 break;
             }
+            if (save_recipients(store, &rows[i], recips, nr, false, false, brain, &facts) != 0) {
+                release_job(&job, &env, argv);
+                rc = -1;
+                break;
+            }
             (void)plugin_loop_halt_clear_name(brain, plugin);
             {
                 int handle = 0;
@@ -1993,15 +2111,22 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
             recips[r].state = OUTBOX_PENDING;
             recips[r].backoff_s = 0;
             recips[r].has_retry = false;
+            rc = 0;
             if (finish_run(&recips[r], &facts, age, true, job.timed_out ? 1 : job.exit_code, now,
                            &step)) {
-                (void)save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
-                                      brain, &facts);
+                /* The user ran it by hand and saw it fail: it stays failed, ready for another
+                   rerun, and no dispatcher retries it. */
+                if (recips[r].state == OUTBOX_PENDING) {
+                    recips[r].state = OUTBOX_FAILED;
+                    recips[r].backoff_s = 0;
+                    recips[r].has_retry = false;
+                }
+                rc = save_recipients(store, &rows[i], recips, nr, step.delete_row, step.delete_row,
+                                     brain, &facts);
             }
             log_line(brain, plugin, action, facts.event_type, state_name(recips[r].state), "",
                      recips[r].entry, facts.event_id, facts.memory_id, job.exit_code, 1);
             release_job(&job, &env, argv);
-            rc = 0;
             break;
         }
         free(recips);
@@ -2010,6 +2135,10 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
     }
     store_outbox_free(rows, n);
     dispatch_unlock(lock_fd);
+    if (rc < 0) {
+        err_msg(DIAG_INTERNAL, "internal error"); /* the brain could not be written */
+        return REMEMBER_ERR;
+    }
     if (rc != 0) {
         rc = diag_plugin_not_rerunnable(name, event_id);
     }

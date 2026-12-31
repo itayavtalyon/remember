@@ -223,10 +223,6 @@ static const ApiMember k_plugin_log[] = {{.name = "name", .flag = NULL, .kind = 
                                          {.name = "since", .flag = "--since", .kind = API_STR},
                                          END_MEMBERS};
 
-static const ApiMember k_plugin_rerun[] = {{.name = "name", .flag = NULL, .kind = API_POS},
-                                           {.name = "event_id", .flag = NULL, .kind = API_POS},
-                                           END_MEMBERS};
-
 static const ApiMember k_warm[] = {{.name = "plugin", .flag = NULL, .kind = API_POS},
                                    {.name = "wait_ms", .flag = "--wait-ms", .kind = API_SCALAR},
                                    END_MEMBERS};
@@ -334,8 +330,8 @@ static const ApiRow k_rows[] = {
         CLI_CMD_PLUGIN, CLI_SUB_PLUGIN_REMOVE),
     ROW("plugin log", "plugin.log", k_plugin_log, "read", "-", "-", "main", CLI_CMD_PLUGIN,
         CLI_SUB_PLUGIN_LOG),
-    ROW("plugin rerun", "plugin.rerun", k_plugin_rerun, "read-write", "-", "-", "main",
-        CLI_CMD_PLUGIN, CLI_SUB_PLUGIN_RERUN),
+    ROW("plugin rerun", NULL, NULL, "read-write", "-", "-", "main", CLI_CMD_PLUGIN,
+        CLI_SUB_PLUGIN_RERUN),
     ROW("plugin reindex", "plugin.reindex", NULL, "read-write", "-", "-", "36", CLI_CMD_NONE,
         CLI_SUB_NONE),
     ROW("plugin test", "plugin.test", NULL, "read-write", "-", "-", "38", CLI_CMD_NONE,

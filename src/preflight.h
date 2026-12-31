@@ -18,6 +18,7 @@ typedef enum {
 typedef struct {
     PluginManifest *manifest;
     char *folder;
+    char *name;       /* the installed name, not the one plugin.json claims */
     const char *word; /* "hook" or "plugin", a literal */
 } PreflightPlugin;
 
