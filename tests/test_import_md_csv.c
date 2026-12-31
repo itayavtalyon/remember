@@ -718,14 +718,54 @@ TEST(import_csv_old_style_settings_file_is_refused)
 TEST(import_csv_without_an_extension_reads_the_settings_file_beside_it)
 {
     char *dst = given_brain();
+    char *dir = harness_side_path(dst, "-plain");
+    char path[PATH_BUF];
+    const char *args[] = {"--json", "import", "--from-csv", path};
     CmdResult r;
 
-    write_beside(dst, "-plain.settings.json", SETTINGS_DOC(POOL_ROW("400", Q(T0))));
-    r = import_csv(dst, "-plain", CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", ""));
+    ASSERT_EQ_INT(mkdir(dir, DIR_MODE), 0);
+    (void)snprintf(path, sizeof path, "%s/plain", dir);
+    write_bytes(path, CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", ""),
+                strlen(CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", "")));
+    (void)snprintf(path, sizeof path, "%s/plain.settings.json", dir);
+    write_bytes(path, SETTINGS_DOC(POOL_ROW("400", Q(T0))),
+                strlen(SETTINGS_DOC(POOL_ROW("400", Q(T0)))));
+    (void)snprintf(path, sizeof path, "%s/plain", dir);
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
     ASSERT_EQ_INT(r.exit_code, 0);
     ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":1,\"unchanged\":0,\"skipped\":0}");
     then_query(dst, "SELECT value FROM settings;", "400");
     cmd_result_free(&r);
+    (void)snprintf(path, sizeof path, "%s/plain.settings.json", dir);
+    (void)remove(path);
+    (void)snprintf(path, sizeof path, "%s/plain", dir);
+    (void)remove(path);
+    ASSERT_EQ_INT(rmdir(dir), 0);
+    free(dir);
+    free(dst);
+}
+
+/* No current settings file and no extension: the old-style check sees matching names. */
+TEST(import_csv_without_an_extension_and_without_settings_imports)
+{
+    char *dst = given_brain();
+    char *dir = harness_side_path(dst, "-bare");
+    char path[PATH_BUF];
+    const char *args[] = {"--json", "import", "--from-csv", path};
+    CmdResult r;
+
+    ASSERT_EQ_INT(mkdir(dir, DIR_MODE), 0);
+    (void)snprintf(path, sizeof path, "%s/bare", dir);
+    write_bytes(path, CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", ""),
+                strlen(CSV_HEAD "\r\n" ROW(Q(ID_A), "", Q("a"), "", "", "")));
+    r = fixed_run(dst, args, sizeof args / sizeof args[0]);
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STR_CONTAINS(r.out, "\"settings\":{\"written\":0,\"unchanged\":0,\"skipped\":0}");
+    then_query(dst, "SELECT COUNT(*) FROM settings;", "0");
+    cmd_result_free(&r);
+    (void)remove(path);
+    ASSERT_EQ_INT(rmdir(dir), 0);
+    free(dir);
     free(dst);
 }
 
@@ -2429,6 +2469,7 @@ void register_import_md_csv_tests(void)
     RUN_TEST(import_csv_reads_no_other_settings_file_name);
     RUN_TEST(import_csv_old_style_settings_file_is_refused);
     RUN_TEST(import_csv_without_an_extension_reads_the_settings_file_beside_it);
+    RUN_TEST(import_csv_without_an_extension_and_without_settings_imports);
     RUN_TEST(import_csv_leading_dot_name_reads_the_settings_file_beside_it);
     RUN_TEST(import_csv_current_settings_file_wins_over_an_old_style_name);
     RUN_TEST(import_csv_settings_file_that_is_no_settings_document_fails_the_import);
