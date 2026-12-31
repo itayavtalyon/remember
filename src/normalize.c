@@ -699,6 +699,7 @@ static void actor_write(char *out, const char *kind, const char *id)
     *p = '\0';
 }
 
+/* cppcheck-suppress staticFunction ; public API (normalize.h); used by store_sqlite.c and tests */
 ActorStatus actor_json(Actor actor, char *out, size_t cap)
 {
     if (out == NULL || cap < (size_t)ACTOR_JSON_CAP) {

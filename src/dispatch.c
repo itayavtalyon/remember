@@ -13,7 +13,6 @@
 #include "plugin_manifest.h" // IWYU pragma: keep
 #include "preflight.h"
 #include "remember.h"
-#include "remember_env.h"
 #include "run_env.h"
 #include "settings.h"
 #include "store.h"
@@ -152,19 +151,21 @@ typedef struct {
     char tail_[7];
 } Lane;
 
-static bool g_cli = false;
-static const char *g_argv0 = NULL;
-static DispatchStartFn g_start = NULL;
-static DispatchPollFn g_poll = NULL;
-static void *g_spawn_ctx = NULL;
-static long long (*g_now)(void *) = NULL;
-static void (*g_sleep)(void *, long long) = NULL;
-static void *g_clock_ctx = NULL;
-static int (*g_kill)(pid_t, int) = NULL;
-static int g_abandon_after = 0;
-static int g_started = 0;
-static bool g_detach_fails = false;
-static size_t g_forks = 0;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) per-thread dispatch state
+static _Thread_local bool g_cli = false;
+static _Thread_local const char *g_argv0 = NULL;
+static _Thread_local DispatchStartFn g_start = NULL;
+static _Thread_local DispatchPollFn g_poll = NULL;
+static _Thread_local void *g_spawn_ctx = NULL;
+static _Thread_local long long (*g_now)(void *) = NULL;
+static _Thread_local void (*g_sleep)(void *, long long) = NULL;
+static _Thread_local void *g_clock_ctx = NULL;
+static _Thread_local int (*g_kill)(pid_t, int) = NULL;
+static _Thread_local int g_abandon_after = 0;
+static _Thread_local int g_started = 0;
+static _Thread_local bool g_detach_fails = false;
+static _Thread_local size_t g_forks = 0;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 static const JsonValue *member(const JsonValue *obj, const char *key)
 {

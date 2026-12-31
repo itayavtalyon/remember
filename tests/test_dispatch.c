@@ -2121,6 +2121,9 @@ TEST(dispatch_edges_cover_halt_index_trust_and_refusals)
     ASSERT_TRUE(snprintf(data, sizeof(data), "%s/remember/trust.json", root) < (int)sizeof(data));
     trust = strdup(data);
     ASSERT_TRUE(trust != NULL);
+    if (trust == NULL) {
+        return;
+    }
     harness_write_file(trust, "{");
     s = open_db(db);
     (void)dispatch_run(s);
