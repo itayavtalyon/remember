@@ -1032,9 +1032,13 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
         if (!is_brain_sweep(args)) {
             sweep_after(s, &mans, &cev, fn_rc);
         }
-        if (fn_rc == 0 && args->command != CLI_CMD_DISPATCH) {
-            /* A failed start prints plugin_dispatch_failed. Strict turns that into exit 4. */
+        if (args->command != CLI_CMD_DISPATCH) {
+            /* Also after a command that failed: the sweep above may have queued events. A failed
+               start prints plugin_dispatch_failed. Strict turns that into exit 4. */
             (void)dispatch_after_write(s);
+        } else if (fn_rc == 0 && dispatch_run(s) != 0) {
+            /* The sweep's events, which came after the drain. */
+            fn_rc = REMEMBER_ERR; // coverage: ignore - the drain just before this one worked
         }
         rc = fn_rc;
     }

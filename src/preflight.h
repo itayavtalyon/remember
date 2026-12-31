@@ -3,6 +3,7 @@
 
 #include "plugin_manifest.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* After the commit, before a once-action is started (H-6, E1 A). */
@@ -20,6 +21,10 @@ typedef struct {
     char *folder;
     char *name;       /* the installed name, not the one plugin.json claims */
     const char *word; /* "hook" or "plugin", a literal */
+    char *text;       /* the plugin.json bytes that manifest was parsed from */
+    size_t text_len;
+    bool absent; /* no plugin.json and no trust record: not a plugin of this data dir */
+    char pad_[sizeof(size_t) - 1U]; /* explicit tail padding (kept -Wpadded-clean) */
 } PreflightPlugin;
 
 /* Load name's manifest. word is hook when the trust record says so.

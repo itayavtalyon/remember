@@ -11,6 +11,7 @@
 #include "outbox.h"
 #include "output.h"
 #include "plugin_manifest.h" // IWYU pragma: keep
+#include "plugin_settings.h"
 #include "preflight.h"
 #include "remember.h"
 #include "run_env.h"
@@ -114,6 +115,7 @@ enum {
     SLEEP_SLICE_S = 15,     /* a waiting dispatcher looks for new rows this often */
     ERR_CHUNK = 3000,       /* one read of the child's stderr */
     ERR_TAIL_MAX = 1048576, /* read after the child ended: a grandchild may hold the pipe open */
+    CHECKED_MAX = 32,       /* entries whose trust check one pass remembers */
     USER_FDS = 3            /* the first descriptor after stderr */
 };
 
@@ -1121,6 +1123,38 @@ static void preflight_refused(const char *brain, const PreflightPlugin *loaded, 
 
 enum { BUILD_READY = 0, BUILD_SKIP = 1, BUILD_REFUSED = 2 };
 
+/* The brain as an absolute path, as the event names it. The process runs in another folder, where
+   a relative path is another file. Symlinks stay: <brain>.d is beside the path that was given. */
+static const char *brain_of(const Store *store, char *buf, size_t cap)
+{
+    return util_absolute_path(store_path(store), buf, cap) == 0 ? buf : store_path(store);
+}
+
+/* The plugin registry as it is now. A dispatcher can live for days, and a plugin that was
+   installed after it started is an unknown setting to the registry it opened with. *own is the
+   registry that the last call loaded, or NULL. A folder that cannot be read leaves the last one. */
+static void reload_registry(Store *store, SettingsRegistry **own)
+{
+    char plugins[REMEMBER_PATH_MAX];
+    int sys = 0;
+    bool ok = false;
+    SettingsRegistry *fresh = NULL;
+
+    if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
+        return;
+    }
+    fresh = settings_registry_new();
+    ok = fresh != NULL && plugin_settings_load(plugins, fresh, &sys) == PLUGIN_SETTINGS_OK;
+    if (ok) {
+        SettingsRegistry *last = *own;
+
+        store_set_settings_registry(store, fresh);
+        *own = fresh;
+        fresh = last;
+    }
+    settings_registry_free(fresh);
+}
+
 /* BUILD_READY and *job is ready (pointers owned by *env and *argv_out). BUILD_SKIP: do not run
    (persistent). BUILD_REFUSED: the pre-flight failed (a missing action, a missing or
    non-executable command, or a trust failure) and was reported; the run must not start.
@@ -1157,7 +1191,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         return -1;
     }
     act = preflight_action(&loaded, action);
-    if (act != NULL && act->run.persistent) {
+    if (loaded.absent || (act != NULL && act->run.persistent)) {
         preflight_close(&loaded);
         return BUILD_SKIP;
     }
@@ -1189,10 +1223,13 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         memset(&read, 0, sizeof(read));
         err[0] = '\0';
         if (util_resolve_user_db_path(app_env(), userdb, sizeof(userdb), err, sizeof(err)) != 0 ||
-            store_setting_read(store, userdb, key, NULL, &read, err, sizeof(err)) != SETTING_OK ||
-            strcmp(read.value, "true") != 0) {
-            off = true;
+            store_setting_read(store, userdb, key, NULL, &read, err, sizeof(err)) != SETTING_OK) {
+            /* Not the user's "false": a busy brain, or a key that nothing defines. The event
+               waits for the next pass or the next command. */
+            preflight_close(&loaded);
+            return -1;
         }
+        off = strcmp(read.value, "true") != 0;
         if (snprintf(data_dir, sizeof(data_dir), "%s.d/plugins/%s/index.json", brain, plugin) <
             (int)sizeof(data_dir)) {
             index = data_dir;
@@ -1248,7 +1285,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
     spec.event_id = facts->event_id;
     spec.memory_id = facts->memory_id;
     spec.key = facts->has_key ? facts->key : NULL;
-    spec.db_path = store_path(store);
+    spec.db_path = brain;
     spec.plugin = plugin;
     spec.plugin_version = loaded.manifest != NULL ? loaded.manifest->plugin_version : "";
     spec.entry = action;
@@ -1365,8 +1402,24 @@ static bool refuse_run(Recip *recip, const Payload *facts, long long age_days, l
     return true;
 }
 
+static bool already_checked(char (*checked)[EVENT_HOOK_CAP], size_t n, const char *entry)
+{
+    size_t i = 0;
+
+    for (i = 0; i < n; i++) {
+        if (strcmp(checked[i], entry) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int preflight_rows(Store *store, const char *brain)
 {
+    /* The trust check hashes the plugin and its interpreter: once for an entry in one pass, not
+       once for each queued event. The check right before each start is not shared. */
+    char checked[CHECKED_MAX][EVENT_HOOK_CAP];
+    size_t nchecked = 0;
     StoreOutboxRow *rows = NULL;
     size_t n = 0;
     size_t i = 0;
@@ -1397,7 +1450,8 @@ static int preflight_rows(Store *store, const char *brain)
             char path[REMEMBER_PATH_MAX];
             PreflightStatus st = PREFLIGHT_OK;
 
-            if (recips[r].state != OUTBOX_PENDING || recips[r].has_retry) {
+            if (recips[r].state != OUTBOX_PENDING || recips[r].has_retry ||
+                already_checked(checked, nchecked, recips[r].entry)) {
                 continue;
             }
             if (!split_entry(recips[r].entry, plugin, sizeof(plugin), action, sizeof(action))) {
@@ -1408,7 +1462,9 @@ static int preflight_rows(Store *store, const char *brain)
                 continue;
             }
             act = preflight_action(&loaded, action);
-            if (act != NULL && act->run.persistent) {
+            /* A plugin that this data dir does not know, by folder or by trust record: the command
+               runs with another data dir than the one that queued the event. It waits. */
+            if (loaded.absent || (act != NULL && act->run.persistent)) {
                 preflight_close(&loaded);
                 continue;
             }
@@ -1416,6 +1472,9 @@ static int preflight_rows(Store *store, const char *brain)
             st = act == NULL ? PREFLIGHT_MISSING
                              : preflight_command(&loaded, act, path, sizeof(path));
             if (st == PREFLIGHT_OK) {
+                if (nchecked < (size_t)CHECKED_MAX) {
+                    copy_str(checked[nchecked++], sizeof(checked[0]), recips[r].entry);
+                }
                 preflight_close(&loaded);
                 continue;
             }
@@ -1444,6 +1503,22 @@ static int preflight_rows(Store *store, const char *brain)
     return 0;
 }
 
+/* The entry's plugin is not one of this data dir: no dispatcher started here can run it. */
+static bool entry_absent(const char *entry)
+{
+    char plugin[PLUGIN_NAME_CAP + 1];
+    char action[PLUGIN_NAME_CAP + 1];
+    PreflightPlugin loaded;
+    bool absent = false;
+
+    if (split_entry(entry, plugin, sizeof(plugin), action, sizeof(action)) &&
+        preflight_open(plugin, &loaded) == 0) {
+        absent = loaded.absent;
+        preflight_close(&loaded);
+    }
+    return absent;
+}
+
 static bool any_pending(Store *store)
 {
     StoreOutboxRow *rows = NULL;
@@ -1465,7 +1540,8 @@ static bool any_pending(Store *store)
         }
         for (r = 0; r < nr; r++) {
             if (recips[r].state == OUTBOX_PENDING &&
-                (!recips[r].has_retry || stamp_unix(recips[r].retry) <= now_s())) {
+                (!recips[r].has_retry || stamp_unix(recips[r].retry) <= now_s()) &&
+                !entry_absent(recips[r].entry)) {
                 pending = true;
             }
         }
@@ -1566,15 +1642,29 @@ static int complete_lane(Store *store, const char *brain, const Lane *lane, cons
     return rc;
 }
 
-static int drain(Store *store, const char *brain)
+static bool same_file(const char *path, const struct stat *before)
+{
+    struct stat now;
+
+    return stat(path, &now) == 0 && now.st_dev == before->st_dev && now.st_ino == before->st_ino;
+}
+
+/* *own receives the registry that the last pass loaded; the caller frees it. */
+static int drain(Store *store, const char *brain, SettingsRegistry **own)
 {
     Lane lanes[LANE_MAX];
     size_t busy = 0;
     int lock_fd = -1;
     int sleep_fd = -1;
     int rc = 0;
+    bool start_failed = false;
+    struct stat opened;
 
     memset(lanes, 0, sizeof(lanes));
+    memset(&opened, 0, sizeof(opened));
+    if (stat(brain, &opened) != 0) {
+        return -1; /* deleted since it was opened */
+    }
     {
         int locked = dispatch_lock(brain, 2000, &lock_fd);
 
@@ -1597,6 +1687,8 @@ static int drain(Store *store, const char *brain)
         bool started = false;
         bool abandon = false;
 
+        start_failed = false;
+        reload_registry(store, own);
         if (busy > 0U) {
             size_t lane = 0;
 
@@ -1738,6 +1830,7 @@ static int drain(Store *store, const char *brain)
                         }
                     }
                     if (built != BUILD_READY) {
+                        start_failed = start_failed || built == -1;
                         release_job(&job, &env, argv);
                         continue;
                     }
@@ -1751,6 +1844,7 @@ static int drain(Store *store, const char *brain)
                     }
                     g_started++;
                     if (start_job(&job, &handle) != 0) {
+                        start_failed = true;
                         release_job(&job, &env, argv);
                         continue;
                     }
@@ -1839,6 +1933,12 @@ static int drain(Store *store, const char *brain)
                 long long soon = now_s() + (long long)SLEEP_SLICE_S;
 
                 sleep_until(earliest < soon ? earliest : soon);
+                if (!same_file(brain, &opened)) {
+                    /* The brain was deleted or replaced: its events are gone with it, and the lock
+                       would make <brain>.d again. */
+                    dispatch_unlock(sleep_fd);
+                    return 0;
+                }
                 locked = dispatch_lock(brain, 2000, &lock_fd);
             } while (locked == -2); /* the holder may leave a row that waits, so do not give up */
             rc = locked;
@@ -1852,22 +1952,32 @@ static int drain(Store *store, const char *brain)
        is about to end, and leave its rows to it. */
     dispatch_unlock(sleep_fd);
     dispatch_unlock(lock_fd);
-    return rc;
+    /* An event whose run could not start is still pending: say so, with the exit code. */
+    return rc == 0 && start_failed ? -1 : rc;
 }
 
 // cppcheck-suppress staticFunction
 int dispatch_run(Store *store)
 {
+    char path[REMEMBER_PATH_MAX];
     const char *brain = NULL;
 
     if (store == NULL) {
         return -1;
     }
-    brain = store_path(store);
+    brain = brain_of(store, path, sizeof(path));
     if (preflight_rows(store, brain) != 0) {
         return -1;
     }
-    return drain(store, brain);
+    {
+        SettingsRegistry *given = store_settings_registry_mut(store);
+        SettingsRegistry *own = NULL;
+        int rc = drain(store, brain, &own);
+
+        store_set_settings_registry(store, given);
+        settings_registry_free(own);
+        return rc;
+    }
 }
 
 static int detach_dispatcher(const Store *store)
@@ -2028,12 +2138,13 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
     size_t i = 0;
     int rc = REMEMBER_ERR;
     int lock_fd = -1;
+    char path[REMEMBER_PATH_MAX];
     const char *brain = NULL;
 
     if (store == NULL || name == NULL || event_id == NULL) {
         return REMEMBER_ERR;
     }
-    brain = store_path(store);
+    brain = brain_of(store, path, sizeof(path));
     if (dispatch_lock(brain, 2000, &lock_fd) != 0) {
         return diag_plugin_not_rerunnable(name, event_id);
     }
@@ -2090,7 +2201,6 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
                 rc = -1;
                 break;
             }
-            (void)plugin_loop_halt_clear_name(brain, plugin);
             {
                 int handle = 0;
 
@@ -2100,6 +2210,7 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id)
                     break;
                 }
             }
+            (void)plugin_loop_halt_clear_name(brain, plugin);
             if (job.timed_out) {
                 char who[PLUGIN_NAME_CAP + PLUGIN_NAME_CAP + 2];
 

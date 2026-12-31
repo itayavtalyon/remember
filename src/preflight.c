@@ -46,7 +46,7 @@ static const char *str_member(const JsonValue *obj, const char *key)
 
 /* dev installs live at the trust record's path (plan 34). kind selects the C-20 word. */
 static void trust_place(const char *data_dir, const char *name, bool *dev, char *path, size_t cap,
-                        const char **word)
+                        PreflightPlugin *out)
 {
     char *file = plugin_trust_file_path(data_dir);
     char *bytes = NULL;
@@ -57,7 +57,6 @@ static void trust_place(const char *data_dir, const char *name, bool *dev, char 
     size_t i = 0;
 
     *dev = false;
-    *word = "plugin";
     path[0] = '\0';
     if (file == NULL) {
         return;
@@ -88,8 +87,9 @@ static void trust_place(const char *data_dir, const char *name, bool *dev, char 
         if (row_name == NULL || strcmp(row_name, name) != 0) {
             continue;
         }
+        out->absent = false;
         if (kind != NULL && strcmp(kind, "hook") == 0) {
-            *word = "hook";
+            out->word = "hook";
         }
         *dev = dev_value != NULL && dev_value->type == JSON_BOOL && dev_value->u.boolean;
         if (row_path != NULL && strlen(row_path) < cap) {
@@ -111,10 +111,10 @@ int preflight_open(const char *name, PreflightPlugin *out)
     size_t len = 0;
     int sys = 0;
     bool dev = false;
-    const char *word = "plugin";
 
     memset(out, 0, sizeof(*out));
     out->word = "plugin";
+    out->absent = true; /* until trust.json or plugin.json shows it */
     if (name == NULL || name[0] == '\0') {
         return -1;
     }
@@ -125,8 +125,7 @@ int preflight_open(const char *name, PreflightPlugin *out)
     if (plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
         return -1;
     }
-    trust_place(data, name, &dev, dev_path, sizeof(dev_path), &word);
-    out->word = word;
+    trust_place(data, name, &dev, dev_path, sizeof(dev_path), out);
     /* A dev install's folder is the trust record's path. The ordinary install
        is <plugins>/<name>. One snprintf so both shapes share the line. */
     if (snprintf(folder, sizeof(folder), "%s%s%s",
@@ -148,12 +147,13 @@ int preflight_open(const char *name, PreflightPlugin *out)
     if (fileio_read_regular(dev_path, (size_t)65536, &text, &len, &sys) != 0) {
         return 0; /* missing install: the command check reports it */
     }
+    out->absent = false;
+    out->text = text;
+    out->text_len = len;
     if (plugin_manifest_parse(text, len, &out->manifest) == PLUGIN_PARSE_OOM) {
-        free(text);
         preflight_close(out);
         return -1;
     }
-    free(text);
     return 0;
 }
 
@@ -165,6 +165,7 @@ void preflight_close(PreflightPlugin *plugin)
     plugin_manifest_free(plugin->manifest);
     free(plugin->folder);
     free(plugin->name);
+    free(plugin->text);
     memset(plugin, 0, sizeof(*plugin));
 }
 
@@ -199,12 +200,33 @@ static int command_path(const char *folder, const char *argv0, char *out, size_t
     return snprintf(out, cap, "%s/%s", folder, argv0) < (int)cap ? 0 : -1;
 }
 
+/* Is the code in the folder what the user allowed? The hash covers the plugin.json bytes that
+   plugin->manifest was parsed from: a file swapped after that parse cannot vouch for the argv
+   that is about to run (specs/PLUGIN-TRUST.md). */
+static PluginTrustStatus trust_of(const PreflightPlugin *plugin, const char *data)
+{
+    const PluginTrustKind kind =
+        strcmp(plugin->word, "hook") == 0 ? PLUGIN_TRUST_KIND_HOOK : PLUGIN_TRUST_KIND_PLUGIN;
+    PluginTrustInstalled now;
+    PluginTrustStatus st = plugin_trust_load_folder(plugin->folder, plugin->name, kind,
+                                                    getenv("PATH"), // NOLINT(concurrency-mt-unsafe)
+                                                    &now);
+
+    if (st == PLUGIN_TRUST_OK) {
+        const bool same = now.subject.manifest_len == plugin->text_len &&
+                          memcmp(now.subject.manifest, plugin->text, plugin->text_len) == 0;
+
+        st = same ? plugin_trust_check(data, &now.subject) : PLUGIN_TRUST_UNTRUSTED;
+    }
+    plugin_trust_installed_free(&now);
+    return st;
+}
+
 PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEntry *entry,
                                   char *path, size_t cap)
 {
     struct stat st;
     char data[REMEMBER_PATH_MAX];
-    char plugins[REMEMBER_PATH_MAX];
     char err[64];
     PluginTrustStatus trust = PLUGIN_TRUST_OK;
 
@@ -224,8 +246,7 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
         return PREFLIGHT_NOT_EXEC;
     }
     err[0] = '\0';
-    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0 ||
-        plugin_resolve_plugins_dir(plugins, sizeof(plugins)) != 0) {
+    if (util_resolve_data_dir(app_env(), data, sizeof(data), err, sizeof(err)) != 0) {
         return PREFLIGHT_ERROR;
     }
     if (plugin->manifest == NULL) {
@@ -236,8 +257,7 @@ PreflightStatus preflight_command(const PreflightPlugin *plugin, const PluginEnt
     if (strcmp(plugin->manifest->name, plugin->name) != 0) {
         return PREFLIGHT_UNTRUSTED;
     }
-    trust = plugin_trust_check_installed_in(data, plugins, plugin->name,
-                                            getenv("PATH")); // NOLINT(concurrency-mt-unsafe)
+    trust = trust_of(plugin, data);
     if (trust == PLUGIN_TRUST_OK) {
         return PREFLIGHT_OK;
     }

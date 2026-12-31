@@ -52,6 +52,8 @@ typedef struct {
     char depths[SPY_CAP][32];
     char argv0[SPY_CAP][SPY_TEXT];
     char cwds[SPY_CAP][SPY_TEXT];
+    char dbs[SPY_CAP][SPY_TEXT];
+    char stdins[SPY_CAP][2048];
     char bodies_checked[SPY_TEXT];
 } Spy;
 
@@ -128,6 +130,8 @@ static void spy_record(Spy *spy, const DispatchJob *job)
     snprintf(spy->depths[spy->calls], 32, "%s", spy_text(depth));
     snprintf(spy->argv0[spy->calls], SPY_TEXT, "%s", argv0);
     snprintf(spy->cwds[spy->calls], SPY_TEXT, "%s", spy_text(job->cwd));
+    snprintf(spy->dbs[spy->calls], SPY_TEXT, "%s", spy_text(env_get(job->envp, "REMEMBER_DB")));
+    snprintf(spy->stdins[spy->calls], 2048, "%s", spy_text(job->stdin_text));
     spy->started_at[spy->calls] = g_now;
 }
 
@@ -1615,12 +1619,12 @@ TEST(cli_pipe_fork_detach_and_a_busy_lock)
     cmd_result_free(&r);
     setenv("REMEMBER_TEST_PIPE_FAIL", "1", 1);
     r = cli(db, go, 1);
-    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_EQ_INT(r.exit_code, 1);
     cmd_result_free(&r);
     unsetenv("REMEMBER_TEST_PIPE_FAIL");
     setenv("REMEMBER_TEST_EXEC_FORK_FAIL", "1", 1);
     r = cli(db, go, 1);
-    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_EQ_INT(r.exit_code, 1);
     cmd_result_free(&r);
     unsetenv("REMEMBER_TEST_EXEC_FORK_FAIL");
     setenv("REMEMBER_TEST_DISPATCH", "1", 1);
@@ -2737,6 +2741,228 @@ TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain)
     free(db);
 }
 
+static void assert_first_state(const char *db, const char *want)
+{
+    char *state =
+        harness_sqlite_query_line(db, "SELECT json_extract(recipients, '$[0].state') FROM outbox;");
+
+    ASSERT_STREQ(state, want);
+    free(state);
+}
+
+/* cron, sudo or an IDE may run remember with another data dir on the same brain. The plugin that
+   queued the event is not known there: the event waits for a command that knows it. */
+TEST(another_data_dir_leaves_the_event_pending)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char other[] = "/tmp/dispatch-other-XXXXXX";
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    use_spy();
+    ASSERT_TRUE(mkdtemp(other) != NULL);
+    setenv("XDG_DATA_HOME", other, 1);
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_after_write(s), 0);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+    assert_first_state(db, "pending");
+    setenv("XDG_DATA_HOME", root, 1);
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    spy_reset();
+    harness_remove_tree(other);
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* A dispatcher can live for days. The settings of a plugin that came later are read then. */
+TEST(a_plugin_installed_after_the_dispatcher_started_runs)
+{
+    char *root = NULL;
+    char *db = NULL;
+    SettingsRegistry *empty = settings_registry_new();
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    store_set_settings_registry(s, empty);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_TRUE(store_settings_registry(s) == empty);
+    store_close(s);
+    settings_registry_free(empty);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The process runs in the plugin folder, where "./rel.sqlite" would be a new brain. */
+TEST(a_relative_brain_path_reaches_the_plugin_absolute)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char here[4096];
+    char folder[4096];
+    char want[4096];
+    const char *go[] = {"dispatch"};
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    ASSERT_TRUE(getcwd(here, sizeof(here)) != NULL);
+    ASSERT_EQ_INT(chdir(root), 0);
+    ASSERT_TRUE(getcwd(folder, sizeof(folder)) != NULL);
+    enable_and_add("./rel.sqlite", "body");
+    use_spy();
+    ASSERT_EQ_INT(run_at("./rel.sqlite", false, go, 1, &out, &err), 0);
+    ASSERT_EQ_INT(chdir(here), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    snprintf(want, sizeof(want), "%s/rel.sqlite", folder);
+    ASSERT_STREQ(g_spy.dbs[0], want);
+    snprintf(want, sizeof(want), "\"data_dir\":\"%s/rel.sqlite.d/plugins/hooker/data\"", folder);
+    ASSERT_STR_CONTAINS(g_spy.stdins[0], want);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+static const char *g_doomed = NULL;
+
+static void sleep_and_delete(void *ctx, long long when)
+{
+    clock_sleep(ctx, when);
+    if (g_doomed != NULL) {
+        (void)unlink(g_doomed);
+    }
+}
+
+TEST(a_brain_deleted_during_the_sleep_ends_the_dispatcher)
+{
+    char *root = NULL;
+    char *db = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    use_spy();
+    dispatch_set_clock(clock_now, sleep_and_delete, NULL);
+    g_spy.exit_code = 1;
+    g_doomed = db;
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    store_close(s);
+    g_doomed = NULL;
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The argv that runs is the argv that was hashed: a plugin.json that was there for the parse and
+   is gone for the check does not run. */
+TEST(a_manifest_swapped_after_the_parse_is_untrusted)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *manifest = NULL;
+    char *good = NULL;
+    char path[4096];
+    size_t len = 0;
+    PreflightPlugin plugin;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    process_env_enter(&g_engine);
+    manifest = harness_hooker_manifest_path();
+    good = harness_read_file(manifest, &len);
+    ASSERT_TRUE(good != NULL);
+    given_hooker_changed_since_trust();
+    ASSERT_EQ_INT(preflight_open("hooker", &plugin), 0);
+    harness_write_file(manifest, good);
+    ASSERT_EQ_INT(preflight_command(&plugin, preflight_action(&plugin, "go"), path, sizeof(path)),
+                  PREFLIGHT_UNTRUSTED);
+    preflight_close(&plugin);
+    free(good);
+    free(manifest);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
+/* The sweep after a command queues memory.expired. */
+TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatch)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    RememberEnv host;
+    const char *go[] = {"dispatch"};
+    const char *get[] = {"get", "9999"};
+    const char *k_expire = "UPDATE entries SET expires_at = '2020-01-01T00:00:00.000Z';";
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "one");
+    use_spy();
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+
+    sql_exec(db, k_expire);
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(g_spy.calls, 2);
+
+    enable_and_add(db, "two");
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(g_spy.calls, 3);
+    sql_exec(db, k_expire);
+    memset(&host, 0, sizeof(host));
+    host.dispatch = host_dispatch;
+    cmd_plugin_set_host(&host);
+    g_host_calls = 0;
+    ASSERT_EQ_INT(run_at(db, false, get, 2, &out, &err), 2);
+    drop_capture(&out);
+    drop_capture(&err);
+    ASSERT_EQ_INT(g_host_calls, 1);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 void register_dispatch_tests(void)
 {
     RUN_TEST(argv_env_no_body_no_tags);
@@ -2795,6 +3021,12 @@ void register_dispatch_tests(void)
     RUN_TEST(a_row_that_cannot_be_read_warns_after_the_write);
     RUN_TEST(a_refusal_that_cannot_be_saved_warns);
     RUN_TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain);
+    RUN_TEST(another_data_dir_leaves_the_event_pending);
+    RUN_TEST(a_plugin_installed_after_the_dispatcher_started_runs);
+    RUN_TEST(a_relative_brain_path_reaches_the_plugin_absolute);
+    RUN_TEST(a_brain_deleted_during_the_sleep_ends_the_dispatcher);
+    RUN_TEST(a_manifest_swapped_after_the_parse_is_untrusted);
+    RUN_TEST(an_event_of_the_sweep_is_delivered_after_a_failed_command_and_after_dispatch);
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-identifier-length,bugprone-easily-swappable-parameters,concurrency-mt-unsafe,bugprone-multi-level-implicit-pointer-conversion,android-cloexec-open,android-cloexec-pipe,cppcoreguidelines-avoid-non-const-global-variables,cert-err33-c,misc-include-cleaner,readability-math-missing-parentheses,readability-implicit-bool-conversion,clang-analyzer-core.NonNullParamChecker,clang-analyzer-core.NullDereference,clang-analyzer-core.NullPointerArithm,bugprone-not-null-terminated-result)
