@@ -19,7 +19,7 @@ The database is the only source of settings. There is no settings file and no en
 | `remember.plugins.chain_budget` | `duration` | `1.5s` | 100ms–30s | user |
 | `remember.plugins.idle_timeout` | `duration` | `10m` | 1m–24h | user |
 
-Each key also has a one-line description and its related keys, shown by `settings explain`. `candidate_pool` and `max_results` are related to each other. Settings are local to each device and never sync (`decision:2026-12-25-settings-local-views-prefixes-as-memories`). A brain row is part of an export; a user row is not.
+Each key also has a one-line description and its related keys, shown by `settings explain`. `candidate_pool` and `max_results` are related to each other. Settings are local to each device and never sync (`decision:2026-12-25-settings-local-views-prefixes-as-memories`). `remember export` carries brain rows only; `settings export` prints both layers (§ export).
 
 The prefix default is not stored. Nothing is written until a `set`.
 
@@ -196,7 +196,7 @@ A `plugin.<name>.*` row of a plugin that is not installed is `unknown_key` until
 
 The v5 to v6 step has its own `setting_invalid` warning for a bucket prefix it leaves out (E3B-1 entry 5). A prefix with a bad shape prints `dropped "<item>" from "remember.buckets.prefixes": it isn't a bucket prefix.` and the fix `To keep it, add it again with 1 to 32 letters, digits, "-", "_" or ".", then one ":", like "project:".` A prefix that folds to one already kept (`duplicate_prefix`) prints `skipped "<item>" in "remember.buckets.prefixes": it matches "<kept>", which the brain already keeps.` and the fix `Use "<kept>" for this prefix.` `<kept>` is the folded prefix the brain keeps (`decision:open-2026-11-16-warning-fix-setting-invalid-leftovers`).
 
-A row merges by version vector: the version vector first (brain only), then the later `updated_at`, then the larger `device_id` (brain only). A tie keeps the local row. A row equal to the local one writes nothing. A brain write stores the file's fields with the pointwise-max vector and bumps `change_seq`. Each write adds a history row with the file's actor and `updated_at`. A new key over the quota fails the whole import.
+A row merges in this order: the version vector (brain only), then the later `updated_at`, then the larger `device_id` (brain only). A tie keeps the local row. A row equal to the local one writes nothing. A brain write stores the file's fields with the pointwise-max vector and bumps `change_seq`. Each write adds a history row with the file's actor and `updated_at`. A new key over the quota fails the whole import.
 
 A file with both user and brain rows needs `--scope` (`decision:plan20-import-one-file-per-run`). Without it the import is `invalid_argument` and writes nothing, so a run writes one database in one transaction. A file over 16 MiB is `import_parse` with the read sentence and the system's "File too large" (`decision:plan20-import-size-cap`). `--dry-run` runs the merge, rolls it back, and does not create user.db. JSON `data` is `{count, written, unchanged, skipped, rows[]}`. A row is `{key, scope, result, action, reason?}`.
 
