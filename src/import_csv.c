@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -344,14 +345,12 @@ static int record_add(ImportDoc *doc, const CsvRow *row, const char *base, size_
 static char *settings_path(const char *path)
 {
     static const char k_tail[] = ".settings.json";
-    size_t len = strlen(path);
-    char *out = (char *)malloc(len + sizeof(k_tail));
+    size_t n = strlen(path) + sizeof(k_tail);
+    char *out = (char *)malloc(n);
 
-    if (out == NULL) {
-        return NULL;
+    if (out != NULL) {
+        (void)snprintf(out, n, "%s%s", path, k_tail);
     }
-    memcpy(out, path, len);
-    memcpy(out + len, k_tail, sizeof(k_tail));
     return out;
 }
 
@@ -377,13 +376,13 @@ static char *old_settings_path(const char *path, bool *oom)
         *oom = true;
         return NULL;
     }
-    memcpy(out, path, keep);
-    memcpy(out + keep, k_tail, sizeof(k_tail));
+    (void)snprintf(out, keep + sizeof(k_tail), "%.*s%s", (int)keep, path, k_tail);
     return out;
 }
 
 /* When the current settings file is absent and the old-style name is present, refuse
    the import. Never read the old name. 1 continue, 0 parse refused, -1 I/O or OOM. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) csv path, then the current sidecar path
 static int refuse_old_settings(const char *csv_path, const char *settings, ImportDoc *doc,
                                int *sys_errno)
 {
