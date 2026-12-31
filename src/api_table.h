@@ -23,6 +23,7 @@ typedef enum {
     API_ID,     /* a positional that is a string or a number (a memory id) */
     API_SCALAR, /* "flag", a string or a number (an id, a limit, a count) */
     API_BOOL,   /* "flag" when true */
+    API_NEVER,  /* a bool a call refuses when true: the CLI option streams and never ends */
     API_ARR,    /* "flag", item for each string of an array */
     API_VALUES, /* positionals: a string, or an array of strings */
     API_HOOKS,  /* true is --hooks, false is --no-hooks */

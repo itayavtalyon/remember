@@ -133,6 +133,12 @@ void cmd_plugin_set_host(const RememberEnv *env)
 }
 
 /* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
+int cmd_plugin_terminal(void)
+{
+    return g_terminal;
+}
+
+/* cppcheck-suppress staticFunction ; public API (cmd_plugin.h) */
 void cmd_plugin_set_terminal(int force)
 {
     g_terminal = force;
@@ -3495,7 +3501,7 @@ static int cmd_log(const Store *store, bool json, int argc, const char **argv)
         counts[1].seen = 0U;
         rc = scan_logs(store_path(store), &opts, counts);
     }
-    if (rc == 0 && json && !opts.follow && fputc(']', app_out()) == EOF) {
+    if (rc == 0 && json && !opts.follow && fputs("]}", app_out()) < 0) {
         return REMEMBER_ERR;
     }
     if (rc == 0 && json && opts.follow) {
