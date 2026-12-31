@@ -167,29 +167,38 @@ static bool utf8_cp_ok(Utf8Scalar dec)
     return true; /* 2-byte lead already rejected overlongs */
 }
 
+size_t utf8_seq_len(const char *s, size_t len)
+{
+    unsigned char c = (unsigned char)s[0];
+    size_t need = 0;
+    unsigned int cp = 0;
+
+    if (c <= ASCII_MAX) {
+        return 1U;
+    }
+    if (!utf8_lead(c, &need, &cp)) {
+        return 0U;
+    }
+    if (!utf8_cont(s, len, 0U, need, &cp)) {
+        return 0U;
+    }
+    if (!utf8_cp_ok((Utf8Scalar){.need = need, .cp = cp})) {
+        return 0U;
+    }
+    return need;
+}
+
 bool utf8_is_valid(const char *s, size_t len)
 {
     size_t i = 0;
 
     while (i < len) {
-        unsigned char c = (unsigned char)s[i];
-        size_t need = 0;
-        unsigned int cp = 0;
+        size_t n = utf8_seq_len(s + i, len - i);
 
-        if (c <= ASCII_MAX) {
-            i++;
-            continue;
-        }
-        if (!utf8_lead(c, &need, &cp)) {
+        if (n == 0U) {
             return false;
         }
-        if (!utf8_cont(s, len, i, need, &cp)) {
-            return false;
-        }
-        if (!utf8_cp_ok((Utf8Scalar){.need = need, .cp = cp})) {
-            return false;
-        }
-        i += need;
+        i += n;
     }
     return true;
 }

@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 
 /* ASCII / UTF-8 byte constants (see also normalize.c). Unsigned to keep the
    mask arithmetic unsigned. */
@@ -52,10 +53,29 @@ static int write_json_escape(FILE *out, unsigned char c)
     }
 }
 
+/* One piece of a string: len bytes of well-formed UTF-8 at at, or len 0 for one byte that is
+   not (written as U+FFFD, so the document stays valid JSON). */
+typedef struct {
+    const char *at;
+    size_t len;
+} JsonUnit;
+
+static int write_json_unit(FILE *out, JsonUnit unit)
+{
+    if (unit.len == 0U) {
+        return fputs("\xEF\xBF\xBD", out) < 0 ? -1 : 0;
+    }
+    if (unit.len == 1U) {
+        return write_json_escape(out, (unsigned char)unit.at[0]) < 0 ? -1 : 0;
+    }
+    return fwrite(unit.at, 1U, unit.len, out) == unit.len ? 0 : -1;
+}
+
 /* cppcheck-suppress staticFunction ; public API (output.h); used by tests */
 int output_json_string(FILE *out, const char *s)
 {
-    const unsigned char *p = NULL;
+    size_t n = 0;
+    size_t i = 0;
 
     if (out == NULL) {
         return -1;
@@ -66,10 +86,14 @@ int output_json_string(FILE *out, const char *s)
     if (fputc('"', out) == EOF) {
         return -1;
     }
-    for (p = (const unsigned char *)s; *p != '\0'; p++) {
-        if (write_json_escape(out, *p) < 0) {
+    n = strlen(s);
+    while (i < n) {
+        size_t seq = utf8_seq_len(s + i, n - i);
+
+        if (write_json_unit(out, (JsonUnit){.at = s + i, .len = seq}) != 0) {
             return -1;
         }
+        i += (seq == 0U) ? 1U : seq;
     }
     if (fputc('"', out) == EOF) {
         return -1;

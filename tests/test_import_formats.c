@@ -2336,7 +2336,7 @@ TEST(import_json_older_export_leaves_the_memory_unchanged)
 }
 
 /* Concurrent vectors with identical E7.2 fields (expires_at too) are unchanged, not a
-   conflict, and the local vector stays. */
+   conflict, and the local row takes the pairwise max of the vectors (R3 B). */
 TEST(import_json_concurrent_identical_memory_is_unchanged)
 {
     char *dst = open_empty_brain();
@@ -2352,7 +2352,7 @@ TEST(import_json_concurrent_identical_memory_is_unchanged)
     ASSERT_STR_CONTAINS(r.out, "\"unchanged\":1");
     ASSERT_STR_CONTAINS(r.out, "\"conflicts\":{\"count\":0");
     cmd_result_free(&r);
-    then_query(dst, "SELECT version_vector FROM entries;", "{\"" D1 "\":1}");
+    then_query(dst, "SELECT version_vector FROM entries;", "{\"" D1 "\":1,\"" D2 "\":1}");
     free(dst);
 }
 
@@ -2376,6 +2376,7 @@ TEST(import_json_newer_keyed_export_updates)
 
 void register_import_formats_tests(void)
 {
+    register_import_md_csv_tests();
     RUN_TEST(import_json_inserts_a_keyed_memory_into_an_empty_brain);
     RUN_TEST(import_json_keeps_brain_id_when_the_target_is_not_empty);
     RUN_TEST(import_json_key_clash_does_not_upsert);

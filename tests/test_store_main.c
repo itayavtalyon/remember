@@ -22,6 +22,7 @@ int main(void)
     register_search_terms_tests();
     register_output_tests();
     register_jsonread_tests();
+    register_import_validate_tests();
     register_outbox_tests();
     register_plugins_tests();
 
