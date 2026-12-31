@@ -6118,7 +6118,7 @@ static void search_match(const char *p, const char *r, char *out, size_t cap)
 static StoreStatus search_probe_raw(sqlite3 *db, const char *r, char **warning, StoreError *serr)
 {
     static const char *const no_parse[] = {"fts5:", "no such column", "unknown special query",
-                                           "unterminated string"};
+                                           "unterminated string", "fts5 expression tree"};
     sqlite3_stmt *stmt = NULL;
     StoreStatus st = STORE_OK;
     const char *msg = NULL;

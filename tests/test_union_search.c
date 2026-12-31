@@ -118,6 +118,7 @@ TEST(union_search_hyphen_retry_keeps_the_and_operator)
     given_add(db, one, COUNT_OF(one));
     given_add(db, both, COUNT_OF(both));
     out = search_json(db, "CA-Q05 AND together");
+    ASSERT_STR_CONTAINS(out, "\"count\":1,");
     ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 and cards together\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
     free(out);
@@ -130,7 +131,7 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
 {
     char *db = given_examples();
     static const char *const note[] = {"add", "zz-last is the word at the end"};
-    enum { WORDS = 400, QUERY_BYTES = WORDS * 6 + 16 };
+    enum { WORDS = 3000, QUERY_BYTES = WORDS * 6 + 16 };
     char query[QUERY_BYTES] = "";
     size_t at = 0U;
     char *out = NULL;
@@ -143,6 +144,24 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
     out = search_json(db, query);
     ASSERT_STR_CONTAINS(out, "\"body\":\"zz-last is the word at the end\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* A retry that parses further and then hits the expression-depth limit is still only a warning. */
+TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
+{
+    char *db = given_examples();
+    enum { TERMS = 300, QUERY_BYTES = TERMS * 8 + 8 };
+    char query[QUERY_BYTES] = "a-b";
+    size_t at = 3U;
+    char *out = NULL;
+
+    for (int i = 1; i < TERMS; i++) {
+        at += (size_t)snprintf(query + at, sizeof(query) - at, " NOT a-b");
+    }
+    out = search_json(db, query);
+    ASSERT_STR_CONTAINS(out, "raw_query_ignored");
     free(out);
     free(db);
 }
@@ -518,6 +537,7 @@ void register_union_search_tests(void)
     RUN_TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning);
     RUN_TEST(union_search_hyphen_retry_keeps_the_and_operator);
     RUN_TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short);
+    RUN_TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning);
     RUN_TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails);
     RUN_TEST(union_search_backslash_before_a_hyphen_is_not_an_escape);
     RUN_TEST(union_search_no_input_fails);
