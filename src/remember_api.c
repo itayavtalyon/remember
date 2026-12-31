@@ -3,6 +3,7 @@
 #include "api_table.h"
 #include "appio.h"
 #include "cli.h"
+#include "cmd_plugin.h"
 #include "diag.h"
 #include "events.h"
 #include "exit_codes.h"
@@ -47,6 +48,7 @@ void remember_close(RememberHandle *h)
 /* Handle-API open failures. A host reads these, not the user. */
 static const char k_open_fix_env[] = "Pass a RememberEnv with struct_size and data_dir set.";
 static const char k_open_fix_size[] = "Set struct_size to sizeof(RememberEnv).";
+static const char k_open_fix_out[] = "Pass the address of a RememberHandle pointer.";
 static const char k_open_fix_path[] = "Give an absolute path.";
 static const char k_open_fix_value[] = "Use only the REMEMBER_FLAG_ and REMEMBER_CAP_ bits and a "
                                        "busy_timeout_ms of 0 to 60000.";
@@ -86,6 +88,12 @@ static const char *check_env(const RememberEnv *env, const char *brain_path, con
     if (env->struct_size < ENV_MIN_SIZE) {
         *fix = k_open_fix_size;
         return "the env's struct_size is too small.";
+    }
+    /* decision:2026-12-28-remember-pr94-library-api-spec-holes, S3 B: a newer, larger header is
+       refused, whatever its trailing bytes hold. Wording awaits approval. */
+    if (env->struct_size > sizeof(RememberEnv)) {
+        *fix = k_open_fix_size;
+        return "the env's struct_size is larger than this build's RememberEnv.";
     }
     optional[0] = env->user_db_path;
     optional[1] = env->runtime_dir;
@@ -161,9 +169,10 @@ static int fail_open(char **error_json, const char *message, const char *fix)
 typedef struct {
     AppSaved app;
     DiagSaved diag;
+    int terminal; /* cmd_plugin's forced terminal answer */
     bool processes;
     /* NOLINTNEXTLINE(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers) */
-    char pad_[7]; /* explicit tail padding (kept -Wpadded-clean) */
+    char pad_[3]; /* explicit tail padding (kept -Wpadded-clean) */
 } EngineSaved;
 
 static void engine_save(EngineSaved *saved)
@@ -171,11 +180,13 @@ static void engine_save(EngineSaved *saved)
     app_state_save(&saved->app);
     diag_state_save(&saved->diag);
     saved->processes = events_processes();
+    saved->terminal = cmd_plugin_terminal();
 }
 
 static void engine_restore(const EngineSaved *saved)
 {
     events_set_processes(saved->processes);
+    cmd_plugin_set_terminal(saved->terminal);
     diag_state_restore(&saved->diag);
     app_state_restore(&saved->app);
 }
@@ -214,10 +225,18 @@ int remember_open(const RememberEnv *env, const char *brain_path, RememberHandle
     char *failure = NULL;
     int rc = 0;
 
-    *out = NULL;
+    if (out != NULL) {
+        *out = NULL;
+    }
     engine_save(&saved);
-    /* Initialize SQLite once, before any handle can open it on another thread. */
-    if (store_sqlite_library_init() != 0) {
+    if (out == NULL) {
+        /* decision:2026-12-28-remember-pr94-library-api-spec-holes, S4 A. Wording awaits approval.
+         */
+        failure = app_failure_reply("brain.open", DIAG_INVALID_ARGUMENT,
+                                    "remember_open got no out.", k_open_fix_out);
+        rc = 1;
+    } else if (store_sqlite_library_init() != 0) {
+        /* Initialize SQLite once, before any handle can open it on another thread. */
         failure = app_failure_reply("brain.open", DIAG_INTERNAL, "SQLite could not start.",
                                     diag_code_fix(DIAG_INTERNAL));
         rc = 1;
@@ -533,6 +552,9 @@ char *api_call_rc(RememberHandle *h, const char *request_json, int *rc_out)
     EngineSaved saved;
 
     engine_save(&saved);
+    /* A library call has no terminal: a NULL confirm is a refusal, never a typed-name prompt
+       on the host's stdin. */
+    cmd_plugin_set_terminal(0);
     parse_request(&req, request_json);
     reply = req.message != NULL
                 ? reject(r, "unknown", DIAG_INVALID_ARGUMENT, req.message, k_fix_request)
