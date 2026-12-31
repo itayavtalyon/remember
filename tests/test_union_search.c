@@ -153,16 +153,20 @@ TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
 {
     char *db = given_examples();
     enum { TERMS = 300, QUERY_BYTES = TERMS * 8 + 8 };
-    char query[QUERY_BYTES] = "a-b";
-    size_t at = 3U;
-    char *out = NULL;
+    static const int counts[] = {257, 258, TERMS};
+    char query[QUERY_BYTES];
 
-    for (int i = 1; i < TERMS; i++) {
-        at += (size_t)snprintf(query + at, sizeof(query) - at, " NOT a-b");
+    for (size_t c = 0U; c < COUNT_OF(counts); c++) {
+        size_t at = (size_t)snprintf(query, sizeof(query), "a-b");
+        char *out = NULL;
+
+        for (int i = 1; i < counts[c]; i++) {
+            at += (size_t)snprintf(query + at, sizeof(query) - at, " NOT a-b");
+        }
+        out = search_json(db, query);
+        ASSERT_STR_CONTAINS(out, "raw_query_ignored");
+        free(out);
     }
-    out = search_json(db, query);
-    ASSERT_STR_CONTAINS(out, "raw_query_ignored");
-    free(out);
     free(db);
 }
 

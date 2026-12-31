@@ -6173,6 +6173,20 @@ static StoreStatus search_retry_hyphens(Store *s, char **r, char **warning)
     }
     st = search_probe_raw(s->db, quoted, &again, &s->last);
     if (st == STORE_OK && again == NULL) {
+        /* The search runs "(P) OR (R)", one level deeper than R alone: it must parse that way too
+           (the depth limit), or the retry would turn a warning into a database error. */
+        size_t wrap_len = strlen(quoted) + sizeof("(a) OR ()");
+        char *wrapped = (char *)malloc(wrap_len);
+
+        if (wrapped == NULL) {
+            free(quoted);
+            return STORE_ERR_OOM;
+        }
+        (void)snprintf(wrapped, wrap_len, "(a) OR (%s)", quoted);
+        st = search_probe_raw(s->db, wrapped, &again, &s->last);
+        free(wrapped);
+    }
+    if (st == STORE_OK && again == NULL) {
         free(*r);
         free(*warning);
         *r = quoted;
