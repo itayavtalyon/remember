@@ -58,16 +58,19 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
     free(db);
 }
 
-/* Itay chose to leave the hyphen warning as it is: a word with a hyphen is found by the prefix
-   part, and the raw part reads "CA-Q05" as CA minus the column Q05, so the result carries
-   raw_query_ignored. This pins today's behaviour; it changes nothing. */
+/* Itay chose to leave the hyphen warning as it is (2026-12-31). A word with a hyphen is found by
+   the prefix part ("CA"* "Q05"*; the second note shows the part after the hyphen matters). The
+   raw part reads "CA-Q05" as CA with a column filter that excludes the column Q05, which does not
+   exist, so the result carries raw_query_ignored. This pins today's behaviour. */
 TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column)
 {
     char *db = given_examples();
     static const char *const note[] = {"add", "CA-Q05 is the open question"};
+    static const char *const other[] = {"add", "CA-Q06 is another question"};
     const char *const args[] = {"--json", "search", "CA-Q05"};
     CmdResult r;
 
+    given_add(db, other, COUNT_OF(other));
     given_add(db, note, COUNT_OF(note));
     r = run_remember(db, args, COUNT_OF(args), NULL);
     ASSERT_EQ_INT(r.exit_code, 0);
