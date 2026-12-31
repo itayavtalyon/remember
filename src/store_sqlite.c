@@ -5203,7 +5203,7 @@ StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
 
             grown = (StoreOutboxRow *)realloc(rows, ncap * sizeof(*rows));
             if (grown == NULL) {
-                step = SQLITE_NOMEM;
+                step = SQLITE_NOMEM; // coverage: ignore - OOM growing the outbox list
                 break;
             }
             rows = grown;
@@ -5220,7 +5220,7 @@ StoreStatus store_outbox_list(Store *s, StoreOutboxRow **out, size_t *n)
         if (rows[count].event_id == NULL || rows[count].type == NULL ||
             rows[count].payload == NULL || rows[count].recipients == NULL ||
             rows[count].created_at == NULL) {
-            step = SQLITE_NOMEM;
+            step = SQLITE_NOMEM; // coverage: ignore - OOM copying an outbox row
             break;
         }
         count++;

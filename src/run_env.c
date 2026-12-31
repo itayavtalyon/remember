@@ -149,7 +149,7 @@ static char *settings_json(const RunEnvIn *in)
         return NULL;
     }
     if (fputc('[', fp) == EOF) {
-        rc = -1;
+        rc = -1; // coverage: ignore - open_memstream write failure
     }
     for (i = 0; rc == 0 && i < n; i++) {
         SettingRead read;
@@ -165,13 +165,13 @@ static char *settings_json(const RunEnvIn *in)
             continue;
         }
         if (wrote > 0U && fputc(',', fp) == EOF) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
             break;
         }
         wrote++;
         if (fputs("{\"key\":", fp) < 0 || output_json_string(fp, keys[i]) != 0 ||
             fputs(",\"value\":", fp) < 0 || fputs(read.value, fp) < 0) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
             break;
         }
         if (spec != NULL && (spec->type == SETTING_DURATION || spec->type == SETTING_SIZE) &&
@@ -184,16 +184,16 @@ static char *settings_json(const RunEnvIn *in)
             if (ok &&
                 fprintf(fp, ",\"%s\":%lld",
                         spec->type == SETTING_DURATION ? "value_ms" : "value_bytes", twin) < 0) {
-                rc = -1;
+                rc = -1; // coverage: ignore - open_memstream write failure
                 break;
             }
         }
         if (fputc('}', fp) == EOF) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
         }
     }
     if (rc == 0 && fputc(']', fp) == EOF) {
-        rc = -1;
+        rc = -1; // coverage: ignore - open_memstream write failure
     }
     if (fclose(fp) != 0 || rc != 0) {
         goto fail;
@@ -297,7 +297,7 @@ int run_env_make(const RunEnvIn *in, RunEnv *out)
         env_put(out, &n, &cap, "REMEMBER_EVENT_ID", in->event_id) != 0 ||
         env_put(out, &n, &cap, "REMEMBER_ID", in->memory_id) != 0 ||
         env_put(out, &n, &cap, "REMEMBER_DB", in->db_path) != 0) {
-        rc = -1;
+        rc = -1; // coverage: ignore - OOM building the run environment
     }
     if (rc == 0 && !in->reset_chain) {
         if ((in->cause_hook != NULL && in->cause_hook[0] != '\0' &&
@@ -306,15 +306,15 @@ int run_env_make(const RunEnvIn *in, RunEnv *out)
              env_put(out, &n, &cap, "REMEMBER_CAUSE_RUN_ID", in->cause_run_id) != 0) ||
             (in->cause_event_id != NULL && in->cause_event_id[0] != '\0' &&
              env_put(out, &n, &cap, "REMEMBER_CAUSE_EVENT_ID", in->cause_event_id) != 0)) {
-            rc = -1;
+            rc = -1; // coverage: ignore - OOM building the run environment
         }
     }
     if (rc == 0 && in->key != NULL && env_put(out, &n, &cap, "REMEMBER_KEY", in->key) != 0) {
-        rc = -1;
+        rc = -1; // coverage: ignore - OOM building the run environment
     }
     path = getenv("PATH"); // NOLINT(concurrency-mt-unsafe)
     if (rc == 0 && path != NULL && env_put(out, &n, &cap, "PATH", path) != 0) {
-        rc = -1;
+        rc = -1; // coverage: ignore - OOM building the run environment
     }
     if (rc != 0) {
         run_env_free(out);

@@ -921,7 +921,6 @@ int diag_plugin_loop_halted(const char *name, const char *event_id)
     return rc;
 }
 
-
 int diag_plugin_run_forbidden(const char *command)
 {
     char *message = str_fmt("a hook or plugin can't run \"%s\".", command != NULL ? command : "");
@@ -941,8 +940,7 @@ int diag_plugin_not_rerunnable(const char *name, const char *event_id)
 {
     char *message = str_fmt("\"%s\" has nothing to rerun for event %s.", name != NULL ? name : "",
                             event_id != NULL ? event_id : "");
-    char *fix =
-        str_fmt("Run 'remember plugin log %s' to see its runs.", name != NULL ? name : "");
+    char *fix = str_fmt("Run 'remember plugin log %s' to see its runs.", name != NULL ? name : "");
     int rc = -1;
 
     if (message != NULL && fix != NULL &&

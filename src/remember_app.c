@@ -1101,19 +1101,33 @@ static int run_sweep_all(const CliArgs *args)
     return rc;
 }
 
+/* A write inside a run may use only the allow list (plan 35). 0 when the command may proceed. */
+static int refuse_hook_command(const CliArgs *args)
+{
+    char *label = NULL;
+    int rc = 0;
+
+    if (!hook_depth_blocks() ||
+        cli_allowed_in_run(args->command, args->rest_argc, args->rest_argv)) {
+        return 0;
+    }
+    label = cli_forbidden_label(args->command, args->rest_argc, args->rest_argv);
+    rc = diag_plugin_run_forbidden(label != NULL ? label : "command");
+    free(label);
+    return rc < 0 ? REMEMBER_ERR : rc;
+}
+
 static int run(const CliArgs *args)
 {
+    int refused = 0;
+
     if (args->error != CLI_ERR_OK) {
         print_parse_error(args);
         return REMEMBER_ERR;
     }
-    if (hook_depth_blocks() &&
-        !cli_allowed_in_run(args->command, args->rest_argc, args->rest_argv)) {
-        char *label = cli_forbidden_label(args->command, args->rest_argc, args->rest_argv);
-        int rc = diag_plugin_run_forbidden(label != NULL ? label : "command");
-
-        free(label);
-        return rc < 0 ? REMEMBER_ERR : rc;
+    refused = refuse_hook_command(args);
+    if (refused != 0) {
+        return refused;
     }
 
     switch (args->command) {

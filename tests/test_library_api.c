@@ -1383,9 +1383,9 @@ TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists)
 TEST(archive_unarchive_sync_rows_answer_unknown_request_type)
 {
     static const char *const k_types[] = {
-        "memory.archive", "memory.unarchive", "sync.pull",    "sync.peers", "daemon.install",
-        "plugin.reindex", "plugin.test",      "dispatch",     "help",
-        "version",        "settings.export",  "daemon",       "device.set"};
+        "memory.archive",  "memory.unarchive", "sync.pull", "sync.peers", "daemon.install",
+        "plugin.reindex",  "plugin.test",      "dispatch",  "help",       "version",
+        "settings.export", "daemon",           "device.set"};
     Fixture f;
     RememberHandle *h = NULL;
     size_t i = 0;

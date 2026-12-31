@@ -1,15 +1,21 @@
 #include "dispatch.h"
 
 #include "cmd_plugin.h"
+#include "exit_codes.h"
 #include "harness.h"
 #include "plugin_settings.h"
+#include "plugin_trust.h"
 #include "process_env.h"
 #include "register.h"
+#include "remember.h"
+#include "remember_api.h"
 #include "remember_app.h"
 #include "remember_env.h"
+#include "run_env.h"
 #include "settings.h"
 #include "store.h"
 #include "test.h"
+#include "test_alloc.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -374,6 +380,7 @@ TEST(kill_dispatcher_redelivers_same_event_id)
 }
 
 static void sql_exec(const char *db, const char *sql);
+static void fill_chain_100(char *chain, size_t cap, size_t *used);
 
 TEST(hook_sees_cause_hook)
 {
@@ -768,6 +775,29 @@ static void host_dispatch(void *ctx, const char *brain)
     g_host_calls++;
 }
 
+/* Each hop is written with a constant buffer so the size is not the previous snprintf return. */
+static void fill_chain_100(char *chain, size_t cap, size_t *used)
+{
+    int i = 0;
+    int n = 0;
+
+    n = snprintf(chain, cap, "[");
+    ASSERT_EQ_INT(n, 1);
+    *used = 1U;
+    for (i = 0; i < 100; i++) {
+        n = snprintf(chain + *used, 96,
+                     "%s{\"hook\":\"plugin/hooker/go\",\"event_id\":\"e\","
+                     "\"memory_id\":\"m\",\"depth\":1}",
+                     i > 0 ? "," : "");
+        ASSERT_TRUE(n > 0 && n < 96);
+        *used += (size_t)n;
+        ASSERT_TRUE(*used + 2U < cap);
+    }
+    n = snprintf(chain + *used, 2, "]");
+    ASSERT_EQ_INT(n, 1);
+    *used += 1U;
+}
+
 static void sql_exec(const char *db, const char *sql)
 {
     sqlite3 *lite = NULL;
@@ -823,20 +853,12 @@ TEST(chain_100_halts_and_rerun_resets_depth)
     char sql[20000];
     char chain[12000];
     size_t used = 0;
-    int i = 0;
 
     spy_reset();
     root = home_begin(&db);
     install_echo();
     enable_and_add(db, "loop");
-    used = (size_t)snprintf(chain, sizeof(chain), "[");
-    for (i = 0; i < 100; i++) {
-        used += (size_t)snprintf(chain + used, sizeof(chain) - used,
-                                 "%s{\"hook\":\"plugin/hooker/go\",\"event_id\":\"e\","
-                                 "\"memory_id\":\"m\",\"depth\":1}",
-                                 i > 0 ? "," : "");
-    }
-    snprintf(chain + used, sizeof(chain) - used, "]");
+    fill_chain_100(chain, sizeof(chain), &used);
     snprintf(sql, sizeof(sql),
              "UPDATE outbox SET payload = replace(payload, '\"chain\":[]', '\"chain\":%s');",
              chain);
@@ -1621,7 +1643,6 @@ TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail)
     char chain[12000];
     char sql[20000];
     size_t used = 0;
-    int i = 0;
     const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
     const char *add[] = {"add", "loop"};
     const char *go[] = {"dispatch"};
@@ -1643,14 +1664,7 @@ TEST(cli_halt_is_replaced_then_cleared_and_rerun_can_fail)
         ASSERT_EQ_INT(r.exit_code, 0);
         cmd_result_free(&r);
     }
-    used = (size_t)snprintf(chain, sizeof(chain), "[");
-    for (i = 0; i < 100; i++) {
-        used += (size_t)snprintf(chain + used, sizeof(chain) - used,
-                                 "%s{\"hook\":\"plugin/hooker/go\",\"event_id\":\"e\","
-                                 "\"memory_id\":\"m\",\"depth\":1}",
-                                 i > 0 ? "," : "");
-    }
-    snprintf(chain + used, sizeof(chain) - used, "]");
+    fill_chain_100(chain, sizeof(chain), &used);
     snprintf(sql, sizeof(sql),
              "UPDATE outbox SET payload = replace(payload, '\"chain\":[]', '\"chain\":%s');",
              chain);
@@ -1979,6 +1993,213 @@ TEST(local_events_start_before_sync_and_sync_before_import)
     free(db);
 }
 
+TEST(dispatch_edges_cover_halt_index_trust_and_refusals)
+{
+    char *root = NULL;
+    char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *index = NULL;
+    char *trust = NULL;
+    char stamp[8];
+    char full[32];
+    Store *s = NULL;
+    const char *help[] = {"help", "dispatch"};
+    const char *off[] = {"settings", "set", "plugin.hooker.enabled", "false", "--scope", "brain"};
+    const char *on[] = {"settings", "set", "plugin.hooker.enabled", "true", "--scope", "brain"};
+    size_t len = 0;
+    char *body = NULL;
+    int n = 0;
+    char data[4096];
+
+    spy_reset();
+    dispatch_test_format_stamp(1700000000, NULL, 0);
+    dispatch_test_format_stamp(1700000000, stamp, sizeof(stamp));
+    ASSERT_STREQ(stamp, "");
+    dispatch_test_format_stamp(1700000000, full, sizeof(full));
+    ASSERT_TRUE(full[0] != '\0');
+
+    root = home_begin(&db);
+    ASSERT_EQ_INT(run_at(db, false, help, 2, &out, &err), 0);
+    ASSERT_STR_CONTAINS(out, "delivers queued plugin and hook events");
+    drop_capture(&out);
+    drop_capture(&err);
+
+    install_echo();
+    enable_and_add(db, "edges");
+    ASSERT_EQ_INT(plugin_loop_halt_add(db, "hooker", "event-one"), 0);
+    ASSERT_EQ_INT(plugin_loop_halt_add(db, "hooker", "event-two"), 0);
+    ASSERT_EQ_INT(plugin_loop_halt_add(db, "other", "event-three"), 0);
+    for (n = 0; n < 32; n++) {
+        test_alloc_fail_after(n);
+        if (plugin_loop_halt_add(db, "hooker", "event-oom") != 0) {
+            break;
+        }
+    }
+    test_alloc_fail_after(-1);
+
+    index = harness_side_path(db, ".d/plugins/hooker/index.json");
+    harness_write_file(index, "not-json");
+    ASSERT_EQ_INT(plugin_index_set_untrusted(db, "hooker"), -1);
+    harness_write_file(index, "{\"disabled_reason\":\"untrusted\"}");
+    ASSERT_EQ_INT(plugin_index_set_untrusted(db, "hooker"), 0);
+    harness_write_file(index, "{\"keep\":1,\"disabled_reason\":\"crash_loop\"}");
+    ASSERT_EQ_INT(plugin_index_set_untrusted(db, "hooker"), 0);
+    body = harness_read_file(index, &len);
+    ASSERT_TRUE(body != NULL);
+    ASSERT_STR_CONTAINS(body, "\"keep\":1");
+    ASSERT_STR_CONTAINS(body, "\"untrusted\"");
+    free(body);
+    harness_write_file(index, "{\"keep\":1}\n");
+    ASSERT_EQ_INT(plugin_index_set_untrusted(db, "hooker"), 0);
+    body = harness_read_file(index, &len);
+    ASSERT_TRUE(body != NULL);
+    ASSERT_STR_CONTAINS(body, "\"keep\":1");
+    ASSERT_STR_CONTAINS(body, "disabled_reason");
+    free(body);
+    harness_write_file(index, "{}");
+    ASSERT_EQ_INT(plugin_index_set_untrusted(db, "hooker"), 0);
+
+    sql_exec(db, "UPDATE outbox SET recipients = json_set(recipients, '$[0].next_retry_at', "
+                 "'2023-11-14T22:13:21.000Z');");
+    use_spy();
+    s = open_db(db);
+    g_now = 1700000000;
+    ASSERT_EQ_INT(dispatch_after_write(s), 0);
+    store_close(s);
+    sql_exec(db, "UPDATE outbox SET recipients = json_remove(recipients, '$[0].next_retry_at');");
+
+    {
+        RememberEnv env;
+        RememberHandle *handle = NULL;
+        char *error_json = NULL;
+        char *reply = NULL;
+        char data_dir[4096];
+
+        memset(&env, 0, sizeof(env));
+        ASSERT_TRUE(snprintf(data_dir, sizeof(data_dir), "%s/remember", root) <
+                    (int)sizeof(data_dir));
+        env.struct_size = (uint32_t)sizeof(RememberEnv);
+        env.data_dir = data_dir;
+        env.capabilities = REMEMBER_CAP_PROCESSES;
+        env.dispatch = host_dispatch;
+        g_host_calls = 0;
+        ASSERT_EQ_INT(remember_open(&env, db, &handle, &error_json), 0);
+        remember_free(error_json);
+        reply = remember_call(
+            handle, "{\"format\":\"remember-message\",\"version\":1,\"type\":\"memory.add\","
+                    "\"data\":{\"body\":\"via handle\"}}");
+        ASSERT_TRUE(reply != NULL);
+        remember_free(reply);
+        ASSERT_EQ_INT(g_host_calls, 1);
+        remember_close(handle);
+    }
+
+    ASSERT_EQ_INT(run_at(db, false, off, 6, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+
+    ASSERT_EQ_INT(run_at(db, false, on, 6, &out, &err), 0);
+    drop_capture(&out);
+    drop_capture(&err);
+    harness_write_file(index, "{\"disabled_reason\":\"crash_loop\"}");
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"failed\"', "
+                 "'\"state\":\"pending\"');");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 0);
+
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"failed\"', "
+                 "'\"state\":\"pending\"');");
+    ASSERT_TRUE(snprintf(data, sizeof(data), "%s/remember/trust.json", root) < (int)sizeof(data));
+    trust = strdup(data);
+    ASSERT_TRUE(trust != NULL);
+    harness_write_file(trust, "{");
+    s = open_db(db);
+    (void)dispatch_run(s);
+    store_close(s);
+    sql_exec(db, "UPDATE outbox SET recipients = replace(recipients, '\"state\":\"failed\"', "
+                 "'\"state\":\"pending\"');");
+    harness_write_file(trust, "{\"entries\":{}}");
+    s = open_db(db);
+    (void)dispatch_run(s);
+    store_close(s);
+    (void)unlink(trust);
+    free(trust);
+    install_echo();
+
+    {
+        RunEnvIn in;
+        RunEnv made;
+
+        memset(&in, 0, sizeof(in));
+        in.hook_name = "plugin/hooker/go";
+        in.run_id = "run";
+        in.event = "memory.created";
+        in.event_id = "e";
+        in.memory_id = "m";
+        in.db_path = db;
+        in.plugin = "hooker";
+        in.entry = "go";
+        in.data_dir = root;
+        in.payload = "{}";
+        in.depth = 1;
+        ASSERT_EQ_INT(run_env_make(&in, &made), 0);
+        ASSERT_STR_CONTAINS(made.stdin_json, "\"plugin\"");
+        ASSERT_TRUE(made.stdin_json[0] == '{');
+        run_env_free(&made);
+    }
+
+    sql_exec(db, "UPDATE outbox SET recipients = 'not-json';");
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    store_close(s);
+    sql_exec(db, "UPDATE outbox SET recipients = "
+                 "'[{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\",\"backoff_s\":0}]', "
+                 "payload = '[]';");
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), -1);
+    store_close(s);
+    sql_exec(db, "UPDATE outbox SET payload = "
+                 "'{\"event_id\":\"e\",\"event_type\":\"memory.created\",\"cause\":{\"origin\":"
+                 "\"local\",\"chain\":[]},\"memory\":{\"id\":\"m\"}}', recipients = "
+                 "'[{\"entry\":\"plugin/hooker/go\",\"state\":\"pending\",\"backoff_s\":0}]';");
+
+    {
+        char *dot = harness_side_path(db, ".d");
+        char *lock = harness_side_path(db, ".d/outbox.lock");
+
+        ASSERT_EQ_INT(mkdir(dot, 0700) == 0 || errno == EEXIST, 1);
+        (void)unlink(lock);
+        ASSERT_EQ_INT(mkdir(lock, 0700), 0);
+        s = open_db(db);
+        ASSERT_EQ_INT(dispatch_run(s), -1);
+        ASSERT_EQ_INT(dispatch_rerun(s, "hooker", "no-such"), REMEMBER_ERR);
+        store_close(s);
+        ASSERT_EQ_INT(rmdir(lock), 0);
+        free(lock);
+        free(dot);
+    }
+
+    sql_exec(db, "DROP TABLE outbox;");
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_rerun(s, "hooker", "no-such"), REMEMBER_ERR);
+    store_close(s);
+
+    free(index);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two)
 {
     char *root = NULL;
@@ -2042,6 +2263,7 @@ void register_dispatch_tests(void)
     RUN_TEST(the_dispatcher_leaves_a_persistent_action_pending);
     RUN_TEST(a_failed_run_waits_until_next_retry_at_and_the_wait_doubles);
     RUN_TEST(local_events_start_before_sync_and_sync_before_import);
+    RUN_TEST(dispatch_edges_cover_halt_index_trust_and_refusals);
     RUN_TEST(an_event_written_at_depth_one_runs_its_hooks_at_depth_two);
 }
 

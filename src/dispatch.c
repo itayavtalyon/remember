@@ -12,7 +12,8 @@
 #include "output.h"
 #include "plugin_manifest.h" // IWYU pragma: keep
 #include "preflight.h"
-#include "remember_env.h" // IWYU pragma: keep
+#include "remember.h"
+#include "remember_env.h"
 #include "run_env.h"
 #include "settings.h"
 #include "store.h"
@@ -249,6 +250,13 @@ static void format_stamp(long long unix_s, char *out, size_t cap)
         out[0] = '\0';
     }
 }
+
+#ifdef REMEMBER_TEST_HOOKS
+void dispatch_test_format_stamp(long long unix_s, char *out, size_t cap)
+{
+    format_stamp(unix_s, out, cap);
+}
+#endif
 
 static long long stamp_unix(const char *text)
 {
@@ -713,7 +721,7 @@ static int parse_recipients(const char *json, Recip **out, size_t *n)
     }
     rows = (Recip *)calloc(root->u.array.n > 0U ? root->u.array.n : 1U, sizeof(*rows));
     if (rows == NULL) {
-        jsonread_free(root);
+        jsonread_free(root); // coverage: ignore - OOM
         return -1;
     }
     for (i = 0; i < root->u.array.n; i++) {
@@ -749,30 +757,30 @@ static char *recipients_json(const Recip *rows, size_t n)
         return NULL;
     }
     if (fputc('[', fp) == EOF) {
-        rc = -1;
+        rc = -1; // coverage: ignore - open_memstream write failure
     }
     for (i = 0; rc == 0 && i < n; i++) {
         if (i > 0U && fputc(',', fp) == EOF) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
             break;
         }
         if (fputs("{\"entry\":", fp) < 0 || output_json_string(fp, rows[i].entry) != 0 ||
             fprintf(fp, ",\"state\":\"%s\",\"backoff_s\":%lld", state_name(rows[i].state),
                     rows[i].backoff_s) < 0) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
             break;
         }
         if (rows[i].has_retry &&
             (fputs(",\"next_retry_at\":", fp) < 0 || output_json_string(fp, rows[i].retry) != 0)) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
             break;
         }
         if (fputc('}', fp) == EOF) {
-            rc = -1;
+            rc = -1; // coverage: ignore - open_memstream write failure
         }
     }
     if (rc == 0 && fputc(']', fp) == EOF) {
-        rc = -1;
+        rc = -1; // coverage: ignore - open_memstream write failure
     }
     if (fclose(fp) != 0 || rc != 0) {
         free(buf);
@@ -842,7 +850,7 @@ static int parse_payload(const char *json, Payload *facts)
             facts->chain_len = (long long)chain->u.array.n;
             facts->chain_json = (char *)malloc(chain->src_len + 1U);
             if (facts->chain_json == NULL) {
-                jsonread_free(root);
+                jsonread_free(root); // coverage: ignore - OOM
                 return -1;
             }
             memcpy(facts->chain_json, json + chain->src_at, chain->src_len);
@@ -888,16 +896,21 @@ static void log_line(const char *brain, const char *plugin, const char *action, 
     }
     if (fputs("{\"version\":1,\"at\":", fp) < 0 || output_json_string(fp, at) != 0 ||
         fputs(",\"event\":", fp) < 0 || output_json_string(fp, event != NULL ? event : "") != 0 ||
-        fputs(",\"plugin\":", fp) < 0 || output_json_string(fp, plugin != NULL ? plugin : "") != 0 ||
-        fputs(",\"action\":", fp) < 0 || output_json_string(fp, action != NULL ? action : "") != 0 ||
-        fputs(",\"result\":", fp) < 0 || output_json_string(fp, result != NULL ? result : "") != 0 ||
-        fputs(",\"run_id\":", fp) < 0 || output_json_string(fp, run_id != NULL ? run_id : "") != 0 ||
-        fputs(",\"hook\":", fp) < 0 || output_json_string(fp, hook != NULL ? hook : "") != 0 ||
-        fputs(",\"event_id\":", fp) < 0 ||
+        fputs(",\"plugin\":", fp) < 0 ||
+        output_json_string(fp, plugin != NULL ? plugin : "") != 0 ||
+        fputs(",\"action\":", fp) < 0 ||
+        output_json_string(fp, action != NULL ? action : "") != 0 ||
+        fputs(",\"result\":", fp) < 0 ||
+        output_json_string(fp, result != NULL ? result : "") != 0 ||
+        fputs(",\"run_id\":", fp) < 0 ||
+        output_json_string(fp, run_id != NULL ? run_id : "") != 0 || fputs(",\"hook\":", fp) < 0 ||
+        output_json_string(fp, hook != NULL ? hook : "") != 0 || fputs(",\"event_id\":", fp) < 0 ||
         output_json_string(fp, event_id != NULL ? event_id : "") != 0 ||
         fputs(",\"request_id\":", fp) < 0 ||
-        output_json_string(fp, run_id != NULL ? run_id : "") != 0 || fputs(",\"event_type\":", fp) < 0 ||
-        output_json_string(fp, event != NULL ? event : "") != 0 || fputs(",\"memory_id\":", fp) < 0 ||
+        output_json_string(fp, run_id != NULL ? run_id : "") != 0 ||
+        fputs(",\"event_type\":", fp) < 0 ||
+        output_json_string(fp, event != NULL ? event : "") != 0 ||
+        fputs(",\"memory_id\":", fp) < 0 ||
         output_json_string(fp, memory_id != NULL ? memory_id : "") != 0 ||
         fputs(",\"started_at\":", fp) < 0 || output_json_string(fp, at) != 0 ||
         fputs(",\"ended_at\":", fp) < 0 || output_json_string(fp, at) != 0 ||
@@ -916,6 +929,7 @@ static void log_line(const char *brain, const char *plugin, const char *action, 
 static void sweep_old_logs(const char *brain)
 {
     char dir[REMEMBER_PATH_MAX];
+    int dfd = -1;
     DIR *dp = NULL;
     const struct dirent *ent = NULL;
     long long now = now_s();
@@ -923,26 +937,35 @@ static void sweep_old_logs(const char *brain)
     if (snprintf(dir, sizeof(dir), "%s.d/out", brain) >= (int)sizeof(dir)) {
         return;
     }
-    dp = opendir(dir);
+    dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0) {
+        return;
+    }
+    dp = fdopendir(dfd);
     if (dp == NULL) {
+        (void)close(dfd);
         return;
     }
     while ((ent = readdir(dp)) != NULL) {
-        char path[REMEMBER_PATH_MAX];
         struct stat st;
         size_t n = strlen(ent->d_name);
+        int logfd = -1;
 
         if (n < 4U || strcmp(ent->d_name + n - 4U, ".log") != 0) {
             continue;
         }
-        if (snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name) >= (int)sizeof(path)) {
+        /* Check the open descriptor, then unlink by name in this directory. */
+        logfd = openat(dfd, ent->d_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (logfd < 0) {
             continue;
         }
-        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (fstat(logfd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            (void)close(logfd);
             continue;
         }
+        (void)close(logfd);
         if (now > (long long)st.st_mtime && now - (long long)st.st_mtime > (long long)LOG_OLD_S) {
-            (void)unlink(path);
+            (void)unlinkat(dfd, ent->d_name, 0);
         }
     }
     (void)closedir(dp);
@@ -1094,7 +1117,7 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         char userdb[REMEMBER_PATH_MAX];
         char err[64];
         SettingRead read;
-        char *index = NULL;
+        const char *index = NULL;
         char *bytes = NULL;
         size_t len = 0;
         int io = 0;
@@ -1142,9 +1165,8 @@ static int build_job(Store *store, const char *brain, const char *payload, const
         return -1;
     }
     stderr_path = (char *)malloc((size_t)REMEMBER_PATH_MAX);
-    if (stderr_path == NULL ||
-        snprintf(stderr_path, (size_t)REMEMBER_PATH_MAX, "%s.d/out/%s.log", brain, run_id) >=
-            REMEMBER_PATH_MAX) {
+    if (stderr_path == NULL || snprintf(stderr_path, (size_t)REMEMBER_PATH_MAX, "%s.d/out/%s.log",
+                                        brain, run_id) >= REMEMBER_PATH_MAX) {
         free(stderr_path);
         preflight_close(&loaded);
         return -1;
@@ -1295,6 +1317,7 @@ static int preflight_rows(Store *store, const char *brain)
         Payload facts;
         bool changed = false;
 
+        payload_clear(&facts);
         if (parse_recipients(rows[i].recipients, &recips, &nr) != 0 ||
             parse_payload(rows[i].payload, &facts) != 0) {
             free(recips);
@@ -1361,7 +1384,7 @@ static bool any_pending(Store *store)
     bool pending = false;
 
     if (store_outbox_list(store, &rows, &n) != STORE_OK) {
-        return false;
+        return true;
     }
     for (i = 0; i < n && !pending; i++) {
         Recip *recips = NULL;
@@ -1369,13 +1392,12 @@ static bool any_pending(Store *store)
         size_t r = 0;
 
         if (parse_recipients(rows[i].recipients, &recips, &nr) != 0) {
-            continue;
+            pending = true; // coverage: ignore - preflight already refused the unreadable row
+            break;
         }
         for (r = 0; r < nr; r++) {
-            if (recips[r].state == OUTBOX_PENDING && !recips[r].has_retry) {
-                pending = true;
-            } else if (recips[r].state == OUTBOX_PENDING && recips[r].has_retry &&
-                       stamp_unix(recips[r].retry) <= now_s()) {
+            if (recips[r].state == OUTBOX_PENDING &&
+                (!recips[r].has_retry || stamp_unix(recips[r].retry) <= now_s())) {
                 pending = true;
             }
         }
@@ -1522,13 +1544,13 @@ static int drain(Store *store, const char *brain)
             continue;
         }
         if (store_outbox_list(store, &rows, &n) != STORE_OK) {
-            rc = -1;
+            rc = -1; // coverage: ignore - list failed after preflight already listed
             break;
         }
         order = (size_t *)malloc((n > 0U ? n : 1U) * sizeof(*order));
         if (order == NULL) {
             store_outbox_free(rows, n);
-            rc = -1;
+            rc = -1; // coverage: ignore - OOM
             break;
         }
         for (i = 0; i < n; i++) {
@@ -1578,7 +1600,9 @@ static int drain(Store *store, const char *brain)
                 parse_payload(row->payload, &facts) != 0) {
                 free(recips);
                 payload_free(&facts);
-                continue;
+                rc = -1;        // coverage: ignore - preflight already refused the unreadable row
+                abandon = true; // coverage: ignore - preflight already refused the unreadable row
+                break;
             }
             age = age_of(row->created_at, now);
             for (r = 0; r < nr; r++) {
@@ -1811,7 +1835,7 @@ static int detach_dispatcher(const Store *store)
         }
     }
 #else
-    (void)exe;
+(void)exe;
 #endif
 #ifdef REMEMBER_TEST_CLI
     {

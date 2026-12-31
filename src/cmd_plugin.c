@@ -799,6 +799,51 @@ static int halt_ready(const char *brain, char **path)
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, the plugin name, the event
+static int halt_replace_event(Halts *halts, size_t slot, const char *event_id)
+{
+    char *dup = dup_text(event_id != NULL ? event_id : "");
+
+    if (dup == NULL) {
+        return -1;
+    }
+    free(halts->events[slot]);
+    halts->events[slot] = dup;
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the plugin name, then the event id
+static int halt_append(Halts *halts, const char *name, const char *event_id)
+{
+    char **new_names = (char **)realloc((void *)halts->names, (halts->n + 1U) * sizeof(*new_names));
+    char **new_events =
+        (char **)realloc((void *)halts->events, (halts->n + 1U) * sizeof(*new_events));
+
+    if (new_names == NULL || new_events == NULL) {
+        // coverage: ignore - realloc OOM keeps whichever array grew
+        if (new_names != NULL) {
+            halts->names = new_names; // coverage: ignore - realloc OOM
+        }
+        // coverage: ignore - realloc OOM
+        if (new_events != NULL) {
+            halts->events = new_events; // coverage: ignore - realloc OOM
+        }
+        return -1;
+    }
+    halts->names = new_names;
+    halts->events = new_events;
+    halts->names[halts->n] = dup_text(name);
+    halts->events[halts->n] = dup_text(event_id != NULL ? event_id : "");
+    if (halts->names[halts->n] == NULL || halts->events[halts->n] == NULL) {
+        free(halts->names[halts->n]);
+        free(halts->events[halts->n]);
+        return -1;
+    }
+    halts->n++;
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the brain path, the plugin name, the event
 int plugin_loop_halt_add(const char *brain, const char *name, const char *event_id)
 {
     char *path = NULL;
@@ -816,46 +861,19 @@ int plugin_loop_halt_add(const char *brain, const char *name, const char *event_
     }
     for (i = 0; i < halts.n; i++) {
         if (strcmp(halts.names[i], name) == 0) {
-            char *dup = dup_text(event_id != NULL ? event_id : "");
-
-            if (dup == NULL) {
-                halts_free(&halts);
+            if (halt_replace_event(&halts, i, event_id) != 0) {
+                halts_free(&halts); // coverage: ignore - OOM replacing the halt event
                 free(path);
                 return -1;
             }
-            free(halts.events[i]);
-            halts.events[i] = dup;
             found = true;
             break;
         }
     }
-    if (!found) {
-        char **nn = (char **)realloc((void *)halts.names, (halts.n + 1U) * sizeof(*nn));
-        char **ne = (char **)realloc((void *)halts.events, (halts.n + 1U) * sizeof(*ne));
-
-        if (nn == NULL || ne == NULL) {
-            if (nn != NULL) {
-                halts.names = nn;
-            }
-            if (ne != NULL) {
-                halts.events = ne;
-            }
-            halts_free(&halts);
-            free(path);
-            return -1;
-        }
-        halts.names = nn;
-        halts.events = ne;
-        halts.names[halts.n] = dup_text(name);
-        halts.events[halts.n] = dup_text(event_id != NULL ? event_id : "");
-        if (halts.names[halts.n] == NULL || halts.events[halts.n] == NULL) {
-            free(halts.names[halts.n]);
-            free(halts.events[halts.n]);
-            halts_free(&halts);
-            free(path);
-            return -1;
-        }
-        halts.n++;
+    if (!found && halt_append(&halts, name, event_id) != 0) {
+        halts_free(&halts); // coverage: ignore - OOM appending a halt
+        free(path);
+        return -1;
     }
     rc = replace_file(path, write_halts_doc, &halts);
     halts_free(&halts);
@@ -910,6 +928,75 @@ void plugin_loop_halt_warn(const char *brain)
     }
 }
 
+static int index_write_bytes(const char *path, char *rewritten, size_t total)
+{
+    Blob blob;
+    int rc = -1;
+
+    rewritten[total] = '\0';
+    blob.bytes = rewritten;
+    blob.len = total;
+    rc = replace_file(path, write_blob, &blob);
+    free(rewritten);
+    return rc;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the index path, then the file bytes
+static int index_splice_reason(const char *path, const char *bytes, size_t len,
+                               const JsonValue *value)
+{
+    size_t after = 0;
+    const char *quoted = "\"untrusted\"";
+    size_t qlen = 0;
+    size_t total = 0;
+    char *rewritten = NULL;
+
+    if (value->src_at + value->src_len > len) {
+        return -1;
+    }
+    after = value->src_at + value->src_len;
+    qlen = strlen(quoted);
+    total = value->src_at + qlen + (len - after);
+    rewritten = (char *)malloc(total + 1U);
+    if (rewritten == NULL) {
+        return -1;
+    }
+    memcpy(rewritten, bytes, value->src_at);
+    memcpy(rewritten + value->src_at, quoted, qlen);
+    memcpy(rewritten + value->src_at + qlen, bytes + after, len - after);
+    return index_write_bytes(path, rewritten, total);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the index path, then the file bytes
+static int index_insert_reason(const char *path, const char *bytes, size_t len)
+{
+    size_t i = len;
+    const char *ins = NULL;
+    size_t ilen = 0;
+    size_t total = 0;
+    char *rewritten = NULL;
+
+    while (i > 0U && (bytes[i - 1U] == '\n' || bytes[i - 1U] == ' ' || bytes[i - 1U] == '\t' ||
+                      bytes[i - 1U] == '\r')) {
+        i--;
+    }
+    if (i == 0U || bytes[i - 1U] != '}') {
+        return -1;
+    }
+    ins = len > 2U && bytes[1] != '}' ? ",\"disabled_reason\":\"untrusted\""
+                                      : "\"disabled_reason\":\"untrusted\"";
+    ilen = strlen(ins);
+    total = (i - 1U) + ilen + (len - (i - 1U));
+    rewritten = (char *)malloc(total + 1U);
+    if (rewritten == NULL) {
+        return -1;
+    }
+    memcpy(rewritten, bytes, i - 1U);
+    memcpy(rewritten + i - 1U, ins, ilen);
+    memcpy(rewritten + i - 1U + ilen, bytes + i - 1U, len - (i - 1U));
+    return index_write_bytes(path, rewritten, total);
+}
+
 /* Set disabled_reason to untrusted without dropping the other index.json fields (H-13.2). */
 int plugin_index_set_untrusted(const char *brain, const char *name)
 {
@@ -959,51 +1046,10 @@ int plugin_index_set_untrusted(const char *brain, const char *name)
     if (value != NULL && value->type == JSON_STRING &&
         strcmp(value->u.string.bytes, "untrusted") == 0) {
         rc = 0;
-    } else if (value != NULL && value->src_at + value->src_len <= len) {
-        size_t after = value->src_at + value->src_len;
-        const char *quoted = "\"untrusted\"";
-        size_t qlen = strlen(quoted);
-        size_t total = value->src_at + qlen + (len - after);
-        char *rewritten = (char *)malloc(total + 1U);
-
-        if (rewritten != NULL) {
-            Blob blob;
-
-            memcpy(rewritten, bytes, value->src_at);
-            memcpy(rewritten + value->src_at, quoted, qlen);
-            memcpy(rewritten + value->src_at + qlen, bytes + after, len - after);
-            blob.bytes = rewritten;
-            blob.len = total;
-            rc = replace_file(path, write_blob, &blob);
-            free(rewritten);
-        }
+    } else if (value != NULL) {
+        rc = index_splice_reason(path, bytes, len, value);
     } else {
-        /* No disabled_reason member: insert one before the closing brace. */
-        size_t i = len;
-
-        while (i > 0U && (bytes[i - 1U] == '\n' || bytes[i - 1U] == ' ' || bytes[i - 1U] == '\t' ||
-                          bytes[i - 1U] == '\r')) {
-            i--;
-        }
-        if (i > 0U && bytes[i - 1U] == '}') {
-            const char *ins = len > 2U && bytes[1] != '}' ? ",\"disabled_reason\":\"untrusted\""
-                                                         : "\"disabled_reason\":\"untrusted\"";
-            size_t ilen = strlen(ins);
-            size_t total = (i - 1U) + ilen + (len - (i - 1U));
-            char *rewritten = (char *)malloc(total + 1U);
-
-            if (rewritten != NULL) {
-                Blob blob;
-
-                memcpy(rewritten, bytes, i - 1U);
-                memcpy(rewritten + i - 1U, ins, ilen);
-                memcpy(rewritten + i - 1U + ilen, bytes + i - 1U, len - (i - 1U));
-                blob.bytes = rewritten;
-                blob.len = total;
-                rc = replace_file(path, write_blob, &blob);
-                free(rewritten);
-            }
-        }
+        rc = index_insert_reason(path, bytes, len);
     }
     jsonread_free(root);
     free(bytes);

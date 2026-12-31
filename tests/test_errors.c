@@ -276,13 +276,13 @@ TEST(error_catalog_rejects_names_outside_e4_3)
 }
 
 static const char *const k_warning_codes[] = {
-    "raw_query_ignored",      "deprecated_flag",          "synced_folder",
-    "setting_invalid",        "flag_meaning_changed",     "unknown_field",
-    "setting_import_skipped", "schema_too_new_read_only", "brain_id_cloned",
-    "brain_missing",          "plugin_unsupported",       "sweep_failed",
-    "brains_json_unreadable", "plugin_untrusted",         "plugin_missing",
-    "plugin_loop_halted",     "plugin_not_installed",     "import_entry_skipped",
-    "plugin_preflight_failed", "plugin_dispatch_failed", "plugin_action_timeout",
+    "raw_query_ignored",       "deprecated_flag",          "synced_folder",
+    "setting_invalid",         "flag_meaning_changed",     "unknown_field",
+    "setting_import_skipped",  "schema_too_new_read_only", "brain_id_cloned",
+    "brain_missing",           "plugin_unsupported",       "sweep_failed",
+    "brains_json_unreadable",  "plugin_untrusted",         "plugin_missing",
+    "plugin_loop_halted",      "plugin_not_installed",     "import_entry_skipped",
+    "plugin_preflight_failed", "plugin_dispatch_failed",   "plugin_action_timeout",
     "plugin_action_failed",
 };
 

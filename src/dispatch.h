@@ -74,4 +74,9 @@ int dispatch_rerun(Store *store, const char *name, const char *event_id);
 /* `remember dispatch`. */
 int cmd_dispatch(Store *store, bool json, int argc, const char **argv);
 
+#ifdef REMEMBER_TEST_HOOKS
+/* Test-only: format one UTC stamp into out. A short buffer is emptied. */
+void dispatch_test_format_stamp(long long unix_s, char *out, size_t cap);
+#endif
+
 #endif /* REMEMBER_DISPATCH_H */
