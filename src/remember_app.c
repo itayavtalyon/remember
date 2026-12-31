@@ -1002,8 +1002,11 @@ static bool outbox_waits(Store *s)
 {
     StoreOutboxRow *rows = NULL;
     size_t n = 0;
-    bool waits = store_outbox_list(s, &rows, &n) == STORE_OK && n > 0U;
+    bool waits = false;
 
+    if (store_outbox_list(s, &rows, &n) == STORE_OK && n > 0U) {
+        waits = true;
+    }
     store_outbox_free(rows, n);
     return waits;
 }
@@ -1039,10 +1042,12 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
     }
     if (rc == 0) {
         int fn_rc = fn(s, args->globals.json, args->rest_argc, args->rest_argv);
+        bool gone = false;
 
         /* The brain was deleted or replaced while the dispatcher slept: its events end with it. */
-        const bool gone = args->command == CLI_CMD_DISPATCH && dispatch_brain_gone();
-
+        if (args->command == CLI_CMD_DISPATCH && dispatch_brain_gone()) {
+            gone = true;
+        }
         finish_events(s, &cev, fn_rc);
         if (!is_brain_sweep(args) && !gone) {
             sweep_after(s, &mans, &cev, fn_rc);
