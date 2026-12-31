@@ -770,10 +770,10 @@ typedef struct {
     const char *want;
 } QuoteCase;
 
-static void then_quoted(QuoteCase qc)
+static void then_quoted(QuoteCase tcase)
 {
-    const char *in = qc.in;
-    const char *want = qc.want;
+    const char *in = tcase.in;
+    const char *want = tcase.want;
     char *out = NULL;
 
     ASSERT_EQ_INT(search_quote_hyphens(in, &out), SEARCH_OK);

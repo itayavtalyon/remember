@@ -138,7 +138,7 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
 {
     char *db = given_examples();
     static const char *const note[] = {"add", "zz-last is the word at the end"};
-    enum { WORDS = 3000, QUERY_BYTES = WORDS * 6 + 16 };
+    enum { WORDS = 3000, QUERY_BYTES = (WORDS * 6) + 16 };
     char query[QUERY_BYTES] = "";
     size_t at = 0U;
     char *out = NULL;
@@ -159,7 +159,7 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
 TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
 {
     char *db = given_examples();
-    enum { TERMS = 300, QUERY_BYTES = TERMS * 8 + 8 };
+    enum { TERMS = 300, QUERY_BYTES = (TERMS * 8) + 8 };
     static const int counts[] = {257, 258, TERMS};
     char query[QUERY_BYTES];
 
