@@ -1,4 +1,5 @@
 #include "import_read.h"
+#include "import_reader.h"
 
 #include "fileio.h"
 #include "import_validate.h"
@@ -7,16 +8,20 @@
 #include "util.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include "test_alloc.h" /* IWYU pragma: keep */
 
-enum { DECIMAL_BASE = 10 };
+enum { DECIMAL_BASE = 10, IMPORT_FIRST_CAP = 32 };
 
-static char *dup_bytes(const char *s, size_t n)
+char *import_dup_bytes(const char *s, size_t n)
 {
     char *out = (char *)malloc(n + 1U);
 
@@ -33,10 +38,10 @@ static char *dup_cstr(const char *s)
     if (s == NULL) {
         return NULL;
     }
-    return dup_bytes(s, strlen(s));
+    return import_dup_bytes(s, strlen(s));
 }
 
-static const char *basename_of(const char *path)
+const char *import_basename_of(const char *path)
 {
     const char *slash = NULL;
     const char *p = path;
@@ -50,6 +55,53 @@ static const char *basename_of(const char *path)
         }
     }
     return (slash != NULL) ? (slash + 1) : path;
+}
+
+void *import_regrow(void *old, ImportRegrow bytes)
+{
+    void *out = malloc((bytes.want > 0U) ? bytes.want : 1U);
+
+    if (out == NULL) {
+        return NULL;
+    }
+    if (bytes.have > 0U) {
+        (void)memcpy(out, old, (bytes.have < bytes.want) ? bytes.have : bytes.want);
+    }
+    free(old);
+    return out;
+}
+
+bool import_entries_grow(ImportDoc *doc, size_t *cap)
+{
+    ImportMemory *grown = NULL;
+    size_t next = 0;
+
+    if (doc->nentries < *cap) {
+        return true;
+    }
+    next = (*cap == 0U) ? (size_t)IMPORT_FIRST_CAP : *cap * 2U;
+    grown = (ImportMemory *)import_regrow(
+        (void *)doc->entries,
+        (ImportRegrow){doc->nentries * sizeof(*grown), next * sizeof(*grown)});
+    if (grown == NULL) {
+        return false;
+    }
+    doc->entries = grown;
+    *cap = next;
+    return true;
+}
+
+char *import_source_name(const char *path)
+{
+    size_t end = strlen(path);
+    size_t start = 0;
+
+    while (end > 1U && path[end - 1U] == '/') {
+        end--;
+    }
+    for (start = end; start > 0U && path[start - 1U] != '/'; start--) {
+    }
+    return import_dup_bytes(path + start, end - start);
 }
 
 static bool name_in(const char *key, const char *const *names)
@@ -164,10 +216,16 @@ void import_doc_free(ImportDoc *doc)
         link_free(&doc->links[i]);
     }
     free(doc->links);
+    for (i = 0; i < doc->nskipped; i++) {
+        free(doc->skipped[i].name);
+    }
+    free(doc->skipped);
     free(doc->settings_doc);
     free(doc->unknown_field);
     free(doc->parse_message);
     free(doc->parse_fix);
+    free(doc->io_path);
+    free(doc->settings_path);
     memset(doc, 0, sizeof(*doc));
 }
 
@@ -196,7 +254,7 @@ static char *json_string_dup(const JsonValue *v)
     if (v == NULL || v->type != JSON_STRING || v->u.string.bytes == NULL) {
         return NULL;
     }
-    return dup_bytes(v->u.string.bytes, v->u.string.len);
+    return import_dup_bytes(v->u.string.bytes, v->u.string.len);
 }
 
 typedef enum { FIELD_OK, FIELD_BAD, FIELD_OOM } FieldStatus;
@@ -281,7 +339,7 @@ static char *vv_from_value(const JsonValue *v, bool *invalid)
     buf[n++] = '}';
     buf[n] = '\0';
     {
-        char *out = dup_bytes(buf, n);
+        char *out = import_dup_bytes(buf, n);
 
         *invalid = (out == NULL); /* out of memory: a bad record, as before */
         return out;
@@ -379,78 +437,115 @@ static bool check_duplicate_member(const JsonValue *obj, bool *bad, const char *
     return true;
 }
 
-/* Mark a memory bad; true so callers can return it. */
-static bool memory_bad(ImportMemory *out, const char *message)
+/* Mark a memory bad, naming the field at fault; true so callers can return it. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) the message, then the field
+static bool memory_bad(ImportMemory *out, const char *message, ImportField field)
 {
     out->bad = true;
     out->bad_message = message;
+    out->bad_field = field;
     return true;
 }
 
 /* id, key and body. false out of memory; a wrong type marks out bad. */
-static bool memory_strings(const JsonValue *obj, ImportMemory *out)
+static bool memory_strings(const JsonValue *const f[IF_COUNT], ImportMemory *out)
 {
-    FieldStatus st = optional_string(jsonread_member(obj, "id"), &out->id);
+    FieldStatus st = optional_string(f[IF_ID], &out->id);
 
     if (st == FIELD_BAD) {
-        return memory_bad(out, "id is not a UUID");
+        return memory_bad(out, "id is not a UUID", IF_ID);
     }
     if (st == FIELD_OK) {
-        st = optional_string(jsonread_member(obj, "key"), &out->key);
+        st = optional_string(f[IF_KEY], &out->key);
         if (st == FIELD_BAD) {
-            return memory_bad(out, "invalid key or tag");
+            return memory_bad(out, "invalid key or tag", IF_KEY);
         }
     }
     if (st == FIELD_OK) {
-        st = optional_string(jsonread_member(obj, "body"), &out->body);
+        st = optional_string(f[IF_BODY], &out->body);
         if (st == FIELD_BAD) {
-            return memory_bad(out, "body is missing");
+            return memory_bad(out, "body is missing", IF_BODY);
         }
     }
     return st == FIELD_OK;
 }
 
 /* tags, created_by, the timestamps and the version vector. */
-static bool memory_rest(const JsonValue *obj, ImportMemory *out)
+static bool memory_rest(const JsonValue *const f[IF_COUNT], ImportMemory *out)
 {
     bool invalid = false;
     FieldStatus st = FIELD_OK;
 
-    if (!tags_from_value(jsonread_member(obj, "tags"), &out->tags, &out->ntags, &invalid)) {
+    if (!tags_from_value(f[IF_TAGS], &out->tags, &out->ntags, &invalid)) {
         if (invalid) {
-            return memory_bad(out, "invalid key or tag");
+            return memory_bad(out, "invalid key or tag", IF_TAGS);
         }
         return false;
     }
-    out->created_by = actor_from_value(jsonread_member(obj, "created_by"), &invalid);
+    out->created_by = actor_from_value(f[IF_CREATED_BY], &invalid);
     if (invalid) {
-        return memory_bad(out, "invalid actor");
+        return memory_bad(out, "invalid actor", IF_CREATED_BY);
     }
-    st = optional_string(jsonread_member(obj, "created_at"), &out->created_at);
-    if (st == FIELD_OK) {
-        st = optional_string(jsonread_member(obj, "updated_at"), &out->updated_at);
-    }
-    if (st == FIELD_OK) {
-        st = optional_string(jsonread_member(obj, "expires_at"), &out->expires_at);
-    }
-    if (st == FIELD_OK) {
-        st = optional_string(jsonread_member(obj, "deleted_at"), &out->deleted_at);
-    }
+    st = optional_string(f[IF_CREATED_AT], &out->created_at);
     if (st == FIELD_BAD) {
-        return memory_bad(out, "invalid timestamp");
+        return memory_bad(out, "invalid timestamp", IF_CREATED_AT);
+    }
+    if (st == FIELD_OK) {
+        st = optional_string(f[IF_UPDATED_AT], &out->updated_at);
+        if (st == FIELD_BAD) {
+            return memory_bad(out, "invalid timestamp", IF_UPDATED_AT);
+        }
+    }
+    if (st == FIELD_OK) {
+        st = optional_string(f[IF_EXPIRES_AT], &out->expires_at);
+        if (st == FIELD_BAD) {
+            return memory_bad(out, "invalid timestamp", IF_EXPIRES_AT);
+        }
+    }
+    if (st == FIELD_OK) {
+        st = optional_string(f[IF_DELETED_AT], &out->deleted_at);
+        if (st == FIELD_BAD) {
+            return memory_bad(out, "invalid timestamp", IF_DELETED_AT);
+        }
     }
     if (st == FIELD_OOM) {
         return false;
     }
-    out->version_vector = vv_from_value(jsonread_member(obj, "version_vector"), &invalid);
+    out->version_vector = vv_from_value(f[IF_VERSION_VECTOR], &invalid);
     if (invalid) {
-        return memory_bad(out, "invalid version_vector");
+        return memory_bad(out, "invalid version_vector", IF_VERSION_VECTOR);
     }
     return true;
 }
 
+bool import_memory_from_fields(const JsonValue *const f[IF_COUNT], ImportMemory *out)
+{
+    if (!memory_strings(f, out)) {
+        return false;
+    }
+    if (out->bad) {
+        return true;
+    }
+    return memory_rest(f, out);
+}
+
 static bool memory_from_object(const JsonValue *obj, const char *file, ImportMemory *out)
 {
+    static const char *const names[IF_COUNT] = {
+        [IF_ID] = "id",
+        [IF_KEY] = "key",
+        [IF_BODY] = "body",
+        [IF_TAGS] = "tags",
+        [IF_CREATED_BY] = "created_by",
+        [IF_CREATED_AT] = "created_at",
+        [IF_UPDATED_AT] = "updated_at",
+        [IF_EXPIRES_AT] = "expires_at",
+        [IF_DELETED_AT] = "deleted_at",
+        [IF_VERSION_VECTOR] = "version_vector",
+    };
+    const JsonValue *fields[IF_COUNT] = {NULL};
+    size_t i = 0;
+
     memset(out, 0, sizeof(*out));
     out->line = (obj != NULL) ? obj->line : 1;
     out->file = dup_cstr(file);
@@ -458,7 +553,7 @@ static bool memory_from_object(const JsonValue *obj, const char *file, ImportMem
         return false;
     }
     if (obj == NULL || obj->type != JSON_OBJECT) {
-        return memory_bad(out, "entry is not an object");
+        return memory_bad(out, "entry is not an object", IF_NONE);
     }
     if (!check_duplicate_member(obj, &out->bad, &out->bad_message)) {
         return false;
@@ -466,13 +561,10 @@ static bool memory_from_object(const JsonValue *obj, const char *file, ImportMem
     if (out->bad) {
         return true;
     }
-    if (!memory_strings(obj, out)) {
-        return false;
+    for (i = (size_t)IF_ID; i < (size_t)IF_COUNT; i++) {
+        fields[i] = jsonread_member(obj, names[i]);
     }
-    if (out->bad) {
-        return true;
-    }
-    return memory_rest(obj, out);
+    return import_memory_from_fields(fields, out);
 }
 
 static bool link_bad(ImportLink *out, const char *message)
@@ -482,9 +574,32 @@ static bool link_bad(ImportLink *out, const char *message)
     return true;
 }
 
+/* Whether text holds a JSON \u0000 escape (a backslash that is not itself escaped, then u0000),
+   wherever the value stops being JSON: the record is bad (decision:2026-12-30-pr96-nul-makes-the-
+   record-bad). Known fields are read by the JSON reader, which refuses the escape itself. */
+bool import_has_nul_escape(const char *text, size_t len)
+{
+    static const char k_escape[] = "\\u0000";
+    size_t i = 0;
+
+    while (i < len) {
+        if (text[i] == '\\') {
+            if (i + sizeof k_escape - 1U <= len &&
+                memcmp(text + i, k_escape, sizeof k_escape - 1U) == 0) {
+                return true;
+            }
+            i += 2U; /* the backslash and what it escapes */
+        } else {
+            i++;
+        }
+    }
+    return false;
+}
+
 static bool link_from_object(const JsonValue *obj, const char *file, ImportLink *out)
 {
     FieldStatus st = FIELD_OK;
+    const JsonValue *from = NULL;
 
     memset(out, 0, sizeof(*out));
     out->line = (obj != NULL) ? obj->line : 1;
@@ -501,7 +616,12 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     if (out->bad) {
         return true;
     }
-    st = optional_string(jsonread_member(obj, "from"), &out->from);
+    from = jsonread_member(obj, "from");
+    if (from != NULL && from->type == JSON_NULL) {
+        /* decision:2026-12-30-pr96-null-link-from-is-invalid: a link needs both ends */
+        return link_bad(out, "invalid link");
+    }
+    st = optional_string(from, &out->from);
     if (st == FIELD_OK) {
         st = optional_string(jsonread_member(obj, "to"), &out->to);
     }
@@ -526,10 +646,56 @@ static bool link_from_object(const JsonValue *obj, const char *file, ImportLink 
     return st == FIELD_OK;
 }
 
+bool import_links_append(ImportDoc *doc, const JsonValue *links, const ImportLinkSource *src)
+{
+    size_t n = 0;
+    size_t i = 0;
+
+    if (links == NULL || links->type != JSON_ARRAY || links->u.array.n == 0U) {
+        return true;
+    }
+    n = links->u.array.n;
+    if (doc->nlinks + n > doc->links_cap) {
+        size_t next = (doc->links_cap == 0U) ? (size_t)IMPORT_FIRST_CAP : doc->links_cap;
+        ImportLink *grown = NULL;
+
+        while (next < doc->nlinks + n) {
+            next *= 2U;
+        }
+        grown = (ImportLink *)import_regrow(
+            (void *)doc->links,
+            (ImportRegrow){doc->nlinks * sizeof(*grown), next * sizeof(*grown)});
+        if (grown == NULL) {
+            return false;
+        }
+        doc->links = grown;
+        doc->links_cap = next;
+    }
+    for (i = 0; i < n; i++) {
+        ImportLink *l = &doc->links[doc->nlinks];
+
+        if (!link_from_object(links->u.array.items[i], src->file, l)) {
+            link_free(l);
+            return false;
+        }
+        doc->nlinks++;
+        l->line = src->line;
+        if (!l->bad) {
+            /* Always the file's own id: a link object cannot name another memory as its source. */
+            free(l->from);
+            l->from = dup_cstr(src->from_id);
+            if (src->from_id != NULL && l->from == NULL) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* The read steps below return 1 to go on, 0 when doc->parse_message is set,
    and -1 out of memory. */
 
-static int not_export(ImportDoc *doc, const char *base)
+int import_not_export(ImportDoc *doc, const char *base)
 {
     set_parse(doc, msg_not_export(base), NULL);
     return 0;
@@ -543,15 +709,15 @@ static int read_version(const JsonValue *root, ImportDoc *doc, const char *base)
     long long ver = 0;
 
     if (v == NULL || v->type != JSON_STRING || strcmp(v->u.string.bytes, "remember-export") != 0) {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     v = jsonread_member(root, "version");
     if (v == NULL || v->type != JSON_NUMBER) {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     ver = strtoll(v->u.number.bytes, &end, DECIMAL_BASE);
     if (end == v->u.number.bytes || *end != '\0') {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     doc->version = ver;
     if (ver > 1) {
@@ -561,7 +727,7 @@ static int read_version(const JsonValue *root, ImportDoc *doc, const char *base)
         return 0;
     }
     if (ver != 1) {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     return 1;
 }
@@ -571,7 +737,8 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
 {
     const JsonValue *v = NULL;
     char id_buf[IMPORT_UUID_BUF];
-    int rc = (root->type == JSON_OBJECT) ? read_version(root, doc, base) : not_export(doc, base);
+    int rc =
+        (root->type == JSON_OBJECT) ? read_version(root, doc, base) : import_not_export(doc, base);
 
     if (rc != 1) {
         return rc;
@@ -585,7 +752,7 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
     }
     if (v != NULL) {
         /* The root member's own bytes, never a same-named member deeper in the file. */
-        doc->settings_doc = dup_bytes(bytes + v->src_at, v->src_len);
+        doc->settings_doc = import_dup_bytes(bytes + v->src_at, v->src_len);
         if (doc->settings_doc == NULL) {
             return -1;
         }
@@ -595,14 +762,14 @@ static int read_root(const JsonValue *root, const char *bytes, ImportDoc *doc, c
        (decision:plan23-review-g4-shape-is-import-parse). Null means absent (D31). */
     if (!array_or_absent(jsonread_member(root, "entries")) ||
         !array_or_absent(jsonread_member(root, "links"))) {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     v = jsonread_member(root, "brain_id");
     if (v == NULL || v->type == JSON_NULL) {
         return 1;
     }
     if (v->type != JSON_STRING || !import_uuid_normalize(v->u.string.bytes, id_buf)) {
-        return not_export(doc, base);
+        return import_not_export(doc, base);
     }
     doc->brain_id = dup_cstr(id_buf);
     return (doc->brain_id != NULL) ? 1 : -1;
@@ -632,6 +799,7 @@ static int read_records(const JsonValue *root, ImportDoc *doc, const char *base)
             return -1;
         }
         doc->nlinks = v->u.array.n;
+        doc->links_cap = v->u.array.n;
         for (size_t i = 0; i < v->u.array.n; i++) {
             if (!link_from_object(v->u.array.items[i], base, &doc->links[i])) {
                 return -1;
@@ -687,14 +855,14 @@ int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
         return -1;
     }
     *sys_errno = ENOMEM; /* every later -1 is out of memory */
-    base = basename_of(path);
+    base = import_basename_of(path);
     jst = jsonread_parse(bytes, len, &root);
     if (jst != JSONREAD_OK) {
         free(bytes);
         if (jst == JSONREAD_ERR_OOM) {
             return -1;
         }
-        (void)not_export(doc, base);
+        (void)import_not_export(doc, base);
         return 0;
     }
     rc = read_root(root, bytes, doc, base);
@@ -715,4 +883,69 @@ int import_read_json(const char *path, ImportDoc *doc, int *sys_errno)
         import_validate_links(doc->links, doc->nlinks);
     }
     return 0;
+}
+
+/* ENAMETOOLONG proves nothing is there only when the last name part cannot exist (over NAME_MAX).
+   A whole path too long to check is a failure (decision:2026-12-29-pr96-long-settings-path-error).
+ */
+static bool last_part_too_long(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+
+    return strlen((slash == NULL) ? path : slash + 1) > (size_t)NAME_MAX;
+}
+
+/* Whether path exists, for a reader that must tell "absent" from "cannot be checked" (decision:
+   2026-12-28-pr96-import-spec-holes, 1A). 1 exists (*mode is its lstat mode, a symlink included),
+   0 absent (fileio_errno_means_absent: nothing can be there, *mode 0), -1 cannot be checked:
+   doc->io_path names it and *sys_errno says why.
+ */
+int import_path_state(const char *path, mode_t *mode, ImportDoc *doc, int *sys_errno)
+{
+    struct stat st;
+
+    *mode = 0;
+    if (lstat(path, &st) == 0) {
+        *mode = st.st_mode;
+        return 1;
+    }
+    if (fileio_errno_means_absent(errno) && (errno != ENAMETOOLONG || last_part_too_long(path))) {
+        return 0; /* also a CSV name too long to have a settings file beside it */
+    }
+    *sys_errno = errno;
+    doc->io_path = dup_cstr(path);
+    if (doc->io_path == NULL) {
+        *sys_errno = ENOMEM;
+    }
+    return -1;
+}
+
+int import_read_settings_file(const char *path, ImportDoc *doc, int *sys_errno)
+{
+    char *bytes = NULL;
+    size_t len = 0;
+    mode_t mode = 0;
+    int state = import_path_state(path, &mode, doc, sys_errno);
+
+    if (state <= 0) {
+        return (state == 0) ? 1 : -1; /* absent: no settings row */
+    }
+    /* Checked on the open descriptor: a FIFO, a folder or a device is EINVAL, and one swapped in
+       after the check above cannot hang the read (standard:c). */
+    if (fileio_read_regular(path, SIZE_MAX, &bytes, &len, sys_errno) != 0) {
+        doc->io_path = dup_cstr(path);
+        if (doc->io_path == NULL) {
+            *sys_errno = ENOMEM;
+        }
+        return -1;
+    }
+    doc->settings_path = dup_cstr(path);
+    if (doc->settings_path == NULL) {
+        free(bytes);
+        *sys_errno = ENOMEM;
+        return -1;
+    }
+    doc->settings_doc = bytes;
+    doc->settings_len = len;
+    return 1;
 }
