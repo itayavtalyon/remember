@@ -6441,7 +6441,8 @@ SearchResult store_search(Store *s, const SearchQuery *q, const char *now)
     ascii_ws_trim(q->query, &start, &end);
     r = (char *)malloc(end - start + 1U);
     q_low = (char *)malloc(end - start + 1U);
-    match_cap = sizeof(p) + (end - start) + sizeof("() OR ()");
+    /* The E2.1a retry adds two quote bytes per hyphenated word, so at most len + 1 more. */
+    match_cap = sizeof(p) + (2U * (end - start)) + 2U + sizeof("() OR ()");
     match = (char *)malloc(match_cap);
     if (r == NULL || q_low == NULL || match == NULL) {
         res.page.st = STORE_ERR_OOM;
