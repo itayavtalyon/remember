@@ -2143,8 +2143,6 @@ TEST(call_progress_cancel_rolls_back_a_settings_write_in_user_db)
     fixture_free(&f);
 }
 
-/* S6 A: brains.json is a file write, not a commit: progress is not asked for it, so it cannot
-   cancel brain.prune, and the brains.json note beside an add asks nothing. */
 /* The spec says a call that changes nothing may still be asked: a settings import whose file holds
    what the brain already has commits an empty transaction (review of #105). */
 TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing)
@@ -2158,6 +2156,7 @@ TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing)
 
     given_fixture(&f);
     given_seeded_brain(&f);
+    CLI(&f, "settings", "set", "remember.search.max_results", "7", "--scope", "brain");
     given_input_files(&f);
     f.env.progress = progress_log;
     f.env.callback_ctx = &log;
@@ -2169,6 +2168,7 @@ TEST(call_progress_is_asked_for_a_settings_import_that_changes_nothing)
                    dir);
     reply = call(h, request);
     ASSERT_STR_CONTAINS(reply, "\"written\":0");
+    ASSERT_STR_CONTAINS(reply, "\"unchanged\":1");
     ASSERT_TRUE(log.calls >= 1);
     free(reply);
     free(dir);
@@ -2207,6 +2207,8 @@ TEST(call_progress_is_asked_for_the_new_id_of_a_copied_brain)
     fixture_free(&f);
 }
 
+/* S6 A: brains.json is a file write, not a commit: progress is not asked for it, so it cannot
+   cancel brain.prune, and the brains.json note beside an add asks nothing. */
 TEST(call_progress_is_not_asked_for_brains_json_writes)
 {
     Fixture f;
