@@ -8,7 +8,7 @@ Decisions are `decision:…` entries. `decision:2026-11-18-dispatch-user-facing`
 
 `decision:g-22`, `decision:hooks-never-wait`, H-4.4, H-6.
 
-After a command that opened the brain has committed, including after the sweep that follows it, each pending once-action is pre-flighted. A missing `command[0]` or a `command[0]` that is not executable warns `plugin_preflight_failed` (C-20) and sets that recipient `failed` with no `next_retry_at`. A trust check that is not OK warns `plugin_untrusted` (C-17) and sets `disabled_reason` `untrusted` in `<brain>.d/plugins/<name>/index.json`. The word in C-20 is `hook` when the trust record's kind is `hook`, and `plugin` otherwise. A persistent action is left pending (plan 36). The write's exit code does not change, except that any warning exits 4 under `--strict`.
+After a command that opened the brain has committed, including after the sweep that follows it, each pending once-action is pre-flighted. A command that failed does the same when an event waits, because the sweep after it may have queued one. A missing `command[0]` or a `command[0]` that is not executable warns `plugin_preflight_failed` (C-20) and sets that recipient `failed` with no `next_retry_at`. A trust check that is not OK warns `plugin_untrusted` (C-17) and sets `disabled_reason` `untrusted` in `<brain>.d/plugins/<name>/index.json`. The word in C-20 is `hook` when the trust record's kind is `hook`, and `plugin` otherwise. A persistent action is left pending (plan 36). The write's exit code does not change, except that any warning exits 4 under `--strict`.
 
 The pre-flight changes recipients only under `<brain>.d/outbox.lock`. When a dispatcher holds it, the command prints the warning and leaves the row to that dispatcher.
 

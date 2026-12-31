@@ -996,6 +996,18 @@ static void sweep_after(Store *s, const PluginManifestList *mans, CommandEvents 
     finish_events(s, cev, 0);
 }
 
+/* An event is queued. A brain that cannot be read has none to deliver: the command that failed on
+   it has said so, and a second warning would hide that. */
+static bool outbox_waits(Store *s)
+{
+    StoreOutboxRow *rows = NULL;
+    size_t n = 0;
+    bool waits = store_outbox_list(s, &rows, &n) == STORE_OK && n > 0U;
+
+    store_outbox_free(rows, n);
+    return waits;
+}
+
 static int run_with_store(const CliArgs *args, CmdFn fn)
 {
     Store *s = NULL;
@@ -1032,11 +1044,11 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
         if (!is_brain_sweep(args)) {
             sweep_after(s, &mans, &cev, fn_rc);
         }
-        if (args->command != CLI_CMD_DISPATCH) {
+        if (args->command != CLI_CMD_DISPATCH && (fn_rc == 0 || outbox_waits(s))) {
             /* Also after a command that failed: the sweep above may have queued events. A failed
                start prints plugin_dispatch_failed. Strict turns that into exit 4. */
             (void)dispatch_after_write(s);
-        } else if (fn_rc == 0 && dispatch_run(s) != 0) {
+        } else if (args->command == CLI_CMD_DISPATCH && fn_rc == 0 && dispatch_run(s) != 0) {
             /* The sweep's events, which came after the drain. */
             err_msg(DIAG_INTERNAL, "internal error");
             fn_rc = REMEMBER_ERR;
