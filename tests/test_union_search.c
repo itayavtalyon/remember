@@ -58,10 +58,10 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
     free(db);
 }
 
-/* Itay chose to leave the hyphen warning as it is (2026-12-31). A word with a hyphen is found by
-   the prefix part ("CA"* "Q05"*; the second note shows the part after the hyphen matters). The
-   raw part reads "CA-Q05" as CA with a column filter that excludes the column Q05, which does not
-   exist, so the result carries raw_query_ignored. This pins today's behaviour. */
+/* decision:2026-12-31-remember-search-hyphen-warning, option A: the warning stays as it is. A word
+   with a hyphen is found by the prefix part ("ca"* "q05"*; the second note shows the part after
+   the hyphen matters). FTS5 reads "-Q05" as the start of a column filter, which needs a ":", so
+   the raw part never parses. The column lookup fails first, so the message is "no such column". */
 TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column)
 {
     char *db = given_examples();
