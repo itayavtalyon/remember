@@ -2076,6 +2076,13 @@ static int progress_log(void *ctx, const char *phase, uint64_t done, uint64_t to
     return log->cancel_at != 0 && log->calls >= log->cancel_at ? 1 : 0;
 }
 
+/* Starts the count again; the call cancel_at answers non-zero (0: none). */
+static void restart_log(ProgressLog *log, int cancel_at)
+{
+    log->calls = 0;
+    log->cancel_at = cancel_at;
+}
+
 TEST(call_progress_cancel_rolls_back)
 {
     Fixture f;
@@ -2158,17 +2165,16 @@ TEST(call_progress_cancel_rolls_back_a_user_setting_reset)
     f.env.callback_ctx = &log;
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
     free(call(h, REQ("setting.set", "{\"key\":\"remember.search.max_results\",\"value\":9}")));
-    log.calls = 0;
-    log.cancel_at = 1;
+    restart_log(&log, 1);
     reply = call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}"));
     ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
     free(reply);
     ASSERT_EQ_INT(log.calls, 1);
-    log.cancel_at = 0;
+    restart_log(&log, 0);
     reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
     ASSERT_STR_CONTAINS(reply, "\"value\":9");
     free(reply);
-    log.calls = 0;
+    restart_log(&log, 0);
     free(call(h, REQ("setting.reset", "{\"key\":\"remember.search.max_results\"}")));
     ASSERT_EQ_INT(log.calls, 1);
     reply = call(h, REQ("setting.get", "{\"key\":\"remember.search.max_results\",\"value\":true}"));
@@ -2205,7 +2211,7 @@ static void assert_marked(const char *brain, const char *want)
 TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
 {
     Fixture f;
-    ProgressLog log = {.calls = 0, .cancel_at = 1};
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
     RememberHandle *h = NULL;
     char *error_json = NULL;
     char *dir = NULL;
@@ -2227,7 +2233,7 @@ TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
     f.env.progress = progress_log;
     f.env.callback_ctx = &log;
     ASSERT_EQ_INT(remember_open(&f.env, host, &h, &error_json), 0);
-    log.calls = 0;
+    restart_log(&log, 1);
     reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
     ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
     ASSERT_STR_NOT_CONTAINS(reply, "second.db");
@@ -2235,8 +2241,7 @@ TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
     ASSERT_EQ_INT(log.calls, 1);
     assert_marked(f.brain, "0");
     assert_marked(second, "0");
-    log.calls = 0;
-    log.cancel_at = 2;
+    restart_log(&log, 2);
     /* An open writes a missing id file, so this file shows whether the last brain was opened. */
     ASSERT_EQ_INT(unlink(last_id), 0);
     reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
@@ -2245,7 +2250,7 @@ TEST(call_progress_cancel_stops_a_sweep_of_all_brains)
     ASSERT_TRUE(access(last_id, F_OK) != 0);
     assert_marked(f.brain, "1");
     assert_marked(second, "0");
-    log.cancel_at = 0;
+    restart_log(&log, 0);
     reply = call(h, REQ("brain.sweep", "{\"all\":true}"));
     ASSERT_STR_CONTAINS(reply, "\"expired\":2");
     free(reply);
@@ -2273,13 +2278,13 @@ TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled)
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
     free(call(h, REQ("setting.set",
                      "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
-    log.calls = 0;
+    restart_log(&log, 0);
     free(call(h, REQ("memory.add", "{\"body\":\"one\"}")));
     ASSERT_EQ_INT(log.calls, 1);
     count = harness_sqlite_query_line(f.brain, "SELECT count(*) FROM outbox;");
     ASSERT_STREQ(count != NULL ? count : "", "1");
     free(count);
-    log.calls = 0;
+    restart_log(&log, 0);
     free(call(h, REQ("memory.list", "{}")));
     ASSERT_EQ_INT(log.calls, 0);
     remember_close(h);
@@ -2302,16 +2307,15 @@ TEST(call_progress_cancel_keeps_the_device_id)
     f.env.callback_ctx = &log;
     ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
     before = call(h, REQ("device.get", "{}"));
-    log.calls = 0;
-    log.cancel_at = 1;
+    restart_log(&log, 1);
     reply = call(h, REQ("device.new", "{}"));
     ASSERT_STR_CONTAINS(reply, "\"error\":{\"code\":\"cancelled\"");
     free(reply);
-    log.cancel_at = 0;
+    restart_log(&log, 0);
     after = call(h, REQ("device.get", "{}"));
     ASSERT_STREQ(after, before);
     free(after);
-    log.calls = 0;
+    restart_log(&log, 0);
     reply = call(h, REQ("device.new", "{}"));
     ASSERT_STR_CONTAINS(reply, "\"data\":");
     free(reply);
@@ -2323,8 +2327,7 @@ TEST(call_progress_cancel_keeps_the_device_id)
     free(call(h, REQ("memory.add", "{\"body\":\"due\"}")));
     free(harness_sqlite_query_line(
         f.brain, "UPDATE entries SET expires_at = '2020-01-01T00:00:00.000Z' RETURNING local_id;"));
-    log.calls = 0;
-    log.cancel_at = 2;
+    restart_log(&log, 2);
     free(call(h, REQ("device.new", "{}")));
     ASSERT_EQ_INT(log.calls, 2);
     assert_marked(f.brain, "0");

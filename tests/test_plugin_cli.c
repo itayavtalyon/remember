@@ -3054,7 +3054,7 @@ TEST(plugin_log_json_entries_have_the_data_shape_of_follow)
         "\"ran\",\"plugin\":\"wake\",\"action\":\"run\"},{\"version\":1,\"at\":\"2099-01-01T00:"
         "00:01.000Z\",\"event\":\"skipped_source\",\"event_type\":\"memory.created\","
         "\"command\":\"add\",\"origin\":\"sync\",\"plugin\":\"wake\",\"action\":\"run\","
-        "\"count\":3}]}");
+        "\"count\":3}]}}\n");
     drop_run(&out, &err);
     plugin_log_set_follow_rounds(0);
     ASSERT_EQ_INT(run_at(&home, true, follow, 4, &out, &err), 0);
