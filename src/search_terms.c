@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -517,4 +518,60 @@ SearchStatus search_label(const char *body, const char *key, char **out)
         return dup_bytes(key, strlen(key), out);
     }
     return plain_label(body, out);
+}
+
+/* A token that holds a hyphen and no other FTS5 syntax character: only that kind is quoted. A
+   quote, colon, parenthesis, star, caret, plus or brace is explicit syntax and stays. */
+static bool hyphen_word(const char *tok, size_t len)
+{
+    bool hyphen = false;
+
+    for (size_t i = 0U; i < len; i++) {
+        if (strchr("\":()*^+{}", tok[i]) != NULL) {
+            return false;
+        }
+        hyphen = hyphen || tok[i] == '-';
+    }
+    return hyphen;
+}
+
+SearchStatus search_quote_hyphens(const char *r, char **out)
+{
+    size_t len = strlen(r);
+    char *buf = (char *)malloc((2U * len) + 3U);
+    size_t at = 0U;
+    size_t i = 0U;
+    bool changed = false;
+
+    *out = NULL;
+    if (buf == NULL) {
+        return SEARCH_ERR_OOM;
+    }
+    while (i < len) {
+        size_t start = i;
+
+        while (i < len && !isspace((unsigned char)r[i])) {
+            i++;
+        }
+        if (i > start && hyphen_word(r + start, i - start)) {
+            buf[at++] = '"';
+            memcpy(buf + at, r + start, i - start);
+            at += i - start;
+            buf[at++] = '"';
+            changed = true;
+        } else {
+            memcpy(buf + at, r + start, i - start);
+            at += i - start;
+        }
+        while (i < len && isspace((unsigned char)r[i])) {
+            buf[at++] = r[i++];
+        }
+    }
+    buf[at] = '\0';
+    if (changed) {
+        *out = buf;
+    } else {
+        free(buf);
+    }
+    return SEARCH_OK;
 }

@@ -58,29 +58,101 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
     free(db);
 }
 
-/* decision:2026-12-31-remember-search-hyphen-warning, option A: the warning stays as it is. A word
-   with a hyphen is found by the prefix part ("ca"* "q05"*; the second note shows the part after
-   the hyphen matters). FTS5 reads "-Q05" as the start of a column filter, which needs a ":", so
-   the raw part never parses. The column lookup fails first, so the message is "no such column". */
-TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column)
+/* decision:2026-12-31-remember-search-hyphen-quote-retry: when the raw part does not parse, it is
+   tried once more with every hyphenated word quoted ("CA-Q05" reads as a column filter, which
+   fails). When the retry parses, the word is found and there is no warning. Otherwise the
+   warning stays as before. */
+static char *search_json(const char *db, const char *query)
+{
+    const char *const args[] = {"--json", "search", query};
+    CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
+    char *out = NULL;
+
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    out = strdup(r.out);
+    cmd_result_free(&r);
+    return out;
+}
+
+TEST(union_search_hyphenated_word_is_found_without_a_warning)
 {
     char *db = given_examples();
     static const char *const note[] = {"add", "CA-Q05 is the open question"};
     static const char *const other[] = {"add", "CA-Q06 is another question"};
-    const char *const args[] = {"--json", "search", "CA-Q05"};
-    CmdResult r;
+    char *out = NULL;
 
     given_add(db, other, COUNT_OF(other));
     given_add(db, note, COUNT_OF(note));
-    r = run_remember(db, args, COUNT_OF(args), NULL);
-    ASSERT_EQ_INT(r.exit_code, 0);
-    ASSERT_STREQ(r.err, "");
-    ASSERT_STR_CONTAINS(r.out, "\"count\":1,");
-    ASSERT_STR_CONTAINS(r.out, "\"body\":\"CA-Q05 is the open question\"");
-    ASSERT_STR_CONTAINS(r.out, "\"warnings\":[{\"code\":\"raw_query_ignored\",\"message\":"
-                               "\"no such column: Q05\",\"fix\":\"Check the quotes and "
-                               "operators in your query, or search with plain words.\"}]");
-    cmd_result_free(&r);
+    out = search_json(db, "CA-Q05");
+    ASSERT_STR_CONTAINS(out, "\"count\":1,");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* "sync-key" fails with a syntax error, not "no such column": the retry covers both. */
+TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "sync-key is stored here"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json(db, "sync-key");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"sync-key is stored here\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* Explicit syntax is unchanged: the AND stays an AND, the retry quotes only the hyphenated word. */
+TEST(union_search_hyphen_retry_keeps_the_and_operator)
+{
+    char *db = given_examples();
+    static const char *const both[] = {"add", "CA-Q05 and cards together"};
+    static const char *const one[] = {"add", "CA-Q05 alone"};
+    char *out = NULL;
+
+    given_add(db, one, COUNT_OF(one));
+    given_add(db, both, COUNT_OF(both));
+    out = search_json(db, "CA-Q05 AND together");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 and cards together\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* A failing search with no hyphen warns as before, and so does one whose retry fails too. */
+TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails)
+{
+    char *db = given_examples();
+    char *out = search_json(db, "foo AND");
+
+    ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
+                             "\"fts5: syntax error near \\\"\\\"\"");
+    free(out);
+    out = search_json(db, "CA-Q05 AND");
+    ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
+                             "\"no such column: Q05\"");
+    free(out);
+    free(db);
+}
+
+/* A backslash before the hyphen is not an escape in FTS5 (a syntax error): it is kept as it is,
+   inside the quotes. */
+TEST(union_search_backslash_before_a_hyphen_is_not_an_escape)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "CA-Q05 is the open question"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json(db, "CA\\-Q05");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
     free(db);
 }
 
@@ -419,7 +491,11 @@ TEST(union_search_dash_query_without_double_dash_is_an_unknown_option)
 void register_union_search_tests(void)
 {
     RUN_TEST(union_search_unparseable_raw_part_is_a_json_warning);
-    RUN_TEST(union_search_hyphenated_word_is_found_and_warns_no_such_column);
+    RUN_TEST(union_search_hyphenated_word_is_found_without_a_warning);
+    RUN_TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning);
+    RUN_TEST(union_search_hyphen_retry_keeps_the_and_operator);
+    RUN_TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails);
+    RUN_TEST(union_search_backslash_before_a_hyphen_is_not_an_escape);
     RUN_TEST(union_search_no_input_fails);
     RUN_TEST(union_search_long_query_succeeds);
     RUN_TEST(union_search_deep_nesting_is_a_warning);

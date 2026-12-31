@@ -763,6 +763,53 @@ TEST(search_label_null_arguments_are_internal)
     ASSERT_EQ_INT(search_label("b", "k", NULL), SEARCH_ERR_INTERNAL);
 }
 
+/* ---- search_quote_hyphens (E2.1a retry) ---------------------------------- */
+
+static void then_quoted(const char *in, const char *want)
+{
+    char *out = NULL;
+
+    ASSERT_EQ_INT(search_quote_hyphens(in, &out), SEARCH_OK);
+    if (want == NULL) {
+        ASSERT_TRUE(out == NULL);
+    } else {
+        ASSERT_TRUE(out != NULL);
+        ASSERT_STREQ(out != NULL ? out : "", want);
+    }
+    free(out);
+}
+
+TEST(search_quote_hyphens_quotes_every_hyphenated_word_and_keeps_the_spaces)
+{
+    then_quoted("CA-Q05", "\"CA-Q05\"");
+    then_quoted("a-b  c-d\te", "\"a-b\"  \"c-d\"\te");
+    then_quoted("  CA-Q05 AND cards ", "  \"CA-Q05\" AND cards ");
+    then_quoted("x\\-y", "\"x\\-y\"");
+}
+
+TEST(search_quote_hyphens_leaves_explicit_syntax_and_plain_words_alone)
+{
+    then_quoted("", NULL);
+    then_quoted("foo AND bar", NULL);
+    then_quoted("key:a-b", NULL);
+    then_quoted("\"a-b\"", NULL);
+    then_quoted("(a-b)", NULL);
+    then_quoted("a-b*", NULL);
+    then_quoted("^a-b", NULL);
+    then_quoted("a+b-c", NULL);
+    then_quoted("{key}-x", NULL);
+    then_quoted("x-y key:a-b", "\"x-y\" key:a-b");
+}
+
+TEST(search_quote_hyphens_reports_oom)
+{
+    char *out = NULL;
+
+    test_alloc_fail_after(0);
+    ASSERT_EQ_INT(search_quote_hyphens("a-b", &out), SEARCH_ERR_OOM);
+    ASSERT_TRUE(out == NULL);
+}
+
 /* ---- failed allocations and callees (plan 18b B3) ----------------------- */
 
 TEST(search_label_reports_oom_when_the_title_copy_fails)
@@ -914,6 +961,9 @@ TEST(search_words_end_rejects_invalid_utf8)
 void register_search_terms_tests(void)
 {
     RUN_TEST(search_tokens_split_on_ascii_punctuation_and_space);
+    RUN_TEST(search_quote_hyphens_quotes_every_hyphenated_word_and_keeps_the_spaces);
+    RUN_TEST(search_quote_hyphens_leaves_explicit_syntax_and_plain_words_alone);
+    RUN_TEST(search_quote_hyphens_reports_oom);
     RUN_TEST(search_tokens_split_on_a_double_quote);
     RUN_TEST(search_tokens_keep_ascii_letters_and_digits_together);
     RUN_TEST(search_tokens_split_on_each_neighbor_of_the_alnum_ranges);
