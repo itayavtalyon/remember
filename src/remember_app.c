@@ -1040,15 +1040,19 @@ static int run_with_store(const CliArgs *args, CmdFn fn)
     if (rc == 0) {
         int fn_rc = fn(s, args->globals.json, args->rest_argc, args->rest_argv);
 
+        /* The brain was deleted or replaced while the dispatcher slept: its events end with it. */
+        const bool gone = args->command == CLI_CMD_DISPATCH && dispatch_brain_gone();
+
         finish_events(s, &cev, fn_rc);
-        if (!is_brain_sweep(args)) {
+        if (!is_brain_sweep(args) && !gone) {
             sweep_after(s, &mans, &cev, fn_rc);
         }
         if (args->command != CLI_CMD_DISPATCH && (fn_rc == 0 || outbox_waits(s))) {
             /* Also after a command that failed: the sweep above may have queued events. A failed
                start prints plugin_dispatch_failed. Strict turns that into exit 4. */
             (void)dispatch_after_write(s);
-        } else if (args->command == CLI_CMD_DISPATCH && fn_rc == 0 && dispatch_run(s) != 0) {
+        } else if (args->command == CLI_CMD_DISPATCH && fn_rc == 0 && !gone &&
+                   dispatch_run(s) != 0) {
             /* The sweep's events, which came after the drain. */
             err_msg(DIAG_INTERNAL, "internal error");
             fn_rc = REMEMBER_ERR;

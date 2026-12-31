@@ -67,6 +67,9 @@ int dispatch_after_write(Store *store);
 
 /* Drain one brain. `remember dispatch` and the detached child. */
 int dispatch_run(Store *store);
+/* The last dispatch_run on this thread ended because the brain file was deleted or replaced: the
+   open store is no longer the brain at that path, so nothing more may be delivered from it. */
+bool dispatch_brain_gone(void);
 
 /* `plugin rerun`. 0, or REMEMBER_ERR when nothing can be rerun. */
 int dispatch_rerun(Store *store, const char *name, const char *event_id);

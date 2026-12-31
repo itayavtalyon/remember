@@ -6,6 +6,7 @@
 #include "settings.h"
 #include "util.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -206,16 +207,19 @@ fail:
     return NULL;
 }
 
+enum { REQUEST_ID_CAP = 40 };
+
+/* The message of a once-process: an envelope of type event and a newline (PLUGIN-PROTOCOL R1.3,
+   R1.4, R3.1). */
 static char *stdin_json(const RunEnvIn *in, const char *settings)
 {
     const char *payload = in->payload != NULL ? in->payload : "{}";
     size_t n = strlen(payload);
-    const char *end = NULL;
-    char *extra = NULL;
-    size_t elen = 0;
-    FILE *fp = NULL;
+    char request[REQUEST_ID_CAP];
     char *out = NULL;
-    size_t keep = 0;
+    size_t olen = 0;
+    FILE *fp = NULL;
+    bool ok = false;
 
     while (n > 0U && (payload[n - 1U] == ' ' || payload[n - 1U] == '\n' ||
                       payload[n - 1U] == '\t' || payload[n - 1U] == '\r')) {
@@ -224,35 +228,30 @@ static char *stdin_json(const RunEnvIn *in, const char *settings)
     if (n == 0U || payload[n - 1U] != '}') {
         return NULL;
     }
-    end = payload + n - 1U;
-    fp = open_memstream(&extra, &elen);
+    if (store_mint_uuid(request, sizeof(request)) != 0) {
+        return NULL;
+    }
+    fp = open_memstream(&out, &olen);
     if (fp == NULL) {
         return NULL;
     }
-    if (fputs(",\"plugin\":{\"name\":", fp) < 0 || output_json_string(fp, in->plugin) != 0 ||
-        fputs(",\"plugin_version\":", fp) < 0 ||
-        output_json_string(fp, in->plugin_version != NULL ? in->plugin_version : "") != 0 ||
-        fputs("},\"entry\":", fp) < 0 || output_json_string(fp, in->entry) != 0 ||
-        fputs(",\"data_dir\":", fp) < 0 || output_json_string(fp, in->data_dir) != 0 ||
-        fputs(",\"settings\":", fp) < 0 || fputs(settings != NULL ? settings : "[]", fp) < 0 ||
-        fputc('}', fp) == EOF || fclose(fp) != 0) {
-        free(extra);
+    /* The payload without its last brace, then the members that only this recipient has. */
+    ok = fprintf(fp,
+                 "{\"format\":\"remember-message\",\"version\":1,\"type\":\"event\","
+                 "\"request_id\":\"%s\",\"data\":",
+                 request) > 0 &&
+         fwrite(payload, 1U, n - 1U, fp) == n - 1U &&
+         fputs(n > 2U ? ",\"plugin\":{\"name\":" : "\"plugin\":{\"name\":", fp) >= 0 &&
+         output_json_string(fp, in->plugin) == 0 && fputs(",\"plugin_version\":", fp) >= 0 &&
+         output_json_string(fp, in->plugin_version != NULL ? in->plugin_version : "") == 0 &&
+         fputs("},\"entry\":", fp) >= 0 && output_json_string(fp, in->entry) == 0 &&
+         fputs(",\"data_dir\":", fp) >= 0 && output_json_string(fp, in->data_dir) == 0 &&
+         fputs(",\"settings\":", fp) >= 0 && fputs(settings != NULL ? settings : "[]", fp) >= 0 &&
+         fputs("}}\n", fp) >= 0;
+    if (fclose(fp) != 0 || !ok) {
+        free(out);
         return NULL;
     }
-    keep = (size_t)(end - payload);
-    out = (char *)malloc(keep + elen + 1U);
-    if (out == NULL) {
-        free(extra);
-        return NULL;
-    }
-    memcpy(out, payload, keep);
-    /* A payload of {} has no members, so the leading comma of extra is dropped. */
-    if (keep == 1U && extra[0] == ',') {
-        memcpy(out + keep, extra + 1, elen);
-    } else {
-        memcpy(out + keep, extra, elen + 1U);
-    }
-    free(extra);
     return out;
 }
 

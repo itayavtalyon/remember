@@ -3,6 +3,7 @@
 #include "cmd_plugin.h"
 #include "exit_codes.h"
 #include "harness.h"
+#include "jsonread.h"
 #include "plugin_settings.h"
 #include "plugin_trust.h"
 #include "preflight.h"
@@ -2181,7 +2182,7 @@ TEST(dispatch_edges_cover_halt_index_trust_and_refusals)
         in.payload = "{}";
         in.depth = 1;
         ASSERT_EQ_INT(run_env_make(&in, &made), 0);
-        ASSERT_STR_CONTAINS(made.stdin_json, "\"plugin\"");
+        ASSERT_STR_CONTAINS(made.stdin_json, "\"data\":{\"plugin\":{\"name\":\"hooker\"");
         ASSERT_TRUE(made.stdin_json[0] == '{');
         run_env_free(&made);
     }
@@ -2747,6 +2748,44 @@ TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain)
     free(db);
 }
 
+/* PLUGIN-PROTOCOL R1.3, R1.4, R1.8, R1.19, R3.1: one envelope of type event, a request_id, the
+   event in data, and a newline. */
+TEST(stdin_is_one_event_envelope_and_a_newline)
+{
+    static const char k_head[] =
+        "{\"format\":\"remember-message\",\"version\":1,\"type\":\"event\",\"request_id\":\"";
+    static const char k_data[] = "\",\"data\":{\"event_id\":\"";
+    char *root = NULL;
+    char *db = NULL;
+    const char *text = NULL;
+    size_t len = 0;
+    JsonValue *msg = NULL;
+    Store *s = NULL;
+
+    spy_reset();
+    root = home_begin(&db);
+    install_echo();
+    enable_and_add(db, "body");
+    use_spy();
+    s = open_db(db);
+    ASSERT_EQ_INT(dispatch_run(s), 0);
+    store_close(s);
+    ASSERT_EQ_INT(g_spy.calls, 1);
+    text = g_spy.stdins[0];
+    len = strlen(text);
+    ASSERT_TRUE(strncmp(text, k_head, sizeof(k_head) - 1U) == 0);
+    ASSERT_TRUE(strncmp(text + sizeof(k_head) - 1U + 36, k_data, sizeof(k_data) - 1U) == 0);
+    ASSERT_TRUE(strchr(text, '\n') == text + len - 1U);
+    ASSERT_STR_CONTAINS(text, "\"plugin\":{\"name\":\"hooker\",\"plugin_version\":\"1.0.0\"},"
+                              "\"entry\":\"go\",\"data_dir\":");
+    ASSERT_TRUE(jsonread_parse(text, len, &msg) == JSONREAD_OK);
+    jsonread_free(msg);
+    spy_reset();
+    harness_remove_tree(root);
+    free(root);
+    free(db);
+}
+
 static void assert_first_state(const char *db, const char *want)
 {
     char *state =
@@ -2857,7 +2896,11 @@ static void sleep_and_delete(void *ctx, long long when)
 {
     clock_sleep(ctx, when);
     if (g_doomed != NULL) {
+        char beside[4096];
+
         (void)unlink(g_doomed);
+        snprintf(beside, sizeof(beside), "%s.d", g_doomed);
+        harness_remove_tree(beside);
     }
 }
 
@@ -2865,6 +2908,10 @@ TEST(a_brain_deleted_during_the_sleep_ends_the_dispatcher)
 {
     char *root = NULL;
     char *db = NULL;
+    char *out = NULL;
+    char *err = NULL;
+    char *beside = NULL;
+    const char *go[] = {"dispatch"};
     Store *s = NULL;
 
     spy_reset();
@@ -2875,9 +2922,20 @@ TEST(a_brain_deleted_during_the_sleep_ends_the_dispatcher)
     dispatch_set_clock(clock_now, sleep_and_delete, NULL);
     g_spy.exit_code = 1;
     g_doomed = db;
-    s = open_db(db);
-    ASSERT_EQ_INT(dispatch_run(s), 0);
+    /* The whole command: neither its sweep nor its second drain touches the deleted brain. */
+    ASSERT_EQ_INT(run_at(db, false, go, 1, &out, &err), 0);
+    ASSERT_STREQ(err, "");
+    drop_capture(&out);
+    drop_capture(&err);
     ASSERT_EQ_INT(g_spy.calls, 1);
+    beside = harness_side_path(db, ".d");
+    ASSERT_TRUE(access(beside, F_OK) != 0);
+    free(beside);
+    /* A store that stays open on a deleted brain with an event: the run fails, nothing is made. */
+    g_doomed = NULL;
+    enable_and_add(db, "body");
+    s = open_db(db);
+    ASSERT_EQ_INT(unlink(db), 0);
     ASSERT_EQ_INT(dispatch_run(s), -1);
     ASSERT_EQ_INT(g_spy.calls, 1);
     store_close(s);
@@ -3209,6 +3267,7 @@ void register_dispatch_tests(void)
     RUN_TEST(a_row_that_cannot_be_read_warns_after_the_write);
     RUN_TEST(a_refusal_that_cannot_be_saved_warns);
     RUN_TEST(a_held_run_whose_result_cannot_be_saved_ends_the_drain);
+    RUN_TEST(stdin_is_one_event_envelope_and_a_newline);
     RUN_TEST(another_data_dir_leaves_the_event_pending);
     RUN_TEST(a_plugin_installed_after_the_dispatcher_started_runs);
     RUN_TEST(a_relative_brain_path_reaches_the_plugin_absolute);

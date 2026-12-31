@@ -117,6 +117,7 @@ enum {
     ERR_CHUNK = 3000,       /* one read of the child's stderr */
     ERR_TAIL_MAX = 1048576, /* read after the child ended: a grandchild may hold the pipe open */
     CHECKED_MAX = 32,       /* entries whose trust check one pass remembers */
+    SAVE_TRIES = 6,         /* a second apart, each with the busy timeout */
     USER_FDS = 3            /* the first descriptor after stderr */
 };
 
@@ -171,6 +172,7 @@ static _Thread_local int (*g_kill)(pid_t, int) = NULL;
 static _Thread_local int g_abandon_after = 0;
 static _Thread_local int g_started = 0;
 static _Thread_local bool g_detach_fails = false;
+static _Thread_local bool g_brain_gone = false;
 static _Thread_local size_t g_forks = 0;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1102,6 +1104,21 @@ static int save_recipients(Store *store, StoreOutboxRow *row, const Recip *rows,
     return 0;
 }
 
+/* The result of a run that has ended. Another program may hold the brain for longer than the busy
+   timeout, and a result that is lost runs the plugin a second time: try for a while. */
+static int save_result(Store *store, StoreOutboxRow *row, const Recip *rows, size_t n, bool drop,
+                       const char *brain, const Payload *facts)
+{
+    int tries = 0;
+    int rc = save_recipients(store, row, rows, n, drop, drop, brain, facts);
+
+    for (tries = 1; rc != 0 && tries < SAVE_TRIES; tries++) {
+        sleep_until(now_s() + 1);
+        rc = save_recipients(store, row, rows, n, drop, false, brain, facts);
+    }
+    return rc;
+}
+
 static void free_argv(char **argv);
 
 /* The pre-flight refused this recipient (H-6.2): C-17 for a trust failure, C-20 for a
@@ -1561,6 +1578,7 @@ static int preflight_rows(Store *store, const char *brain)
     int fd = -1;
     int held = 0;
     int rc = 0;
+    struct stat st;
 
     if (store_outbox_list(store, &rows, &n) != STORE_OK) {
         return -1;
@@ -1568,6 +1586,10 @@ static int preflight_rows(Store *store, const char *brain)
     store_outbox_free(rows, n);
     if (n == 0U) {
         return 0; /* nothing queued: no lock file beside a brain that has no plugins */
+    }
+    if (stat(brain, &st) != 0) {
+        /* deleted since it was opened: do not make <brain>.d again */
+        return -1;
     }
     held = dispatch_lock(brain, 0, &fd);
     if (held == -1) {
@@ -1773,16 +1795,19 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
     memset(lanes, 0, sizeof(lanes));
     memset(&opened, 0, sizeof(opened));
     if (stat(brain, &opened) != 0) {
-        return -1; /* deleted since it was opened */
+        /* deleted since it was opened */
+        return -1;
     }
     {
         int locked = dispatch_lock(brain, 2000, &lock_fd);
 
         if (locked == -2) {
-            return 0; /* another dispatcher holds it */
+            /* another dispatcher holds it */
+            return 0;
         }
         if (locked != 0) {
-            return -1; /* the lock file could not be opened */
+            /* the lock file could not be opened */
+            return -1;
         }
     }
     mkdir_p_out(brain);
@@ -1980,7 +2005,7 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
                 }
             }
             if ((changed || drop) &&
-                save_recipients(store, row, recips, nr, drop, drop, brain, &facts) != 0) {
+                save_result(store, row, recips, nr, drop, brain, &facts) != 0) {
                 rc = -1; /* the row still says pending: another pass would run it again */
                 abandon = true;
             }
@@ -2020,6 +2045,7 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
                     /* The brain was deleted or replaced: its events are gone with it, and the lock
                        would make <brain>.d again. */
                     dispatch_unlock(sleep_fd);
+                    g_brain_gone = true;
                     return 0;
                 }
                 locked = dispatch_lock(brain, 2000, &lock_fd);
@@ -2039,12 +2065,18 @@ static int drain(Store *store, const char *brain, SettingsRegistry **own)
     return rc == 0 && start_failed ? -1 : rc;
 }
 
+bool dispatch_brain_gone(void)
+{
+    return g_brain_gone;
+}
+
 // cppcheck-suppress staticFunction
 int dispatch_run(Store *store)
 {
     char path[REMEMBER_PATH_MAX];
     const char *brain = NULL;
 
+    g_brain_gone = false;
     if (store == NULL) {
         return -1;
     }
