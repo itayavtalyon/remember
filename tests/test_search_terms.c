@@ -799,6 +799,13 @@ TEST(search_quote_hyphens_leaves_explicit_syntax_and_plain_words_alone)
     then_quoted("a+b-c", NULL);
     then_quoted("{key}-x", NULL);
     then_quoted("x-y key:a-b", "\"x-y\" key:a-b");
+    then_quoted("a(b-c", NULL);
+    then_quoted("a)b-c", NULL);
+    then_quoted("a{b-c", NULL);
+    then_quoted("a}b-c", NULL);
+    then_quoted("- -- ---", NULL);
+    then_quoted("NEAR(foo a-b, 5)", NULL);
+    then_quoted("- key a-b", "- key \"a-b\"");
 }
 
 TEST(search_quote_hyphens_reports_oom)

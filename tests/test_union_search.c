@@ -186,6 +186,21 @@ TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails)
     free(db);
 }
 
+/* A NOT sign before a column filter must not be turned into a phrase, which would invert the
+   filter: the row whose key is excluded stays excluded. */
+TEST(union_search_negated_column_filter_stays_negated)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "--key", "a-b", "text"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json(db, "text - key : a-b");
+    ASSERT_STR_CONTAINS(out, "\"count\":0,");
+    free(out);
+    free(db);
+}
+
 /* A backslash before the hyphen is not an escape in FTS5 (a syntax error): it is kept as it is,
    inside the quotes. */
 TEST(union_search_backslash_before_a_hyphen_is_not_an_escape)
@@ -543,6 +558,7 @@ void register_union_search_tests(void)
     RUN_TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short);
     RUN_TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning);
     RUN_TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails);
+    RUN_TEST(union_search_negated_column_filter_stays_negated);
     RUN_TEST(union_search_backslash_before_a_hyphen_is_not_an_escape);
     RUN_TEST(union_search_no_input_fails);
     RUN_TEST(union_search_long_query_succeeds);

@@ -105,8 +105,9 @@ SearchStatus search_label(const char *body, const char *key, char **out);
 /*
  * E2.1a retry (decision:2026-12-31-remember-search-hyphen-quote-retry): r with every
  * whitespace-separated token that holds a '-' wrapped in double quotes, so FTS5 reads
- * "CA-Q05" as one phrase. A token that holds another FTS5 syntax character (a quote, ':', '(',
- * ')', '*', '^', '+', '{', '}') is explicit syntax and is left alone; the whitespace between
+ * "CA-Q05" as one phrase. A token that holds another FTS5 syntax character (a quote, ':', ',', '(',
+ * ')', '*', '^', '+', '{', '}') or is made only of '-', is explicit syntax and is left alone; the
+ * whitespace between
  * tokens is kept. *out is heap (free it), or NULL when no token changed.
  */
 SearchStatus search_quote_hyphens(const char *r, char **out);

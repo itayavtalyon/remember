@@ -521,17 +521,21 @@ SearchStatus search_label(const char *body, const char *key, char **out)
 }
 
 /* A token that holds a hyphen and no other FTS5 syntax character: only that kind is quoted. A
-   quote, colon, parenthesis, star, caret, plus or brace is explicit syntax and stays. */
+   quote, colon, comma, parenthesis, star, caret, plus or brace is explicit syntax and stays, and so
+   does a token made only of hyphens (the NOT sign before a column filter). */
 static bool hyphen_word(const char *tok, size_t len)
 {
     bool hyphen = false;
+    bool other = false;
 
     for (size_t i = 0U; i < len; i++) {
-        if (strchr("\":()*^+{}", tok[i]) != NULL) {
+        if (strchr("\":,()*^+{}", tok[i]) != NULL) {
             return false;
         }
         hyphen = hyphen || tok[i] == '-';
+        other = other || tok[i] != '-';
     }
+    hyphen = hyphen && other;
     return hyphen;
 }
 
