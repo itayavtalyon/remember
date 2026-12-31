@@ -231,7 +231,10 @@ static bool updated_by_has_nul(const CsvRow *row)
 {
     const char *c = cell_text(row, COL_UPDATED_BY);
 
-    return c != NULL && import_has_nul_escape(c, strlen(c));
+    if (c == NULL) {
+        return false;
+    }
+    return import_has_nul_escape(c, strlen(c));
 }
 
 /* One data row into doc->entries (and doc->links). 1 fine, -1 out of memory. A row with a NUL byte
