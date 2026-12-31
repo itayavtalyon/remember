@@ -124,6 +124,29 @@ TEST(union_search_hyphen_retry_keeps_the_and_operator)
     free(db);
 }
 
+/* The retried text is longer than the query (two quote bytes per hyphenated word): a long query
+   of many hyphenated words must not be cut short, so the word at its end is still found. */
+TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "zz-last is the word at the end"};
+    enum { WORDS = 400, QUERY_BYTES = WORDS * 6 + 16 };
+    char query[QUERY_BYTES] = "";
+    size_t at = 0U;
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    for (int i = 0; i < WORDS; i++) {
+        at += (size_t)snprintf(query + at, sizeof(query) - at, "a-b ");
+    }
+    (void)snprintf(query + at, sizeof(query) - at, "OR zz-last");
+    out = search_json(db, query);
+    ASSERT_STR_CONTAINS(out, "\"body\":\"zz-last is the word at the end\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
 /* A failing search with no hyphen warns as before, and so does one whose retry fails too. */
 TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails)
 {
@@ -494,6 +517,7 @@ void register_union_search_tests(void)
     RUN_TEST(union_search_hyphenated_word_is_found_without_a_warning);
     RUN_TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning);
     RUN_TEST(union_search_hyphen_retry_keeps_the_and_operator);
+    RUN_TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short);
     RUN_TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails);
     RUN_TEST(union_search_backslash_before_a_hyphen_is_not_an_escape);
     RUN_TEST(union_search_no_input_fails);
