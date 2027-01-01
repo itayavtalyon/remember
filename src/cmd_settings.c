@@ -2896,7 +2896,7 @@ static int apply_reset_one(Store *store, bool json, const char *userdb, const Wr
         return REMEMBER_ERR;
     }
     if (copy_live(&read, chosen, &old) != 0) {
-        return report_oom();
+        return report_oom(); // coverage: ignore - OOM copying the live setting
     }
     err[0] = '\0';
     st = store_setting_reset(store, userdb, spec->key, requested, updated_by, &wrote, err,

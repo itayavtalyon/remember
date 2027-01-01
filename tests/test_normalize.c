@@ -839,7 +839,21 @@ TEST(actor_from_cli_stamps_a_person_and_blocks_a_hook)
     ASSERT_EQ_INT(actor_rc(cli_at_depth("a", (Actor){.kind = "agent"}, out)), actor_rc(ACTOR_OK));
     ASSERT_EQ_INT(actor_rc(cli_at_depth("/", (Actor){.kind = "agent"}, out)), actor_rc(ACTOR_OK));
     ASSERT_EQ_INT(actor_rc(cli_at_depth("2", (Actor){0}, out)), actor_rc(ACTOR_OK));
-    ASSERT_STREQ(out, "{\"kind\":\"human\",\"id\":null}");
+    ASSERT_STREQ(out, "{\"kind\":\"tool\",\"id\":null}");
+    // NOLINTBEGIN(concurrency-mt-unsafe)
+    ASSERT_EQ_INT(setenv("REMEMBER_HOOK_NAME", "plugin/wake/run", 1), 0);
+    ASSERT_EQ_INT(actor_rc(cli_at_depth("2", (Actor){0}, out)), actor_rc(ACTOR_OK));
+    ASSERT_STREQ(out, "{\"kind\":\"tool\",\"id\":\"plugin/wake/run\"}");
+    ASSERT_EQ_INT(unsetenv("REMEMBER_HOOK_NAME"), 0);
+    ASSERT_EQ_INT(setenv("REMEMBER_HOOK_NAME", "", 1), 0);
+    ASSERT_EQ_INT(actor_rc(cli_at_depth("2", (Actor){0}, out)), actor_rc(ACTOR_OK));
+    ASSERT_STREQ(out, "{\"kind\":\"tool\",\"id\":null}");
+    ASSERT_EQ_INT(unsetenv("REMEMBER_HOOK_NAME"), 0);
+    ASSERT_EQ_INT(setenv("REMEMBER_HOOK_NAME", "not a hook id", 1), 0);
+    ASSERT_EQ_INT(actor_rc(cli_at_depth("1", (Actor){0}, out)), actor_rc(ACTOR_OK));
+    ASSERT_STREQ(out, "{\"kind\":\"tool\",\"id\":null}");
+    ASSERT_EQ_INT(unsetenv("REMEMBER_HOOK_NAME"), 0);
+    // NOLINTEND(concurrency-mt-unsafe)
     out[0] = 'x';
     out[1] = '\0';
     ASSERT_EQ_INT(actor_rc(cli_at_depth("1", (Actor){.kind = "agent"}, out)), actor_rc(ACTOR_HOOK));

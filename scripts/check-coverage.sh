@@ -90,6 +90,53 @@ REPORT_TXT="${BUILD_DIR}/coverage-report.txt"
 
 LCOV_OUT="${BUILD_DIR}/coverage.lcov"
 "$LLVM_COV" export "${COV_ARGS[@]}" -format=lcov >"$LCOV_OUT"
+# llvm-cov 18 keeps the first binary's count for a source line that is also in a
+# later binary. remember and remember_tests both compile src/, and the host
+# dispatch callback runs only inside remember_tests. Credit a zero-hit line when
+# another binary's export shows it ran. Lines the combined export does not list
+# stay unchecked, same as before.
+python3 - "$LLVM_COV" "$PROF_DIR/merged.profdata" "$LCOV_OUT" "${BINS[@]}" <<'PY'
+import subprocess, sys
+from pathlib import Path
+
+llvm_cov, prof, out = sys.argv[1], sys.argv[2], sys.argv[3]
+bins = sys.argv[4:]
+extra = {}
+for binary in bins:
+    text = subprocess.check_output(
+        [llvm_cov, "export", binary, "-instr-profile=" + prof, "-format=lcov",
+         "-ignore-filename-regex=(/third_party/|/tests/)"],
+        text=True,
+    )
+    sf = None
+    for line in text.splitlines():
+        if line.startswith("SF:"):
+            sf = line[3:]
+        elif line.startswith("DA:") and sf is not None:
+            ln_s, hits_s = line[3:].split(",")[:2]
+            hits = int(hits_s)
+            if hits > 0:
+                key = (sf, int(ln_s))
+                extra[key] = extra.get(key, 0) + hits
+        elif line.startswith("end_of_record"):
+            sf = None
+
+sf = None
+rewritten = []
+for line in Path(out).read_text().splitlines():
+    if line.startswith("SF:"):
+        sf = line[3:]
+        rewritten.append(line)
+    elif line.startswith("DA:") and sf is not None:
+        ln_s, hits_s = line[3:].split(",")[:2]
+        hits = int(hits_s)
+        if hits == 0:
+            hits = extra.get((sf, int(ln_s)), 0)
+        rewritten.append(f"DA:{ln_s},{hits}")
+    else:
+        rewritten.append(line)
+Path(out).write_text("\n".join(rewritten) + "\n")
+PY
 
 # Function coverage: 3rd percentage is lines; functions executed is 2nd % field...
 # Columns: Regions% FunctionsExecuted% Lines% Branches%
@@ -173,6 +220,14 @@ DEFENSIVE = re.compile(
     |^\s*store_neighbor_free\s*\(
     |^\s*store_neighbors_free\s*\(
     |^\s*store_conflicts_free\s*\(
+    |^\s*preflight_close\s*\(             # plan 35: preflight error tails
+    |^\s*payload_free\s*\(
+    |^\s*run_env_free\s*\(
+    |^\s*release_job\s*\(
+    |^\s*free_argv\s*\(
+    |^\s*store_outbox_free\s*\(
+    |^\s*outbox_row_clear\s*\(
+    |^\s*_exit\s*\(
     |^\s*vv_pairs_free\s*\(
     |^\s*import_row_free\s*\(
     |^\s*(free_items|free_members|free_value|free_tags)\s*\(   # plan 23: error-tail cleanup

@@ -1468,9 +1468,9 @@ TEST(plugin_warm_takes_plugin_and_wait_ms_replies_three_lists)
 TEST(archive_unarchive_sync_rows_answer_unknown_request_type)
 {
     static const char *const k_types[] = {
-        "memory.archive", "memory.unarchive", "sync.pull",    "sync.peers", "daemon.install",
-        "plugin.reindex", "plugin.test",      "plugin.rerun", "dispatch",   "help",
-        "version",        "settings.export",  "daemon",       "device.set"};
+        "memory.archive",  "memory.unarchive", "sync.pull", "sync.peers", "daemon.install",
+        "plugin.reindex",  "plugin.test",      "dispatch",  "help",       "version",
+        "settings.export", "daemon",           "device.set"};
     Fixture f;
     RememberHandle *h = NULL;
     size_t i = 0;
@@ -2287,6 +2287,44 @@ TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled)
     restart_log(&log, 0);
     free(call(h, REQ("memory.list", "{}")));
     ASSERT_EQ_INT(log.calls, 0);
+    remember_close(h);
+    fixture_free(&f);
+}
+
+/* The dispatcher saves what became of a waiting event after the call's own commit. The host isn't
+   asked for that write, so a cancel can't turn a saved memory into a "cancelled" reply. */
+TEST(call_progress_is_not_asked_for_the_dispatchers_own_rows)
+{
+    Fixture f;
+    ProgressLog log = {.calls = 0, .cancel_at = 0};
+    RememberHandle *h = NULL;
+    char *error_json = NULL;
+    char *manifest = NULL;
+    char *failed = NULL;
+    char *reply = NULL;
+
+    given_fixture(&f);
+    manifest = harness_hooker_manifest_path();
+    f.env.capabilities = REMEMBER_CAP_PROCESSES;
+    f.env.progress = progress_log;
+    f.env.callback_ctx = &log;
+    harness_install_hooker(ACTION(ALL_TYPES, ""));
+    ASSERT_EQ_INT(remember_open(&f.env, f.brain, &h, &error_json), 0);
+    free(call(h, REQ("setting.set",
+                     "{\"key\":\"plugin.hooker.enabled\",\"value\":true,\"scope\":\"brain\"}")));
+    free(call(h, REQ("memory.add", "{\"body\":\"one\"}")));
+    /* The code changed after it was trusted, so the waiting event fails before its start. */
+    harness_write_file(manifest, ALT_HOOKER);
+    restart_log(&log, 1);
+    reply = call(h, REQ("memory.list", "{}"));
+    ASSERT_STR_CONTAINS(reply, "\"body\":\"one\"");
+    free(reply);
+    ASSERT_EQ_INT(log.calls, 0);
+    failed = harness_sqlite_query_line(
+        f.brain, "SELECT count(*) FROM outbox WHERE recipients LIKE '%failed%';");
+    ASSERT_STREQ(failed != NULL ? failed : "", "1");
+    free(failed);
+    free(manifest);
     remember_close(h);
     fixture_free(&f);
 }
@@ -3669,6 +3707,7 @@ void register_library_api_tests(void)
     RUN_TEST(call_progress_cancel_rolls_back_a_user_setting_reset);
     RUN_TEST(call_progress_cancel_stops_a_sweep_of_all_brains);
     RUN_TEST(call_progress_is_asked_once_for_a_write_with_a_plugin_enabled);
+    RUN_TEST(call_progress_is_not_asked_for_the_dispatchers_own_rows);
     RUN_TEST(call_progress_cancel_keeps_the_device_id);
     RUN_TEST(plugin_log_refuses_follow);
     RUN_TEST(call_progress_is_not_asked_for_brains_json_writes);
