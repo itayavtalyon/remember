@@ -6256,7 +6256,7 @@ static void search_match(const char *p, const char *r, char *out, size_t cap)
 static StoreStatus search_probe_raw(sqlite3 *db, const char *r, char **warning, StoreError *serr)
 {
     static const char *const no_parse[] = {"fts5:", "no such column", "unknown special query",
-                                           "unterminated string"};
+                                           "unterminated string", "fts5 expression tree"};
     sqlite3_stmt *stmt = NULL;
     StoreStatus st = STORE_OK;
     const char *msg = NULL;
@@ -6288,6 +6288,65 @@ static StoreStatus search_probe_raw(sqlite3 *db, const char *r, char **warning, 
 
 cleanup:
     (void)sqlite3_finalize(stmt);
+    return st;
+}
+
+/*
+ * E2.1a retry (decision:2026-12-31-remember-search-hyphen-quote-retry): r did not parse. With every
+ * hyphenated word quoted it may parse; then *r becomes that text and the warning is dropped. When
+ * it does not parse either, or there is no such word, r and the warning stay as they were.
+ */
+static StoreStatus search_retry_hyphens(Store *s, char **r, SearchResult *res)
+{
+    char *quoted = NULL;
+    char *again = NULL;
+    StoreStatus st = STORE_OK;
+    SearchStatus sst = search_quote_hyphens(*r, &quoted);
+
+    if (sst != SEARCH_OK) {
+        return STORE_ERR_OOM;
+    }
+    if (quoted == NULL) {
+        return STORE_OK;
+    }
+    st = search_probe_raw(s->db, quoted, &again, &s->last);
+    if (st == STORE_OK && again == NULL) {
+        /* The search runs "(P) OR (R)", one level deeper than R alone: it must parse that way too
+           (the depth limit), or the retry would turn a warning into a database error. */
+        size_t wrap_len = strlen(quoted) + sizeof("(a) OR ()");
+        char *wrapped = (char *)malloc(wrap_len);
+
+        if (wrapped == NULL) {
+            free(quoted);
+            return STORE_ERR_OOM;
+        }
+        (void)snprintf(wrapped, wrap_len, "(a) OR (%s)", quoted);
+        st = search_probe_raw(s->db, wrapped, &again, &s->last);
+        free(wrapped);
+    }
+    if (st == STORE_OK && again == NULL) {
+        free(*r);
+        free(res->warning);
+        *r = quoted;
+        res->warning = NULL;
+        return STORE_OK;
+    }
+    free(again);
+    free(quoted);
+    return st;
+}
+
+/* E2.1a: probe R, and when it does not parse give the hyphen retry its chance. */
+static StoreStatus search_raw_part(Store *s, char **r, SearchResult *res)
+{
+    StoreStatus st = STORE_OK;
+
+    if ((*r)[0] != '\0') {
+        st = search_probe_raw(s->db, *r, &res->warning, &s->last);
+    }
+    if (st == STORE_OK && res->warning != NULL) {
+        st = search_retry_hyphens(s, r, res);
+    }
     return st;
 }
 
@@ -6548,7 +6607,8 @@ SearchResult store_search(Store *s, const SearchQuery *q, const char *now)
     ascii_ws_trim(q->query, &start, &end);
     r = (char *)malloc(end - start + 1U);
     q_low = (char *)malloc(end - start + 1U);
-    match_cap = sizeof(p) + (end - start) + sizeof("() OR ()");
+    /* The E2.1a retry adds two quote bytes per hyphenated word, so at most len + 1 more. */
+    match_cap = sizeof(p) + (2U * (end - start)) + 2U + sizeof("() OR ()");
     match = (char *)malloc(match_cap);
     if (r == NULL || q_low == NULL || match == NULL) {
         res.page.st = STORE_ERR_OOM;
@@ -6572,9 +6632,7 @@ SearchResult store_search(Store *s, const SearchQuery *q, const char *now)
         res.page.st = STORE_ERR_SQLITE;
         goto cleanup;
     }
-    if (r[0] != '\0') {
-        res.page.st = search_probe_raw(s->db, r, &res.warning, &s->last);
-    }
+    res.page.st = search_raw_part(s, &r, &res);
     if (res.page.st == STORE_OK) {
         search_match(p, (res.warning == NULL) ? r : "", match, match_cap);
         if (match[0] != '\0') {

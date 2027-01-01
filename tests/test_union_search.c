@@ -58,6 +58,173 @@ TEST(union_search_unparseable_raw_part_is_a_json_warning)
     free(db);
 }
 
+/* decision:2026-12-31-remember-search-hyphen-quote-retry: when the raw part does not parse, it is
+   tried once more with every hyphenated word quoted ("CA-Q05" reads as a column filter, which
+   fails). When the retry parses, the word is found and there is no warning. Otherwise the
+   warning stays as before. */
+typedef struct {
+    const char *db;
+    const char *query;
+} SearchCall;
+
+static char *search_json(SearchCall call)
+{
+    const char *db = call.db;
+    const char *query = call.query;
+    const char *const args[] = {"--json", "search", query};
+    CmdResult r = run_remember(db, args, COUNT_OF(args), NULL);
+    char *out = NULL;
+
+    ASSERT_EQ_INT(r.exit_code, 0);
+    ASSERT_STREQ(r.err, "");
+    out = strdup(r.out);
+    cmd_result_free(&r);
+    return out;
+}
+
+TEST(union_search_hyphenated_word_is_found_without_a_warning)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "CA-Q05 is the open question"};
+    static const char *const other[] = {"add", "CA-Q06 is another question"};
+    char *out = NULL;
+
+    given_add(db, other, COUNT_OF(other));
+    given_add(db, note, COUNT_OF(note));
+    out = search_json((SearchCall){db, "CA-Q05"});
+    ASSERT_STR_CONTAINS(out, "\"count\":1,");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* "sync-key" fails with a syntax error, not "no such column": the retry covers both. */
+TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "sync-key is stored here"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json((SearchCall){db, "sync-key"});
+    ASSERT_STR_CONTAINS(out, "\"body\":\"sync-key is stored here\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* Explicit syntax is unchanged: the AND stays an AND, the retry quotes only the hyphenated word. */
+TEST(union_search_hyphen_retry_keeps_the_and_operator)
+{
+    char *db = given_examples();
+    static const char *const both[] = {"add", "CA-Q05 and cards together"};
+    static const char *const one[] = {"add", "CA-Q05 alone"};
+    char *out = NULL;
+
+    given_add(db, one, COUNT_OF(one));
+    given_add(db, both, COUNT_OF(both));
+    out = search_json((SearchCall){db, "CA-Q05 AND together"});
+    ASSERT_STR_CONTAINS(out, "\"count\":1,");
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 and cards together\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* The retried text is longer than the query (two quote bytes per hyphenated word): a long query
+   of many hyphenated words must not be cut short, so the word at its end is still found. */
+TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "zz-last is the word at the end"};
+    enum { WORDS = 3000, QUERY_BYTES = (WORDS * 4) + 16 };
+    char query[QUERY_BYTES] = "";
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    for (int i = 0; i < WORDS; i++) {
+        memcpy(query + ((size_t)i * 4U), "a-b ", sizeof("a-b "));
+    }
+    memcpy(query + ((size_t)WORDS * 4U), "OR zz-last", sizeof("OR zz-last"));
+    out = search_json((SearchCall){db, query});
+    ASSERT_STR_CONTAINS(out, "\"body\":\"zz-last is the word at the end\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
+/* A retry that parses further and then hits the expression-depth limit is still only a warning. */
+TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
+{
+    char *db = given_examples();
+    enum { TERMS = 300, QUERY_BYTES = (TERMS * 8) + 8 };
+    static const int counts[] = {257, 258, TERMS};
+    char query[QUERY_BYTES];
+
+    for (size_t ci = 0U; ci < COUNT_OF(counts); ci++) {
+        size_t at = 3U;
+        char *out = NULL;
+
+        memcpy(query, "a-b", 4U);
+        for (int i = 1; i < counts[ci]; i++) {
+            memcpy(query + at, " NOT a-b", sizeof(" NOT a-b"));
+            at += sizeof(" NOT a-b") - 1U;
+        }
+        out = search_json((SearchCall){db, query});
+        ASSERT_STR_CONTAINS(out, "raw_query_ignored");
+        free(out);
+    }
+    free(db);
+}
+
+/* A failing search with no hyphen warns as before, and so does one whose retry fails too. */
+TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails)
+{
+    char *db = given_examples();
+    char *out = search_json((SearchCall){db, "foo AND"});
+
+    ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
+                             "\"fts5: syntax error near \\\"\\\"\"");
+    free(out);
+    out = search_json((SearchCall){db, "CA-Q05 AND"});
+    ASSERT_STR_CONTAINS(out, "\"code\":\"raw_query_ignored\",\"message\":"
+                             "\"no such column: Q05\"");
+    free(out);
+    free(db);
+}
+
+/* A NOT sign before a column filter must not be turned into a phrase, which would invert the
+   filter: the row whose key is excluded stays excluded. */
+TEST(union_search_negated_column_filter_stays_negated)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "--key", "a-b", "text"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json((SearchCall){db, "text - key : a-b"});
+    ASSERT_STR_CONTAINS(out, "\"count\":0,");
+    free(out);
+    free(db);
+}
+
+/* A backslash before the hyphen is not an escape in FTS5 (a syntax error): it is kept as it is,
+   inside the quotes. */
+TEST(union_search_backslash_before_a_hyphen_is_not_an_escape)
+{
+    char *db = given_examples();
+    static const char *const note[] = {"add", "CA-Q05 is the open question"};
+    char *out = NULL;
+
+    given_add(db, note, COUNT_OF(note));
+    out = search_json((SearchCall){db, "CA\\-Q05"});
+    ASSERT_STR_CONTAINS(out, "\"body\":\"CA-Q05 is the open question\"");
+    ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
+    free(out);
+    free(db);
+}
+
 /* E2 verification / E3.1 / E3.3: no search input fails, and none prints
    the retired "invalid search query". "--" passes -x as text
    (decision:plan18-dash-query-needs-double-dash). */
@@ -393,6 +560,14 @@ TEST(union_search_dash_query_without_double_dash_is_an_unknown_option)
 void register_union_search_tests(void)
 {
     RUN_TEST(union_search_unparseable_raw_part_is_a_json_warning);
+    RUN_TEST(union_search_hyphenated_word_is_found_without_a_warning);
+    RUN_TEST(union_search_hyphen_before_a_column_name_is_found_without_a_warning);
+    RUN_TEST(union_search_hyphen_retry_keeps_the_and_operator);
+    RUN_TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short);
+    RUN_TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning);
+    RUN_TEST(union_search_warning_stays_when_there_is_no_hyphen_or_the_retry_fails);
+    RUN_TEST(union_search_negated_column_filter_stays_negated);
+    RUN_TEST(union_search_backslash_before_a_hyphen_is_not_an_escape);
     RUN_TEST(union_search_no_input_fails);
     RUN_TEST(union_search_long_query_succeeds);
     RUN_TEST(union_search_deep_nesting_is_a_warning);
