@@ -363,9 +363,9 @@ static void print_command_help(CliCommand topic)
             "  --force             Replace PATH if it exists (for md, only an earlier export)\n");
         (void)fprintf(out, "\n");
         (void)fprintf(out, "Live memories by default. A link is exported when both ends are.\n");
-        (void)fprintf(out,
-                      "CSV also writes <name>.manifest.json beside the file. <name> is the file\n"
-                      "name without a final \".csv\".\n");
+        (void)fprintf(out, "CSV also writes <name>.manifest.json beside the file, and "
+                           "<name>.settings.json when the brain has settings. <name> is the whole "
+                           "file name, extension included.\n");
         (void)fprintf(out, "If the brain is missing, export fails and doesn't create it.\n");
         (void)fprintf(out, "Human stdout: exported N memories, M links to PATH\n");
         (void)fprintf(out, "JSON: type memory.export.result, data {\"action\":\"exported\","

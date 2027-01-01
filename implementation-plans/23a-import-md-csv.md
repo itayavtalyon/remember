@@ -18,7 +18,7 @@ When this plan's review passes, set `decision:g2-16`, `decision:r3-00b`, `decisi
 
 [Plan 23](23-import-formats.md) holds the rules. This plan only builds them. Read these parts of plan 23 first:
 
-- Context: settings beside each format (`settings.json` in the Markdown folder, `<CSV basename>.settings.json` beside the CSV), the `errors[]` file and line rules for CSV and Markdown, the bad-record messages `column count does not match the header`, `invalid front matter`, `duplicate field`, D31 (an empty cell means absent), D32 (front matter), P8, P10 (BOM and CRLF).
+- Context: settings beside each format (`settings.json` in the Markdown folder, `<CSV file name>.settings.json` beside the CSV; `brain.csv` reads `brain.csv.settings.json`), the `errors[]` file and line rules for CSV and Markdown, the bad-record messages `column count does not match the header`, `invalid front matter`, `duplicate field`, D31 (an empty cell means absent), D32 (front matter), P8, P10 (BOM and CRLF).
 - Whole-file failures: a CSV header that is not the JE-8.3 header is `import_parse`.
 - Must-pass tests: `sidecar` and `settings` for Markdown and CSV, and plan 23 verification 3 (a CSV with `sync_id` in the header is `import_parse`).
 
@@ -55,3 +55,5 @@ Itay answered the plan's open questions (the plan 23a question record, 2026-12-1
 Left for `plan:remember:unified-read`, which unifies every reader: a single Markdown file as the source, `-` for stdin, and refusing symlinks in the typed path and the sidecar files.
 
 Item 16 (set the four decisions to `state:implemented`) waits for the review to pass.
+
+CSV sidecar names (`decision:2026-12-24-export-sidecar-names-keep-extension`): `--from-csv` reads `<CSV file name>.settings.json`. An old-style name (last extension stripped) is never read, and it is refused loudly unless the CSV has its current manifest beside it.

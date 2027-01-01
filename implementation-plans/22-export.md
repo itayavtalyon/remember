@@ -81,7 +81,7 @@ CSV: RFC 4180, UTF-8 with BOM, CRLF, every field quoted, `"` doubled. Header, ex
 id,key,body,tags,created_by,updated_by,created_at,updated_at,expires_at,deleted_at,bin,version_vector,links
 ```
 
-Actor, tag, vector, and link cells hold JSON. NULL is an empty cell. The `links` cell uses the Markdown shape (D25). A `related` edge appears on its stored `from` end only. Never add a `#settings` row (008 JE-8.3). Write the brain settings document, then one newline, to `<CSV basename>.settings.json` in the directory that holds the CSV file (`brain.csv` → `brain.settings.json`; the basename drops the last extension), with the same temp-name, rename and `--force` rules. When that file exists without `--force`, write neither file and fail with `usage`, `output already exists: <path of that file>`. When the brain has no settings rows, write no settings file and leave an existing one alone (007 ST-8.3).
+Actor, tag, vector, and link cells hold JSON. NULL is an empty cell. The `links` cell uses the Markdown shape (D25). A `related` edge appears on its stored `from` end only. Never add a `#settings` row (008 JE-8.3). Write the brain settings document, then one newline, to `<CSV file name>.settings.json` in the directory that holds the CSV file (`brain.csv` → `brain.csv.settings.json`; the whole file name is kept, extension included; `decision:2026-12-24-export-sidecar-names-keep-extension`), with the same temp-name, rename and `--force` rules. When that file exists without `--force`, write neither file and fail with `usage`, `output already exists: <path of that file>`. When the brain has no settings rows, write no settings file and leave an existing one alone (007 ST-8.3).
 
 Bin folders: `live` → `memories/`, `expired` → `expired/`, `deleted` → `deleted/`.
 
@@ -130,8 +130,8 @@ Do not add a settings-specific exporter module. Format the brain settings docume
 | readme | `README.txt` is the locked sentence plus one newline. |
 | errors | Missing flags use the locked usage sentences. A full disk maps to `disk_full`. |
 | human | `exported N memories, M links to <path>`. |
-| settings | The one-tombstone brain writes the 007 ST-8.3 example bytes (with fixed `exported_at`) as the JSON `settings` member, as Markdown `settings.json`, and as `brain.settings.json` next to `brain.csv`. A brain with no settings rows writes `"settings":[]` in JSON, and no settings file for Markdown or CSV. No user row appears. |
-| settings force | An existing `brain.settings.json` next to `brain.csv` without `--force` writes neither file and fails with `usage`. |
+| settings | The one-tombstone brain writes the 007 ST-8.3 example bytes (with fixed `exported_at`) as the JSON `settings` member, as Markdown `settings.json`, and as `brain.csv.settings.json` next to `brain.csv`. A brain with no settings rows writes `"settings":[]` in JSON, and no settings file for Markdown or CSV. No user row appears. |
+| settings force | An existing `brain.csv.settings.json` next to `brain.csv` without `--force` writes neither file and fails with `usage`. |
 
 008 verification 12 (export then import) is plan 23.
 
@@ -178,7 +178,7 @@ Probes:
 2. Confirm no `sync_id`, `source`, or `local_id`.
 3. Export Markdown and confirm `README.txt` bytes, including the final newline.
 4. Export CSV and confirm the header line and the BOM.
-5. Export a brain with no settings rows. [JSON has `"settings":[]`, no `settings.json` in the folder, no `<basename>.settings.json` beside the CSV]
+5. Export a brain with no settings rows. [JSON has `"settings":[]`, no `settings.json` in the folder, no `<CSV file name>.settings.json` beside the CSV]
 6. `--force` on a Markdown folder, kill between the two renames if the test shim allows it. [old or new folder intact]
 
 Do not re-open: no zip, atomic rename, RFC 4180, slug rules, no user rows.
@@ -190,7 +190,7 @@ Stages 1 to 6 are built (2026-11-09 to 2026-11-10). Plan 20's brain settings row
 Grill decisions (Itay, 2026-11-09; each filed in Remember):
 
 - `decision:plan22-export-bin-flags`: the V1-09 flags replace `--bins`. Live by default, `--include-expired`, `--include-trash`, and `--exclude-archived` (parsed, duplicate-checked, no effect until the archive bin exists). This supersedes the `--bins` line in the usage block above.
-- `decision:plan22-export-bins-header`: every format names its bins. JSON has `bins` after `schema`, a count per exported bin in live, expired, deleted order. `README.txt` has a second line `Bins: live N, expired N, deleted N.` with the exported bins only. CSV writes `<CSV basename>.manifest.json` (the header members `format` to `bins`, then a newline) with the same temp, rename and `--force` rules as the CSV file.
+- `decision:plan22-export-bins-header`: every format names its bins. JSON has `bins` after `schema`, a count per exported bin in live, expired, deleted order. `README.txt` has a second line `Bins: live N, expired N, deleted N.` with the exported bins only. CSV writes `<CSV file name>.manifest.json` (the header members `format` to `bins`, then a newline) with the same temp, rename and `--force` rules as the CSV file. The sidecar keeps the whole file name, extension included (`brain.csv` → `brain.csv.manifest.json`).
 - `decision:plan22-export-file-error-copy`, `decision:plan22-export-out-is-folder`, `decision:plan22-export-reply-type` (`memory.export.result`, amends JSON-STYLE §1.7a), `decision:plan22-export-human-count-agrees`, `decision:plan22-export-file-mode` (0600 files, 0700 folders), `decision:plan22-export-no-create`.
 - New sentences are C-44 drafts in `COPY-PENDING.md`, including the `help export` block.
 
@@ -205,7 +205,7 @@ Known limits (ponytail, recorded):
 
 - Without `--force` the existence check runs before the write, so a file created at `--out` in between is replaced by the rename. Closing that needs `renamex_np`/`renameat2` with no-replace, which differ by platform. A Markdown folder that appears in that window makes the rename fail (second review); with `--force`, a folder swapped in between the export-folder check and the swap is still replaced.
 - The parent folder is not fsynced after the rename.
-- A CSV export renames the CSV, then the manifest, then `<basename>.settings.json` when the brain has rows. If a later rename fails, the earlier new file stands beside the old later file. Renames inside one folder do not fail in practice. With no rows the settings sibling is not opened and an existing one is left in place.
+- A CSV export renames the CSV, then the manifest, then `<CSV file name>.settings.json` when the brain has rows. If a later rename fails, the earlier new file stands beside the old later file. Renames inside one folder do not fail in practice. With no rows the settings sibling is not opened and an existing one is left in place.
 - Two memories with the same slug and the same last 12 hex of their ids would collide (EEXIST, `io_error`). The ids are UUID v7 with 48 random bits at the end.
 
 Commands: `cmake --build build -j8`, `./build/remember_tests ./build/remember --only export`, `./build/remember_store_tests`, then the gate (`ctest --test-dir build`, `./scripts/check-coverage.sh`, `CI=true BUILD_DIR=build REMEMBER_SCAN_BUILD=1 REMEMBER_IWYU=0 ./scripts/lint-all.sh`, `cmake --build build --target leaks-macos`).
@@ -223,9 +223,9 @@ Do these in order.
    - Format: the plan says no settings-specific module; the document goes in `export_format.c`. Move `export_ms`, `write_export_row` and `write_export` out of `src/cmd_settings.c` (all static there) into `export_format.c`. Make `cmd_settings_export` call the moved writer, so the ST-8.2 bytes have one owner. `write_export` ends in `"]}\n"`. Split it so the nested JSON member gets no newline, and the file writers (`settings export`, Markdown `settings.json`, CSV settings file) add one. `export_ms` needs `setting_by_key`, `quoted_plain` (static in cmd_settings.c) and `norm_duration_canonical`. Move `quoted_plain` with it or expose it; keep `export_format.c` free of I/O. `value_bytes` is not needed: main has no size setting type yet.
    - JSON: `"settings":<document>` always, last member after `links`. No rows writes `{"format":"remember-settings-export","version":1,"exported_at":"<export exported_at>","settings":[]}`. The inner `exported_at` is the export's `exported_at`.
    - Markdown: `settings.json` (document, then a newline) at the folder root only when rows exist. It is one more file inside the temp folder before the D17 swap, so no new rename rules are needed.
-   - CSV: `<CSV basename>.settings.json` beside the CSV (`brain.csv` gives `brain.settings.json`; the same basename rule as `manifest_path`, so share the helper). Write it only when rows exist. Add it to the `OutFile` list so `refuse_existing` and `write_files` treat it like the manifest. When it exists without `--force`, write nothing and fail with `usage`, `output already exists: <path>` (the existing copy). With no rows, leave an existing settings file alone and do not delete it.
+   - CSV: `<CSV file name>.settings.json` beside the CSV (`brain.csv` gives `brain.csv.settings.json`; the whole file name is kept, the same rule as the manifest helper). Write it only when rows exist. Add it to the `OutFile` list so `refuse_existing` and `write_files` treat it like the manifest. When it exists without `--force`, write nothing and fail with `usage`, `output already exists: <path>` (the existing copy). With no rows, leave an existing settings file alone and do not delete it.
    - Never write a CSV `#settings` row or the 006 E12.9 object.
-   - Tests (`tests/test_export.c`): rename `export_json_every_bin_without_settings_member` and any other `*without_settings*` name. Add the one-tombstone fixture to `tests/fixture_roundtrip.c` (plan 23 reuses it). Assert the ST-8.3 example bytes with a fixed `exported_at` in all three formats. Cover the empty case (`"settings":[]`, no Markdown or CSV settings file, an existing CSV settings file untouched), "settings force" (an existing `brain.settings.json` without `--force` writes neither file), and that no user row appears even with a `user.db` holding rows. Extend the `REMEMBER_TEST_EXPORT_FAIL` sweep so it reaches the new file, and run the mutation pass again on the new branches.
+   - Tests (`tests/test_export.c`): rename `export_json_every_bin_without_settings_member` and any other `*without_settings*` name. Add the one-tombstone fixture to `tests/fixture_roundtrip.c` (plan 23 reuses it). Assert the ST-8.3 example bytes with a fixed `exported_at` in all three formats. Cover the empty case (`"settings":[]`, no Markdown or CSV settings file, an existing CSV settings file untouched), "settings force" (an existing `brain.csv.settings.json` without `--force` writes neither file), and that no user row appears even with a `user.db` holding rows. Extend the `REMEMBER_TEST_EXPORT_FAIL` sweep so it reaches the new file, and run the mutation pass again on the new branches.
    - Specs: the JSON-STYLE brain export row and the JSON-ENVELOPE export payload gain `settings`; check `specs/SETTINGS.md` (new on main) still matches. Add a Stage 6 entry to the Review Notes.
 
 3. **Copy round.** The C-44 drafts in `COPY-PENDING.md` (the file error lines and the `help export` block) are not approved. Any new sentence is a grill with Itay. Play `afplay /System/Library/Sounds/Funk.aiff` first, then record it in `COPY-PENDING.md`.
@@ -284,9 +284,9 @@ Mutation pass (2026-11-10, run on a copy of the tree, export suite; 16 mutants, 
 
 ### Stage 6 deep review (2026-11-10, in session)
 
-The brain settings read runs inside the snapshot transaction (`export_layer` on the brain layer). `export_settings_write` is the one ST-8.2 writer: `settings export` and the two files pass a trailing newline, and the nested JSON member does not. Markdown writes `settings.json` in the temp tree only when rows exist. CSV adds `<basename>.settings.json` to the `OutFile` list after the snapshot, and only then, so a brain with no rows leaves an existing sibling alone.
+The brain settings read runs inside the snapshot transaction (`export_layer` on the brain layer). `export_settings_write` is the one ST-8.2 writer: `settings export` and the two files pass a trailing newline, and the nested JSON member does not. Markdown writes `settings.json` in the temp tree only when rows exist. CSV adds `<CSV file name>.settings.json` to the `OutFile` list after the snapshot, and only then, so a brain with no rows leaves an existing sibling alone.
 
-Tests that lock it: `export_settings_tombstone_matches_example` (the 007 example bytes in all three formats, no `sync_id`, `source`, `local_id`, `merge`, or a CSV `#settings` row), `export_settings_empty_omits_the_files`, `export_settings_existing_file_without_force`, `export_settings_skips_user_rows`, `export_settings_file_fault_keeps_the_old_output`. The CSV fault asserts the error path is `brain.settings.json`, so a fault on an earlier file cannot pass as the settings fault.
+Tests that lock it: `export_settings_tombstone_matches_example` (the 007 example bytes in all three formats, no `sync_id`, `source`, `local_id`, `merge`, or a CSV `#settings` row), `export_settings_empty_omits_the_files`, `export_settings_existing_file_without_force`, `export_settings_skips_user_rows`, `export_settings_file_fault_keeps_the_old_output`. The CSV fault asserts the error path is `brain.csv.settings.json`, so a fault on an earlier file cannot pass as the settings fault.
 
 - **Nit, fixed (lint):** the move of `quoted_plain` dropped `ASCII_UNIT` and `ASCII_DEL`. The trailer used a bool as a ternary condition. The settings error buffer was a bare `32`. Two tests named a path `md`. `getenv` and `setenv` in the user-row test had no `NOLINT`.
 - No new user-facing sentence. C-44 stays unapproved, so INDEX row 22 stays unticked.

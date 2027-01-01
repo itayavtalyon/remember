@@ -7297,10 +7297,12 @@ StoreStatus store_soft_delete_expired(Store *s, const char *actor, const char *n
         st = STORE_ERR_SQLITE;
         goto fail;
     }
-    rows = (Entry *)calloc(n + 1U, sizeof(*rows));
-    if (rows == NULL) {
-        st = STORE_ERR_OOM;
-        goto fail;
+    if (n > 0U) {
+        rows = (Entry *)calloc(n, sizeof(*rows));
+        if (rows == NULL) {
+            st = STORE_ERR_OOM;
+            goto fail;
+        }
     }
     for (i = 0; i < n; i++) {
         Entry cur;
@@ -7324,10 +7326,6 @@ StoreStatus store_soft_delete_expired(Store *s, const char *actor, const char *n
         goto fail;
     }
     free(ids);
-    if (n == 0U) {
-        free(rows);
-        rows = NULL;
-    }
     *out_entries = rows;
     *out_count = n;
     return STORE_OK;

@@ -424,19 +424,16 @@ static int refuse_existing(const OutFile *f, size_t n, const ExportArgs *a, cons
     return 0;
 }
 
-/* <dir>/<CSV basename><tail>. The basename drops the last extension.
+/* <path><tail>. The whole file name is kept, extension included
+   (decision:2026-12-24-export-sidecar-names-keep-extension).
    ".manifest.json" and ".settings.json" share this (ST-8.3). Heap. */
 static char *beside(const char *path, const char *tail)
 {
-    const char *slash = strrchr(path, '/');
-    const char *base = (slash != NULL) ? slash + 1 : path;
-    const char *dot = strrchr(base, '.');
-    size_t keep = (dot != NULL && dot > base) ? (size_t)(dot - path) : strlen(path);
-    size_t n = keep + strlen(tail) + 1U;
+    size_t n = strlen(path) + strlen(tail) + 1U;
     char *out = (char *)malloc(n);
 
     if (out != NULL) {
-        (void)snprintf(out, n, "%.*s%s", (int)keep, path, tail);
+        (void)snprintf(out, n, "%s%s", path, tail);
     }
     return out;
 }

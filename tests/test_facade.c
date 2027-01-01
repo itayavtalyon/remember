@@ -784,7 +784,7 @@ TEST(facade_export_matches_cli)
     char *db = make_temp_db_path();
     char *json = harness_side_path(db, ".export.json");
     char *csv = harness_side_path(db, ".export.csv");
-    char *manifest = harness_side_path(db, ".export.manifest.json");
+    char *manifest = harness_side_path(db, ".export.csv.manifest.json");
     const char *help[] = {"help", "export"};
 
     ASSERT_TRUE(db != NULL);
