@@ -538,7 +538,10 @@ static bool hyphen_word(const char *tok, size_t len)
             other = true;
         }
     }
-    return hyphen && other;
+    if (!hyphen) {
+        return false;
+    }
+    return other;
 }
 
 SearchStatus search_quote_hyphens(const char *r, char **out)
