@@ -16,7 +16,7 @@ Then:
 
 - A host `RememberEnv.dispatch` is called once with the brain path. The process does not fork.
 - A NULL callback in a host leaves the rows for the next CLI command or `remember brain sweep`.
-- The CLI double-forks `remember dispatch` (`setsid`, stdio to `/dev/null`) when a recipient is still `pending`. If that start fails, the command warns `plugin_dispatch_failed` (C-21). The `fix` is `Run 'remember dispatch' to deliver the queued events.` (P35-02, Itay 2026-11-30).
+- The CLI double-forks `remember dispatch` (`setsid`, stdio to `/dev/null`) when a recipient is still `pending`. If that start fails, the command warns `plugin_dispatch_failed` (C-21). It starts this same binary, found by the OS's own answer (`/proc/self/exe`, `_NSGetExecutablePath`); when the OS gives none, `argv[0]` is used only if it holds a `/`, so a bare `remember` never runs `./remember` from the current folder, and that case is a failed start. The `fix` is `Run 'remember dispatch' to deliver the queued events.` (P35-02, Itay 2026-11-30).
 
 `remember dispatch` itself drains in the foreground. It does not start a second dispatcher for the rows it already drained.
 

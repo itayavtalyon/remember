@@ -49,6 +49,9 @@ void dispatch_set_abandon_after(int n);
 /* Force the detached start to fail, so the command warns plugin_dispatch_failed. */
 void dispatch_set_detach_fails(bool fail);
 
+/* Pretend the OS cannot say where this binary is, so the detached start uses argv[0] alone. */
+void dispatch_set_exe_lookup_fails(bool fail);
+
 size_t dispatch_real_forks(void);
 void dispatch_reset_forks(void);
 

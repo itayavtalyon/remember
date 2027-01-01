@@ -78,6 +78,7 @@ static void spy_reset(void)
     dispatch_set_kill(NULL);
     dispatch_set_abandon_after(0);
     dispatch_set_detach_fails(false);
+    dispatch_set_exe_lookup_fails(false);
     dispatch_set_cli(false);
     dispatch_reset_forks();
     cmd_plugin_set_host(NULL);
@@ -1173,6 +1174,18 @@ TEST(two_settings_sort_and_the_cli_detaches)
     ASSERT_TRUE(dispatch_real_forks() >= 1);
     drop_capture(&out);
     drop_capture(&err);
+    /* No OS answer for the binary's path and a bare argv[0]: execl would run ./remember from the
+       current folder, so the start fails before any fork and the warning shows. */
+    dispatch_set_argv0("remember");
+    dispatch_set_exe_lookup_fails(true);
+    dispatch_reset_forks();
+    ASSERT_EQ_INT(run_at(db, false, add, 2, &out, &err), 0);
+    ASSERT_EQ_INT(dispatch_real_forks(), 0);
+    ASSERT_STR_CONTAINS(err, "dispatcher couldn't start");
+    drop_capture(&out);
+    drop_capture(&err);
+    dispatch_set_exe_lookup_fails(false);
+    dispatch_set_argv0("/bin/false");
     free(manifest);
     spy_reset();
     harness_remove_tree(root);
