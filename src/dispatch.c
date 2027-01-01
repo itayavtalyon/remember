@@ -173,6 +173,7 @@ static _Thread_local int (*g_kill)(pid_t, int) = NULL;
 static _Thread_local int g_abandon_after = 0;
 static _Thread_local int g_started = 0;
 static _Thread_local bool g_detach_fails = false;
+static _Thread_local bool g_exe_lookup_fails = false;
 static _Thread_local bool g_brain_gone = false;
 static _Thread_local size_t g_forks = 0;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -341,6 +342,11 @@ void dispatch_set_abandon_after(int n)
 void dispatch_set_detach_fails(bool fail)
 {
     g_detach_fails = fail;
+}
+
+void dispatch_set_exe_lookup_fails(bool fail)
+{
+    g_exe_lookup_fails = fail;
 }
 
 size_t dispatch_real_forks(void)
@@ -2150,6 +2156,41 @@ static int detach_dispatcher(const Store *store)
 #endif
         return -1;
     }
+    /* The OS's own answer for this binary's path. Without it bin stays argv[0], and execl does
+       not search PATH: a bare "remember" would run ./remember from the current folder. So that
+       case is a failed start, before any fork, and the caller warns. */
+    {
+        bool found = false;
+
+        const bool skip_lookup = g_exe_lookup_fails;
+#ifdef __linux__
+        if (!skip_lookup) {
+            ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1U);
+
+            if (n > 0) {
+                exe[n] = '\0';
+                bin = exe;
+                found = true;
+            }
+        }
+#elif defined(__APPLE__)
+        if (!skip_lookup) {
+            uint32_t n = (uint32_t)sizeof(exe);
+
+            if (_NSGetExecutablePath(exe, &n) == 0) {
+                bin = exe;
+                found = true;
+            }
+        }
+#else
+    (void)exe;
+    (void)skip_lookup;
+#endif
+        // cppcheck-suppress knownConditionTrueFalse
+        if (!found && strchr(bin, '/') == NULL) {
+            return -1;
+        }
+    }
     pid = fork();
     g_forks++;
     if (pid < 0) {
@@ -2194,26 +2235,6 @@ static int detach_dispatcher(const Store *store)
     (void)unsetenv("REMEMBER_CAUSE_HOOK");
     (void)unsetenv("REMEMBER_CAUSE_RUN_ID");
     (void)unsetenv("REMEMBER_CAUSE_EVENT_ID");
-#ifdef __linux__
-    {
-        ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1U);
-
-        if (n > 0) {
-            exe[n] = '\0';
-            bin = exe;
-        }
-    }
-#elif defined(__APPLE__)
-    {
-        uint32_t n = (uint32_t)sizeof(exe);
-
-        if (_NSGetExecutablePath(exe, &n) == 0) {
-            bin = exe;
-        }
-    }
-#else
-(void)exe;
-#endif
 #ifdef REMEMBER_TEST_CLI
     {
         const char *forced = getenv("REMEMBER_TEST_FORCE_BIN"); // NOLINT(concurrency-mt-unsafe)
