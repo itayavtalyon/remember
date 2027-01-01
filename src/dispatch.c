@@ -2186,6 +2186,7 @@ static int detach_dispatcher(const Store *store)
     (void)exe;
     (void)skip_lookup;
 #endif
+        // cppcheck-suppress knownConditionTrueFalse
         if (!found && strchr(bin, '/') == NULL) {
             return -1;
         }
