@@ -144,7 +144,7 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
 
     given_add(db, note, COUNT_OF(note));
     for (int i = 0; i < WORDS; i++) {
-        memcpy(query + ((size_t)i * 4U), "a-b ", 4U);
+        memcpy(query + ((size_t)i * 4U), "a-b ", sizeof("a-b "));
     }
     memcpy(query + ((size_t)WORDS * 4U), "OR zz-last", sizeof("OR zz-last"));
     out = search_json((SearchCall){db, query});
