@@ -532,11 +532,13 @@ static bool hyphen_word(const char *tok, size_t len)
         if (strchr("\":,()*^+{}", tok[i]) != NULL) {
             return false;
         }
-        hyphen = hyphen || tok[i] == '-';
-        other = other || tok[i] != '-';
+        if (tok[i] == '-') {
+            hyphen = true;
+        } else {
+            other = true;
+        }
     }
-    hyphen = hyphen && other;
-    return hyphen;
+    return hyphen && other;
 }
 
 SearchStatus search_quote_hyphens(const char *r, char **out)
