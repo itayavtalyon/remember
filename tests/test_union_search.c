@@ -138,16 +138,15 @@ TEST(union_search_hyphen_retry_of_a_long_query_is_not_cut_short)
 {
     char *db = given_examples();
     static const char *const note[] = {"add", "zz-last is the word at the end"};
-    enum { WORDS = 3000, QUERY_BYTES = (WORDS * 6) + 16 };
+    enum { WORDS = 3000, QUERY_BYTES = (WORDS * 4) + 16 };
     char query[QUERY_BYTES] = "";
-    size_t at = 0U;
     char *out = NULL;
 
     given_add(db, note, COUNT_OF(note));
     for (int i = 0; i < WORDS; i++) {
-        at += (size_t)snprintf(query + at, sizeof(query) - at, "a-b ");
+        memcpy(query + ((size_t)i * 4U), "a-b ", 4U);
     }
-    (void)snprintf(query + at, sizeof(query) - at, "OR zz-last");
+    memcpy(query + ((size_t)WORDS * 4U), "OR zz-last", sizeof("OR zz-last"));
     out = search_json((SearchCall){db, query});
     ASSERT_STR_CONTAINS(out, "\"body\":\"zz-last is the word at the end\"");
     ASSERT_TRUE(strstr(out, "\"warnings\"") == NULL);
@@ -164,11 +163,13 @@ TEST(union_search_hyphen_retry_that_is_too_deep_is_a_warning)
     char query[QUERY_BYTES];
 
     for (size_t ci = 0U; ci < COUNT_OF(counts); ci++) {
-        size_t at = (size_t)snprintf(query, sizeof(query), "a-b");
+        size_t at = 3U;
         char *out = NULL;
 
+        memcpy(query, "a-b", 4U);
         for (int i = 1; i < counts[ci]; i++) {
-            at += (size_t)snprintf(query + at, sizeof(query) - at, " NOT a-b");
+            memcpy(query + at, " NOT a-b", sizeof(" NOT a-b"));
+            at += sizeof(" NOT a-b") - 1U;
         }
         out = search_json((SearchCall){db, query});
         ASSERT_STR_CONTAINS(out, "raw_query_ignored");
