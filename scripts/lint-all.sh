@@ -357,8 +357,8 @@ if [[ "$run_iwyu" -eq 1 ]]; then
     : >"$REPORT_DIR/iwyu.txt"
     iwyu_fail=0
     # Vendor headers used by src/ (PUBLIC includes of linked libs). Keep in sync
-    # with CMake targets: sqlite3 → third_party/sqlite, sha256 → third_party/sha256,
-    # utf8proc → third_party/utf8proc.
+    # with CMake targets: remember_sqlite3 → third_party/sqlite, remember_sha256 → third_party/sha256,
+    # remember_utf8proc → third_party/utf8proc.
     # Required for the direct-iwyu fallback; also passed after -- for iwyu_tool so
     # a stale/partial compile_commands still finds sha256.h (normalize.c).
     IWYU_VENDOR_INCLUDES=(-I"$ROOT/third_party/sqlite" -I"$ROOT/third_party/sha256" -I"$ROOT/third_party/utf8proc")

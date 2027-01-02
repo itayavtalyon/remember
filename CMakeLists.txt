@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.20)
 project(remember VERSION 0.3.0 LANGUAGES C)
 
+# ON when Remember is the project being built; OFF when another project pulls it in with
+# add_subdirectory (specs/LIBRARY-API.md, "Embedding with CMake"). Every option below that builds
+# more than the library defaults to this. (PROJECT_IS_TOP_LEVEL needs CMake 3.21.)
+if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+    set(REMEMBER_TOP_LEVEL ON)
+else()
+    set(REMEMBER_TOP_LEVEL OFF)
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 # Keep language dialect ISO C11 (no gnu11), but still request POSIX APIs via
@@ -11,7 +20,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # --- options -----------------------------------------------------------------
 # Sanitizers on instrumented targets (CLI + store unit tests). OFF in Release.
-option(REMEMBER_ENABLE_SANITIZERS "Enable ASan/UBSan (and LSan on Linux)" ON)
+option(REMEMBER_ENABLE_SANITIZERS "Enable ASan/UBSan (and LSan on Linux)" ${REMEMBER_TOP_LEVEL})
 # When ON, also request leak detection (no-op / noisy on macOS; real on Linux).
 option(REMEMBER_ENABLE_LSAN "Request leak detection with ASan (Linux CI)" OFF)
 # Clang source-based coverage for scripts/check-coverage.sh (mutually exclusive
@@ -26,6 +35,15 @@ option(REMEMBER_TEST_HOOKS "Compile the test-only seams (store_test_fail_*, test
 # X-E02 / P3. Default OFF. Release forces it off even if the cache asks.
 # remember_plain and remember_core never compile the shim.
 option(REMEMBER_TEST_VFS "Compile the test-only failing SQLite VFS into the remember CLI" OFF)
+# What Remember builds beyond the library. A host that embeds Remember gets the library only.
+option(REMEMBER_BUILD_CLI "Build the remember and remember_plain executables" ${REMEMBER_TOP_LEVEL})
+option(REMEMBER_BUILD_TESTS "Build and register the tests (needs REMEMBER_BUILD_CLI)" ${REMEMBER_TOP_LEVEL})
+option(REMEMBER_DEV_TARGETS "Define the format, lint, analyze and leaks-macos targets" ${REMEMBER_TOP_LEVEL})
+option(REMEMBER_INSTALL "Define the install() rules" ${REMEMBER_TOP_LEVEL})
+option(REMEMBER_WERROR "Compile Remember's code with -Werror" ${REMEMBER_TOP_LEVEL})
+if(REMEMBER_BUILD_TESTS AND NOT REMEMBER_BUILD_CLI)
+    message(FATAL_ERROR "REMEMBER_BUILD_TESTS needs REMEMBER_BUILD_CLI (the tests run the remember binary)")
+endif()
 if(REMEMBER_ENABLE_COVERAGE)
     set(REMEMBER_TEST_HOOKS ON)
 endif()
@@ -43,7 +61,6 @@ endif()
 add_compile_options(
     -Wall
     -Wextra
-    -Werror
     -Wshadow
     -Wconversion
     -Wsign-conversion
@@ -69,6 +86,10 @@ add_compile_options(
 # structurally inapplicable to a portable C11 CLI (no meaningful code fix); every
 # other -Weverything finding was fixed in the sources. gcc is covered separately
 # by the -fanalyzer lint gate. Guarded to Clang: gcc rejects -Weverything.
+if(REMEMBER_WERROR)
+    add_compile_options(-Werror)
+endif()
+
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     add_compile_options(
         -Weverything
@@ -197,7 +218,7 @@ endfunction()
 function(remember_apply_test_hooks target)
     if(REMEMBER_TEST_HOOKS)
         target_compile_definitions(${target} PRIVATE REMEMBER_TEST_HOOKS)
-        target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/test_alloc.c)
+        target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/test_alloc.c)
     endif()
 endfunction()
 
@@ -222,12 +243,12 @@ set_source_files_properties(src/events.c PROPERTIES
     COMPILE_DEFINITIONS "REMEMBER_PROCESSES=${REMEMBER_PROCESSES_DEFAULT}")
 
 # --- SQLite amalgamation (sole SQLite TU; relaxed warnings) ------------------
-add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
-target_include_directories(sqlite3 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite)
+add_library(remember_sqlite3 STATIC third_party/sqlite/sqlite3.c)
+target_include_directories(remember_sqlite3 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite)
 # Compile options: SQLite recommended set. A handle runs on one thread at a time and two handles
 # never share a connection, so SQLITE_THREADSAFE=2 (multi-thread) is enough (plan 29).
 # See https://www.sqlite.org/compile.html — and docs/engineering-notes.md.
-target_compile_definitions(sqlite3 PUBLIC
+target_compile_definitions(remember_sqlite3 PUBLIC
     SQLITE_ENABLE_FTS5
     SQLITE_OMIT_LOAD_EXTENSION
     SQLITE_DQS=0
@@ -243,27 +264,30 @@ target_compile_definitions(sqlite3 PUBLIC
     SQLITE_SECURE_DELETE
 )
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-    target_compile_definitions(sqlite3 PUBLIC SQLITE_ENABLE_API_ARMOR)
+    target_compile_definitions(remember_sqlite3 PUBLIC SQLITE_ENABLE_API_ARMOR)
 endif()
-target_compile_options(sqlite3 PRIVATE -w)
+target_compile_options(remember_sqlite3 PRIVATE -w)
 find_package(Threads REQUIRED)
-target_link_libraries(sqlite3 PUBLIC Threads::Threads)
+target_link_libraries(remember_sqlite3 PUBLIC Threads::Threads)
 # FTS5 BM25 calls log(3); on Linux that lives in libm (not linked by default).
 # PUBLIC so every executable that links sqlite3 also gets -lm.
 if(UNIX)
-    target_link_libraries(sqlite3 PUBLIC m)
+    target_link_libraries(remember_sqlite3 PUBLIC m)
 endif()
 
+# The one SQLite a host that links remember::core may use for its own database.
+add_library(remember::sqlite3 ALIAS remember_sqlite3)
+
 # --- SHA-256 (public-domain; sole digest TU; relaxed warnings) --------------
-add_library(sha256 STATIC third_party/sha256/sha256.c)
-target_include_directories(sha256 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sha256)
-target_compile_options(sha256 PRIVATE -w)
+add_library(remember_sha256 STATIC third_party/sha256/sha256.c)
+target_include_directories(remember_sha256 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sha256)
+target_compile_options(remember_sha256 PRIVATE -w)
 
 # --- utf8proc (MIT; Unicode 18; sole consumer is unicode.c) ------------------
 # utf8proc.c includes utf8proc_data.c. Do not also compile the data file.
-add_library(utf8proc STATIC third_party/utf8proc/utf8proc.c)
-target_include_directories(utf8proc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc)
-target_compile_options(utf8proc PRIVATE -w)
+add_library(remember_utf8proc STATIC third_party/utf8proc/utf8proc.c)
+target_include_directories(remember_utf8proc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/utf8proc)
+target_compile_options(remember_utf8proc PRIVATE -w)
 
 # Shared app sources (compiled per-target so the fork/exec harness parent can
 # stay uninstrumented while the CLI and store unit binary take sanitizers).
@@ -318,13 +342,14 @@ set(REMEMBER_LIB_SOURCES
 )
 
 # --- remember CLI (instrumented) ---------------------------------------------
+if(REMEMBER_BUILD_CLI)
 add_executable(remember
     src/main.c
     ${REMEMBER_LIB_SOURCES}
 )
 target_include_directories(remember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(remember PRIVATE sqlite3 sha256 utf8proc)
+target_link_libraries(remember PRIVATE remember_sqlite3 remember_sha256 remember_utf8proc)
 target_compile_definitions(remember PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
 )
@@ -345,25 +370,30 @@ add_executable(remember_plain
 )
 target_include_directories(remember_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(remember_plain PRIVATE sqlite3 sha256 utf8proc)
+target_link_libraries(remember_plain PRIVATE remember_sqlite3 remember_sha256 remember_utf8proc)
 target_compile_definitions(remember_plain PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
 )
 remember_apply_posix_feature_macros(remember_plain)
 remember_apply_test_hooks(remember_plain)
+endif()
 
-# --- libremember: the core without main() (linked by the native GUI) ---------
-# Same sources as the CLI minus src/main.c, exposing remember_run (remember_app.h)
-# so an in-process caller reuses the exact pipeline and byte-identical JSON.
+# --- libremember: the core without main() (linked by a host that embeds it) --
+# Same sources as the CLI minus src/main.c. A host calls remember_open, remember_call and
+# remember_close from include/remember.h (remember_run is not public, specs/LIBRARY-API.md). A host
+# that links remember::core sees remember.h and nothing from src/ or the vendored libraries.
 add_library(remember_core STATIC ${REMEMBER_LIB_SOURCES})
-target_include_directories(remember_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(remember_core PUBLIC sqlite3 sha256 utf8proc)
+add_library(remember::core ALIAS remember_core)
+target_include_directories(remember_core
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(remember_core PRIVATE remember_sqlite3 remember_sha256 remember_utf8proc)
 target_compile_definitions(remember_core PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
 )
 remember_apply_posix_feature_macros(remember_core)
 
+if(REMEMBER_BUILD_TESTS)
 # --- full black-box harness (NOT instrumented — forks ASan child) ------------
 set(REMEMBER_TEST_SOURCES
     tests/test_main.c
@@ -428,7 +458,7 @@ target_include_directories(remember_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-target_link_libraries(remember_tests PRIVATE sqlite3 sha256 utf8proc)
+target_link_libraries(remember_tests PRIVATE remember_sqlite3 remember_sha256 remember_utf8proc)
 target_compile_definitions(remember_tests PRIVATE
     REMEMBER_VERSION="${PROJECT_VERSION}"
     REMEMBER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" # specs/API-SURFACE.md for the cli suite
@@ -513,7 +543,7 @@ set_property(SOURCE third_party/sha256/sha256.c third_party/utf8proc/utf8proc.c
     TARGET_DIRECTORY remember_store_tests
     APPEND PROPERTY COMPILE_OPTIONS -w
 )
-target_link_libraries(remember_store_tests PRIVATE sqlite3)
+target_link_libraries(remember_store_tests PRIVATE remember_sqlite3)
 # Vendored headers included directly here: treat as system so -Weverything
 # does not flag upstream header style. And exempt the argv const-casts as above.
 target_include_directories(remember_store_tests SYSTEM PRIVATE
@@ -529,7 +559,7 @@ target_compile_definitions(remember_store_tests PRIVATE REMEMBER_TEST_HOOKS)
 enable_testing()
 # Green gate: suite list is tests/gate-suites (single source of truth; CI grows
 # when that file is updated). Stable ctest name: step_gate.
-file(STRINGS "${CMAKE_SOURCE_DIR}/tests/gate-suites" REMEMBER_GATE_SUITE_LINES)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gate-suites" REMEMBER_GATE_SUITE_LINES)
 set(REMEMBER_GATE_SUITES "")
 foreach(_line IN LISTS REMEMBER_GATE_SUITE_LINES)
     # Strip # comments (CMake MATCHES with '#' is easy to get wrong).
@@ -560,45 +590,65 @@ add_test(NAME store_asan_gate
     COMMAND remember_store_tests
 )
 add_test(NAME install_skill
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_install_skill.sh"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install_skill.sh"
 )
 add_test(NAME spec_drift
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_spec_drift.sh"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spec_drift.sh"
 )
 add_test(NAME gate_stamp
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_gate_stamp.sh"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gate_stamp.sh"
 )
 set_tests_properties(gate_stamp PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME header_compiles_cxx
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_header_cxx.sh" "${CMAKE_SOURCE_DIR}"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_header_cxx.sh" "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 set_tests_properties(header_compiles_cxx PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME api_boundaries
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_api_boundaries.sh" "${CMAKE_SOURCE_DIR}"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_api_boundaries.sh" "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 add_test(NAME release_text
-    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_release.sh" $<TARGET_FILE:remember>
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release.sh" $<TARGET_FILE:remember>
 )
 if(REMEMBER_TEST_VFS)
     add_test(NAME no_shim_symbols
-        COMMAND bash "${CMAKE_SOURCE_DIR}/tests/test_no_shim.sh"
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_no_shim.sh"
             $<TARGET_FILE:remember>
             $<TARGET_FILE:remember_plain>
             $<TARGET_FILE:remember_core>
-            "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(no_shim_symbols PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 endif()
 set_tests_properties(install_skill PROPERTIES
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 set_tests_properties(store_asan_gate PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     ENVIRONMENT
         "ASAN_OPTIONS=detect_leaks=${REMEMBER_ASAN_DETECT_LEAKS}:halt_on_error=1:abort_on_error=1:allocator_may_return_null=1;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
 )
+# A tiny host embeds Remember with add_subdirectory (tests/subproject/, specs/LIBRARY-API.md).
+add_test(NAME subproject_host
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_subproject.sh" "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}/subproject-host" "${CMAKE_COMMAND}" "${CMAKE_C_COMPILER}"
+)
+set_tests_properties(subproject_host PROPERTIES SKIP_RETURN_CODE 77)
+endif() # REMEMBER_BUILD_TESTS
+
+# Binary + skill file + helper. Writing ~/.claude is still a user step
+# (remember-install-skill / scripts/install.sh) — Homebrew cannot do it.
+if(REMEMBER_INSTALL)
+    if(REMEMBER_BUILD_CLI)
+        install(TARGETS remember RUNTIME DESTINATION bin)
+        install(PROGRAMS scripts/remember-install-skill DESTINATION bin)
+        install(FILES skills/remember/SKILL.md DESTINATION share/remember)
+    endif()
+    install(FILES include/remember.h DESTINATION include)
+endif()
+
+if(REMEMBER_DEV_TARGETS)
 
 # Homebrew LLVM is often off default PATH; needed for clang-format / scan-build.
 if(APPLE)
@@ -615,8 +665,8 @@ endif()
 
 # Always define format so the target is stable; fail loudly if the tool is missing.
 file(GLOB_RECURSE REMEMBER_FORMAT_FILES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/*.c ${CMAKE_SOURCE_DIR}/src/*.h
-    ${CMAKE_SOURCE_DIR}/tests/*.c ${CMAKE_SOURCE_DIR}/tests/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.h
 )
 find_program(CLANG_FORMAT NAMES clang-format clang-format-20 clang-format-19
     clang-format-18 clang-format-17)
@@ -637,31 +687,24 @@ else()
 endif()
 
 add_custom_target(lint
-    COMMAND ${CMAKE_SOURCE_DIR}/scripts/lint-all.sh
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/lint-all.sh
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "Running lint suite"
     VERBATIM
     USES_TERMINAL
 )
 
-# Binary + skill file + helper. Writing ~/.claude is still a user step
-# (remember-install-skill / scripts/install.sh) — Homebrew cannot do it.
-install(TARGETS remember RUNTIME DESTINATION bin)
-install(PROGRAMS scripts/remember-install-skill DESTINATION bin)
-install(FILES skills/remember/SKILL.md DESTINATION share/remember)
-install(FILES include/remember.h DESTINATION include)
-
 find_program(SCAN_BUILD scan-build)
 if(SCAN_BUILD)
     add_custom_target(analyze
-        COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_SOURCE_DIR}/build-analyze
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_SOURCE_DIR}/build-analyze
         COMMAND ${SCAN_BUILD} --status-bugs
-            cmake -S ${CMAKE_SOURCE_DIR} -B ${CMAKE_SOURCE_DIR}/build-analyze
+            cmake -S ${CMAKE_CURRENT_SOURCE_DIR} -B ${CMAKE_CURRENT_SOURCE_DIR}/build-analyze
             -DCMAKE_C_COMPILER=clang
             -DREMEMBER_ENABLE_SANITIZERS=OFF
         COMMAND ${SCAN_BUILD} --status-bugs
-            cmake --build ${CMAKE_SOURCE_DIR}/build-analyze
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            cmake --build ${CMAKE_CURRENT_SOURCE_DIR}/build-analyze
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "scan-build static analysis (fails on reported bugs)"
         VERBATIM
         USES_TERMINAL
@@ -669,13 +712,14 @@ if(SCAN_BUILD)
 endif()
 
 # leaks(1) cannot see ASan heaps -- use remember_plain.
-if(APPLE)
+if(APPLE AND REMEMBER_BUILD_CLI)
     add_custom_target(leaks-macos
-        COMMAND ${CMAKE_SOURCE_DIR}/scripts/run-leaks-macos.sh $<TARGET_FILE:remember_plain>
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run-leaks-macos.sh $<TARGET_FILE:remember_plain>
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "macOS leaks(1) on remember_plain CLI smoke paths"
         VERBATIM
         USES_TERMINAL
         DEPENDS remember_plain
     )
 endif()
+endif() # REMEMBER_DEV_TARGETS

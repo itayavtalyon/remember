@@ -35,7 +35,7 @@ cmake -S "$ROOT" -B "$WORK/build" -G Ninja \
   -DCMAKE_C_COMPILER=clang \
   -DREMEMBER_ENABLE_SANITIZERS=OFF \
   -DREMEMBER_ENABLE_LSAN=OFF >/dev/null
-cmake --build "$WORK/build" --target sqlite3 sha256 utf8proc >/dev/null
+cmake --build "$WORK/build" --target remember_sqlite3 remember_sha256 remember_utf8proc >/dev/null
 
 codeql database create "$WORK/db" --language=c-cpp --source-root="$ROOT" \
   -q --ram="$RAM" --command="cmake --build $WORK/build" --overwrite >/dev/null
